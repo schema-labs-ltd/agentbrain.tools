@@ -38,12 +38,19 @@ variable "github_repository" {
   default     = "schema-labs-ltd/agentbrain.tools"
 }
 
+variable "github_repository_with_ids" {
+  description = "The same repository as owner@owner_id/name@repo_id. GitHub uses this form in the OIDC subject when the organisation includes immutable IDs."
+  type        = string
+  default     = "schema-labs-ltd@262793818/agentbrain.tools@1448744471"
+}
+
 data "aws_caller_identity" "current" {}
 
 locals {
   account_id  = data.aws_caller_identity.current.account_id
   state_key   = "production.tfstate"
   oidc_issuer = "token.actions.githubusercontent.com"
+  subjects    = ["repo:${var.github_repository}", "repo:${var.github_repository_with_ids}"]
 }
 
 resource "aws_s3_bucket" "state" {
@@ -98,7 +105,7 @@ data "aws_iam_policy_document" "deploy_trust" {
     condition {
       test     = "StringEquals"
       variable = "${local.oidc_issuer}:sub"
-      values   = ["repo:${var.github_repository}:ref:refs/heads/main"]
+      values   = [for s in local.subjects : "${s}:ref:refs/heads/main"]
     }
   }
 }
@@ -131,7 +138,7 @@ data "aws_iam_policy_document" "plan_trust" {
     condition {
       test     = "StringEquals"
       variable = "${local.oidc_issuer}:sub"
-      values   = ["repo:${var.github_repository}:pull_request"]
+      values   = [for s in local.subjects : "${s}:pull_request"]
     }
   }
 }
