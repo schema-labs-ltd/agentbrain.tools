@@ -1,3 +1,4 @@
+import { FAVICON_LINK } from "./assets.js";
 import { clerkScripts, type ClerkPage } from "./clerkui.js";
 import { escapeHtml as esc, renderMarkdown, safeHref } from "./markdown.js";
 import type { ApiKeySummary } from "./apikeys.js";
@@ -7,7 +8,9 @@ import type { ActivityItem, BrainIndex, BrainListing, BrainSummary, DocumentSumm
 
 export const SITE_HEADERS = {
   "content-type": "text/html; charset=utf-8",
-  "cache-control": "no-store",
+  // Only the visitor's own browser may keep a page, and it must check with us before reusing it
+  // (an ETag makes that check cheap). Unlike no-store, this lets back and forward use the browser's page cache.
+  "cache-control": "private, no-cache",
   "x-frame-options": "DENY",
   "x-content-type-options": "nosniff",
   // same-origin, not no-referrer: with no-referrer browsers send "Origin: null" on form posts, which the CSRF check rejects.
@@ -164,7 +167,7 @@ function page(title: string, body: string, user?: SiteUser): string {
   const header = `<header class="top"><div class="top-in"><a class="brand" href="/">Agent Brain</a>${
     user ? `<a class="navlink" href="/keys">API keys</a><form method="post" action="/logout"><button class="btn" type="submit">Sign out</button></form>` : ""
   }</div></header>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="same-origin"><title>${esc(title)} · Agent Brain</title><style>${STYLE}</style></head><body>${header}<main class="wrap">${body}</main></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="same-origin">${FAVICON_LINK}<title>${esc(title)} · Agent Brain</title><style>${STYLE}</style></head><body>${header}<main class="wrap">${body}</main></body></html>`;
 }
 
 function when(isoString: string): string {

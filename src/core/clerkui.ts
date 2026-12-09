@@ -1,3 +1,4 @@
+import { fingerprint } from "./assets.js";
 import type { ClerkAuth } from "./clerk.js";
 
 function esc(s: string): string {
@@ -36,10 +37,11 @@ export function clerkCsp(frontendApi: string, extra = ""): string {
 
 /** The script tags that load Clerk and the small sign-in helper below. */
 export function clerkScripts(page: ClerkPage, opts: { mode: "login" | "consent"; form: string; signOut?: boolean }): string {
-  return `<div id="clerk-signin" data-mode="${opts.mode}" data-form="${esc(opts.form)}"${opts.signOut ? ' data-sign-out="1"' : ""} hidden></div>
+  return `<link rel="preconnect" href="https://${esc(page.frontendApi)}" crossorigin>
+<div id="clerk-signin" data-mode="${opts.mode}" data-form="${esc(opts.form)}"${opts.signOut ? ' data-sign-out="1"' : ""} hidden></div>
 <script id="clerk-ui-script" async crossorigin="anonymous" src="${esc(page.uiScriptUrl)}"></script>
 <script id="clerk-script" async crossorigin="anonymous" data-clerk-publishable-key="${esc(page.publishableKey)}" src="${esc(page.scriptUrl)}"></script>
-<script src="/assets/clerk-signin.js" defer></script>`;
+<script src="${CLERK_SIGNIN_URL}" defer></script>`;
 }
 
 /**
@@ -121,3 +123,6 @@ export const CLERK_SIGNIN_JS = `(() => {
   }).catch((e) => { console.error("Agent Brain sign-in", e); show("Sign-in could not load. Check your connection and reload the page."); });
 })();
 `;
+
+/** Versioned URL of the helper above. A new release gets a new URL, so browsers may keep it for a year. */
+export const CLERK_SIGNIN_URL = `/assets/clerk-signin.js?v=${fingerprint(CLERK_SIGNIN_JS)}`;

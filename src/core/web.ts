@@ -3,7 +3,8 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { CLERK_SIGN_IN_ERRORS, type AccountService } from "./accounts.js";
 import type { ApiKeyService, KeyAccess } from "./apikeys.js";
 import { clerkCsp, clerkPage } from "./clerkui.js";
-import { verifyPassword } from "./crypto.js";
+import { SPECULATION_RULES_URL } from "./assets.js";
+import { sha256Hex, verifyPassword } from "./crypto.js";
 import { extensionFor, imageHeaders } from "./images.js";
 import { BrainError } from "./errors.js";
 import { renderMarkdown } from "./markdown.js";
@@ -37,9 +38,10 @@ export function registerWebsite(
 ): void {
   const { base, store, sessions, accounts, apiKeys } = opts;
   const clerkUi = accounts.clerk ? clerkPage(accounts.clerk) : undefined;
+  // The sign-in page is never kept: it carries a one-off form and, with Clerk, a fresh sign-in widget.
   const loginHeaders = clerkUi
-    ? { ...SITE_HEADERS, "content-security-policy": clerkCsp(clerkUi.frontendApi, "form-action 'self'") }
-    : SITE_HEADERS;
+    ? { ...SITE_HEADERS, "cache-control": "no-store", "content-security-policy": clerkCsp(clerkUi.frontendApi, "form-action 'self'") }
+    : { ...SITE_HEADERS, "cache-control": "no-store" };
   const loginHtml = (body: string, status = 200) => new Response(body, { status, headers: loginHeaders });
   const secure = base.startsWith("https://");
   // __Host- cookies must be Secure, host-only and Path=/, which also stops subdomains from setting them.
@@ -49,6 +51,33 @@ export function registerWebsite(
   const html = (body: string, status = 200) => new Response(body, { status, headers: SITE_HEADERS });
   const redirect = (location: string, headers: Record<string, string> = {}) =>
     new Response(null, { status: 303, headers: { location, "cache-control": "no-store", ...headers } });
+
+  // Website pages may be kept by the visitor's browser (SITE_HEADERS), but only after a check with us:
+  // each GET gets an ETag of its exact HTML, and a matching If-None-Match gets an empty 304.
+  // This runs after the handler, so sign-in checks and redirects have already happened.
+  // Answers to anything but GET, and errors, are never kept.
+  app.use("*", async (c, next) => {
+    await next();
+    const res = c.res;
+    if (res.headers.get("cache-control") !== SITE_HEADERS["cache-control"]) return;
+    if (c.req.method !== "GET" || res.status >= 500 || !res.body) {
+      res.headers.set("cache-control", "no-store");
+      return;
+    }
+    const body = await res.text();
+    const etag = `W/"${(await sha256Hex(body)).slice(0, 32)}"`;
+    const headers = new Headers(res.headers);
+    headers.set("etag", etag);
+    headers.set("vary", "Cookie");
+    headers.set("speculation-rules", `"${SPECULATION_RULES_URL}"`);
+    if (res.status === 200 && etagMatches(c.req.header("if-none-match"), etag)) {
+      headers.delete("content-type");
+      headers.delete("content-length");
+      c.res = new Response(null, { status: 304, headers });
+      return;
+    }
+    c.res = new Response(body, { status: res.status, headers });
+  });
 
   /** The signed-in user, if the session is valid and the account is still allowed in. */
   const currentUser = async (c: Context) => {
@@ -168,6 +197,8 @@ export function registerWebsite(
     await sessions.destroy(getCookie(c, cookieName));
     deleteCookie(c, cookieName, { path: "/", secure });
     c.header("cache-control", "no-store");
+    // Drop every page this browser kept while signed in, so nobody can go back to them.
+    c.header("clear-site-data", '"cache"');
     // With Clerk, the login page also signs the browser out of Clerk, so it does not sign straight back in.
     return c.redirect(clerkUi ? "/login?signed_out=1" : "/login", 303);
   });
@@ -295,4 +326,12 @@ export function registerWebsite(
       return redirect("/keys?revoked=1");
     }),
   );
+}
+
+/** Weak comparison of an If-None-Match header against one ETag (RFC 9110 section 13.1.2). */
+export function etagMatches(ifNoneMatch: string | undefined, etag: string): boolean {
+  if (!ifNoneMatch) return false;
+  const bare = (t: string) => t.trim().replace(/^W\//, "");
+  if (ifNoneMatch.trim() === "*") return true;
+  return ifNoneMatch.split(",").some((t) => bare(t) === bare(etag));
 }
