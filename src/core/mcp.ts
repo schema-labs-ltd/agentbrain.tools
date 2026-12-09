@@ -7,6 +7,7 @@ import { BrainError } from "./errors.js";
 import { GUIDE_MARKDOWN } from "./guide.js";
 import { newSecret } from "./ids.js";
 import { base64ToBytes, bytesToBase64 } from "./images.js";
+import { logError } from "./log.js";
 import { privateHost, type FetchFn, type Scope, type TokenInfo } from "./oauth.js";
 import type { Actor, BrainStore, RequestStatus } from "./store.js";
 
@@ -126,7 +127,7 @@ function fail(error: unknown): CallToolResult {
   if (error instanceof BrainError) {
     return { isError: true, content: [{ type: "text", text: JSON.stringify(error.toJSON(), null, 2) }] };
   }
-  console.error("tool error", error);
+  logError("tool error", error);
   return { isError: true, content: [{ type: "text", text: JSON.stringify({ error: { code: "internal_error", message: "Unexpected server error." } }) }] };
 }
 
@@ -721,7 +722,7 @@ function registerEvents(server: McpServer, auth: TokenInfo, events: EventService
   server.server.setRequestHandler(z.object({ method: z.literal("events/subscribe"), params: paramsSchema }), async (req) => {
     checkReference(req.params);
     const result = await events.subscribe(principal, req.params ?? {});
-    void events.deliver().catch((e) => console.error("event delivery failed", e));
+    void events.deliver().catch((e) => logError("event delivery failed", e));
     return result;
   });
   server.server.setRequestHandler(z.object({ method: z.literal("events/unsubscribe"), params: paramsSchema }), async (req) =>

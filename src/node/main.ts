@@ -5,6 +5,7 @@ import { isIP } from "node:net";
 import { join } from "node:path";
 import type { EventService } from "../core/events.js";
 import { createInstance } from "../core/instance.js";
+import { log, logError } from "../core/log.js";
 import { privateHost } from "../core/oauth.js";
 import { openSqlite } from "./sqlite.js";
 
@@ -33,11 +34,11 @@ const deliver = () => {
       clearTimeout(timer);
       if (next) timer = setTimeout(deliver, Math.max(next - Date.now(), 100));
     })
-    .catch((e) => console.error("event delivery failed", e));
+    .catch((e) => logError("event delivery failed", e));
 };
 
 const sql = openSqlite(join(dataDir, "agentbrain.db"));
-const instance = createInstance(sql, { ...env, PUBLIC_URL: publicUrl }, { events: { checkCallbackUrl }, afterMcpRequest: () => setImmediate(deliver) });
+const instance = createInstance(sql, { ...env, PUBLIC_URL: publicUrl }, { events: { checkCallbackUrl }, afterMcpRequest: () => setImmediate(deliver), accessLog: env.ACCESS_LOG !== "off" });
 events = instance.events;
 const { app } = instance;
 // Catch up on anything left from before a restart, and keep a slow safety sweep.
@@ -45,8 +46,15 @@ setImmediate(deliver);
 const sweep = setInterval(deliver, 60_000);
 
 const server = serve({ fetch: app.fetch, port, hostname: env.HOST ?? "0.0.0.0" }, (info) => {
-  console.log(`Agent Brain listening on port ${info.port}; public URL ${publicUrl}`);
+  log({ level: "info", msg: "listening", port: info.port, publicUrl });
 });
+
+// One JSON line per crash, so alarms see it; then exit and let the service restart the container.
+process.on("uncaughtException", (e) => {
+  logError("uncaught exception", e);
+  process.exit(1);
+});
+process.on("unhandledRejection", (e) => logError("unhandled rejection", e));
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.on(signal, () => {
