@@ -20,3 +20,46 @@ jobs:
       - run: npm run build
       - name: Check the Worker bundles
         run: npx wrangler deploy --dry-run --outdir /tmp/worker
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the production image
+        run: docker build -t agentbrain:ci .
+      - name: Start it and check /healthz
+        run: |
+          docker run -d --name ab -p 8787:8787 -e PUBLIC_URL=http://localhost:8787 \
+            -e OWNER_EMAIL=ci@example.com -e OWNER_PASSWORD=ci-password-123456 agentbrain:ci
+          for _ in $(seq 1 30); do curl -sf http://localhost:8787/healthz && exit 0; sleep 1; done
+          docker logs ab; exit 1
+
+  terraform:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.3
+      - run: terraform fmt -check -recursive infra
+      - name: Validate both stacks
+        run: |
+          for stack in bootstrap production; do
+            terraform -chdir=infra/$stack init -backend=false -input=false
+            terraform -chdir=infra/$stack validate
+          done
+      - name: AWS credentials (read-only plan role)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::926114524989:role/agentbrain-github-plan
+          aws-region: eu-west-2
+      - name: Plan production
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        run: |
+          terraform -chdir=infra/production init -input=false -reconfigure
+          terraform -chdir=infra/production plan -input=false -no-color -lock-timeout=5m | tee plan.txt
+          { echo '### Terraform plan (production)'; echo '```'; grep -E '^(Plan:|No changes)' plan.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
