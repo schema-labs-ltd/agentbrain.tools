@@ -1,6 +1,6 @@
 /**
  * Image helpers: format detection from the bytes themselves, pixel dimensions,
- * and base64 conversion that works the same on Node and Workers.
+ * and base64 conversion.
  *
  * Only raster formats that browsers and model APIs both accept are allowed.
  * SVG is refused because it can carry script.

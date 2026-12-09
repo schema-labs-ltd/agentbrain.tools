@@ -1,10 +1,9 @@
 /**
- * A minimal synchronous SQL interface. Both better-sqlite3 (Docker/Node) and
- * Cloudflare Durable Object SQLite storage are synchronous, so the core store
- * runs unchanged on either runtime and keeps every multi-statement write
- * inside a real transaction.
+ * A minimal synchronous SQL interface over better-sqlite3, so the core store
+ * keeps every multi-statement write inside a real transaction and can be
+ * tested against an in-memory database.
  */
-/** Uint8Array binds as a BLOB. BLOBs read back as Uint8Array (Node) or ArrayBuffer (Workers): use toBytes(). */
+/** Uint8Array binds as a BLOB. BLOBs read back as Uint8Array (or ArrayBuffer): use toBytes(). */
 export type SqlValue = string | number | null | Uint8Array | ArrayBuffer;
 export type Row = Record<string, SqlValue>;
 

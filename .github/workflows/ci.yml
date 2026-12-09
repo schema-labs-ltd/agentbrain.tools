@@ -18,8 +18,6 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
-      - name: Check the Worker bundles
-        run: npx wrangler deploy --dry-run --outdir /tmp/worker
 
   docker:
     runs-on: ubuntu-latest

@@ -21,6 +21,7 @@ export function clerkCsp(frontendApi: string, extra = ""): string {
   const fapi = `https://${frontendApi}`;
   return [
     "default-src 'none'",
+    // challenges.cloudflare.com serves Clerk's bot protection (Turnstile) on the sign-in widget.
     `script-src 'self' ${fapi} https://challenges.cloudflare.com https://cdn.protect.clerk.com https://*.protect.clerk.com`,
     `connect-src 'self' ${fapi} https://cdn.protect.clerk.com https://*.protect.clerk.com:*`,
     "img-src 'self' https://img.clerk.com https: data:",

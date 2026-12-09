@@ -14,9 +14,7 @@
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/node/main.js",
     "dev": "tsx src/node/main.ts",
-    "dev:worker": "wrangler dev",
-    "deploy:worker": "wrangler deploy",
-    "typecheck": "tsc -p tsconfig.test.json && tsc -p tsconfig.worker.json",
+    "typecheck": "tsc -p tsconfig.test.json",
     "test": "vitest run",
     "smoke": "tsx scripts/smoke.ts",
     "channel": "tsx src/channel/main.ts",
@@ -32,17 +30,10 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261106.1",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.6",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
-    "vitest": "^5.1.0",
-    "wrangler": "^4.158.0"
-  },
-  "overrides": {
-    "miniflare": {
-      "ws": "8.23.1"
-    }
+    "vitest": "^5.1.0"
   }
 }

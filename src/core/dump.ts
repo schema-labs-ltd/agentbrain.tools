@@ -48,7 +48,7 @@ export function ident(name: string): string {
   return `"${name.replace(/"/g, '""')}"`;
 }
 
-/** Tables and indexes the application created: SQLite's own and the host's internal ones are left out. */
+/** Tables and indexes the application created: SQLite's own and a host's internal ones (prefixed _cf_) are left out. */
 export function readSchema(sql: Sql): SchemaEntry[] {
   return sql
     .all<SchemaEntry & Row>(

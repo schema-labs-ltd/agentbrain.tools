@@ -19,7 +19,7 @@ async function login(t: T, opts: { email?: string; password?: string; next?: str
     headers: {
       "content-type": "application/x-www-form-urlencoded",
       origin: opts.origin ?? BASE,
-      ...(opts.ip ? { "cf-connecting-ip": opts.ip } : {}),
+      ...(opts.ip ? { "x-real-ip": opts.ip } : {}),
     },
     body: new URLSearchParams({ email: opts.email ?? OWNER.email, password: opts.password ?? OWNER.password, next: opts.next ?? "/" }).toString(),
     redirect: "manual",

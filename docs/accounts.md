@@ -21,14 +21,7 @@ To remove someone, delete, ban or lock them in Clerk. Agent Brain re-checks each
 ## Setting it up
 
 1. Create a Clerk application with email sign-in and set sign-up to **Restricted**. For a public domain, create its production instance and add the DNS records Clerk lists.
-2. Set the keys as secrets, never in the repository:
-
-   ```sh
-   npx wrangler secret put CLERK_PUBLISHABLE_KEY   # pk_live_... or pk_test_...
-   npx wrangler secret put CLERK_SECRET_KEY        # sk_live_... or sk_test_...
-   ```
-
-   In Docker, set the same two variables. Set both or neither.
+2. Set `CLERK_PUBLISHABLE_KEY` (`pk_live_...` or `pk_test_...`) and `CLERK_SECRET_KEY` (`sk_live_...` or `sk_test_...`) as secrets, never in the repository: environment variables in Docker, or the SSM parameters described in [infra/README.md](../infra/README.md) for the AWS deployment. Set both or neither.
 3. Set `OWNER_EMAIL` to the email the owner uses in Clerk (and add that email in Clerk) so existing data is linked to them on first sign-in. Changing `OWNER_EMAIL` moves the existing owner account to the new address rather than starting an empty one. `OWNER_PASSWORD` is no longer used for sign-in once Clerk is on.
 
 The sign-in pages load Clerk's browser SDK from the instance's Frontend API, with a Content Security Policy limited to Clerk's hosts. Every other page still has no JavaScript.

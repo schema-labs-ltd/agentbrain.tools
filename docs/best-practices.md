@@ -61,7 +61,7 @@ Most brains need only these four. Create each one when you first have something 
 | Document | Holds | Shape |
 | --- | --- | --- |
 | **Overview** | Purpose, scope, background, key links. Changes rarely. | A few paragraphs and a links list. Keep it under a page. |
-| **Decisions** | Agreed choices, newest first, each with date, reason and what it replaces. | `## 2026-11-06: Use SQLite Durable Objects` then two to five lines. |
+| **Decisions** | Agreed choices, newest first, each with date, reason and what it replaces. | `## 2026-11-06: Store brains in SQLite` then two to five lines. |
 | **Findings** | Evidence and observations, grouped by subject, each with its source and confidence. | Headed sections; resolved questions move to Decisions. |
 | **Handover** | The state right now and what the next agent needs to continue. | Short. Rewritten, not appended to, at the end of each session. |
 

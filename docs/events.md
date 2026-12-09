@@ -27,9 +27,9 @@ How delivery works:
 - **Cursors and replay.** The cursor is the brain's event sequence. `events/subscribe` with a cursor resumes after it, so nothing is missed across a restart. Without one, delivery starts from now. If the cursor is older than the retained history (1,000 events per brain by default), the result says `truncated: true` and delivery starts from the oldest retained event.
 - **Retries.** A failed delivery is retried with exponential backoff (up to 8 attempts) with the same `eventId`, and events for that subscription wait behind it, so order is kept. `410 Gone` ends the subscription. `413` skips the event.
 - **Lifetime.** Subscriptions last 7 days by default (`ttlMs` can ask for up to 30) and are renewed when ChatGPT calls `events/subscribe` again before `refreshBefore`. A subscription ends when it expires, when the brain is closed (after one final `brain.closed` event), or when the client's tokens are revoked or expire.
-- **Safety.** Callback URLs must be public HTTPS without credentials. Redirects are not followed. In Docker, the host name must also resolve only to public addresses. Each user can hold up to 100 subscriptions.
+- **Safety.** Callback URLs must be public HTTPS without credentials. Redirects are not followed. The host name must also resolve only to public addresses. Each user can hold up to 100 subscriptions.
 
-On Cloudflare, delivery starts in the background after each MCP request, and retries wake the Durable Object with an alarm. In Docker, delivery starts after each MCP request, retries use a timer, and a sweep every minute catches anything left over after a restart.
+Delivery starts in the background after each MCP request, retries use a timer, and a sweep every minute catches anything left over after a restart.
 
 ## Polling (`events/poll`)
 
