@@ -2,6 +2,7 @@ import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/
 import { Hono, type Context } from "hono";
 import { CLERK_SIGN_IN_ERRORS, type AccountService } from "./accounts.js";
 import { API_KEY_PREFIX, type ApiKeyService } from "./apikeys.js";
+import { FAVICON_CACHE, FAVICON_SVG, IMMUTABLE_CACHE, SPECULATION_RULES, SPECULATION_RULES_URL } from "./assets.js";
 import { CLERK_SIGNIN_JS, clerkPage } from "./clerkui.js";
 import { sha256Hex, verifyPassword } from "./crypto.js";
 import { BrainError } from "./errors.js";
@@ -61,14 +62,25 @@ export function createApp(opts: AppOptions): Hono {
 
   // ------------------------------------------------------------------ discovery
 
-  // The sign-in helper for pages that use Clerk. Static, so it can be cached briefly.
+  // The sign-in helper for pages that use Clerk. Pages link to a versioned URL, which browsers may keep for a year.
   app.get("/assets/clerk-signin.js", (c) =>
     c.body(CLERK_SIGNIN_JS, 200, {
       "content-type": "text/javascript; charset=utf-8",
-      "cache-control": "public, max-age=300",
+      "cache-control": c.req.query("v") ? IMMUTABLE_CACHE : "public, max-age=300",
       "x-content-type-options": "nosniff",
     }),
   );
+  app.get(SPECULATION_RULES_URL, (c) =>
+    c.body(SPECULATION_RULES, 200, {
+      "content-type": "application/speculationrules+json",
+      "cache-control": "public, max-age=3600",
+      "x-content-type-options": "nosniff",
+    }),
+  );
+  const favicon = (c: Context) =>
+    c.body(FAVICON_SVG, 200, { "content-type": "image/svg+xml", "cache-control": FAVICON_CACHE, "x-content-type-options": "nosniff" });
+  app.get("/favicon.svg", favicon);
+  app.get("/favicon.ico", favicon);
 
   if (opts.sessions) {
     registerWebsite(app, { base, store, sessions: opts.sessions, accounts, apiKeys: opts.apiKeys });

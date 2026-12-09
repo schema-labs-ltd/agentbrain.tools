@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { renderMarkdown, safeHref } from "../src/core/markdown.js";
 import { hashPassword } from "../src/core/crypto.js";
+import { CLERK_SIGNIN_URL } from "../src/core/clerkui.js";
+import { etagMatches } from "../src/core/web.js";
 import { BASE, OWNER, testInstance } from "./helpers.js";
 
 type T = ReturnType<typeof testInstance>;
@@ -214,6 +216,106 @@ describe("website", () => {
     expect((await t.fetch(`${BASE}/`, { headers: { cookie, ...HTML } })).headers.get("content-type")).toContain("html");
     now += 8 * 24 * 60 * 60 * 1000;
     expect(await (await t.fetch(`${BASE}/`, { headers: { cookie, ...HTML } })).text()).toContain('href="/login"');
+  });
+});
+
+describe("website caching", () => {
+  it("lets the browser keep pages privately and answers an unchanged page with 304", async () => {
+    const t = testInstance();
+    const { brain, docId } = await seed(t);
+    const cookie = await session(t);
+    for (const path of ["/", pathOf(brain.reference), `${pathOf(brain.reference)}/documents/${docId}`, "/keys"]) {
+      const first = await t.fetch(`${BASE}${path}`, { headers: { cookie, ...HTML } });
+      expect(first.status).toBe(200);
+      expect(first.headers.get("cache-control")).toBe("private, no-cache");
+      expect(first.headers.get("vary")).toBe("Cookie");
+      expect(first.headers.get("speculation-rules")).toBe('"/assets/speculation-rules.json"');
+      const etag = first.headers.get("etag")!;
+      expect(etag).toMatch(/^W\/"[0-9a-f]{32}"$/);
+      const again = await t.fetch(`${BASE}${path}`, { headers: { cookie, ...HTML, "if-none-match": etag } });
+      expect(again.status).toBe(304);
+      expect(await again.text()).toBe("");
+      expect(again.headers.get("etag")).toBe(etag);
+      // A strong form of the same tag (as a proxy may send) still matches.
+      const strong = await t.fetch(`${BASE}${path}`, { headers: { cookie, ...HTML, "if-none-match": etag.slice(2) } });
+      expect(strong.status).toBe(304);
+    }
+  });
+
+  it("sends a fresh page once it changes", async () => {
+    const t = testInstance();
+    const { brain, actor } = await seed(t);
+    const cookie = await session(t);
+    const first = await t.fetch(`${BASE}${pathOf(brain.reference)}`, { headers: { cookie, ...HTML } });
+    const etag = first.headers.get("etag")!;
+    t.store.createDocument(actor, brain.reference, { title: "Findings", description: "New", markdown: "x", summary: "add" });
+    const after = await t.fetch(`${BASE}${pathOf(brain.reference)}`, { headers: { cookie, ...HTML, "if-none-match": etag } });
+    expect(after.status).toBe(200);
+    expect(await after.text()).toContain("Findings");
+  });
+
+  it("never serves a kept page without a valid session", async () => {
+    const t = testInstance();
+    const { brain } = await seed(t);
+    const cookie = await session(t);
+    const first = await t.fetch(`${BASE}${pathOf(brain.reference)}`, { headers: { cookie, ...HTML } });
+    const etag = first.headers.get("etag")!;
+    const res = await t.fetch(`${BASE}${pathOf(brain.reference)}`, { headers: { ...HTML, "if-none-match": etag }, redirect: "manual" });
+    expect(res.status).toBe(303);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+
+  it("keeps sign-in, sign-out, form posts and OAuth uncached", async () => {
+    const t = testInstance();
+    await ready(t);
+    expect((await t.fetch(`${BASE}/login`, { headers: HTML })).headers.get("cache-control")).toBe("no-store");
+    const failed = await login(t, { password: "wrong password!" });
+    expect(failed.headers.get("cache-control")).toBe("no-store");
+    expect(failed.headers.get("etag")).toBeNull();
+    const cookie = await session(t);
+    const keys = await t.fetch(`${BASE}/keys`, {
+      method: "POST",
+      headers: { cookie, origin: BASE, "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ name: "", access: "read" }).toString(),
+    });
+    expect(keys.headers.get("cache-control")).toBe("no-store");
+    const out = await t.fetch(`${BASE}/logout`, { method: "POST", headers: { cookie, origin: BASE }, redirect: "manual" });
+    expect(out.headers.get("cache-control")).toBe("no-store");
+    expect(out.headers.get("clear-site-data")).toBe('"cache"');
+    const authorize = await t.fetch(`${BASE}/authorize?client_id=x`, { headers: HTML });
+    expect(authorize.headers.get("cache-control")).not.toContain("private");
+    expect(authorize.headers.get("etag")).toBeNull();
+    const mcp = await t.fetch(`${BASE}/mcp`, { method: "POST" });
+    expect(mcp.status).toBe(401);
+    expect(mcp.headers.get("etag")).toBeNull();
+  });
+
+  it("serves a favicon and the static assets with long caches", async () => {
+    const t = testInstance();
+    for (const path of ["/favicon.svg", "/favicon.ico"]) {
+      const res = await t.fetch(`${BASE}${path}`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe("image/svg+xml");
+      expect(res.headers.get("cache-control")).toBe("public, max-age=604800");
+    }
+    const rules = await t.fetch(`${BASE}/assets/speculation-rules.json`);
+    expect(rules.headers.get("content-type")).toBe("application/speculationrules+json");
+    const parsed = JSON.parse(await rules.text());
+    expect(JSON.stringify(parsed)).toContain("/logout*");
+    const landing = await (await t.fetch(`${BASE}/`, { headers: HTML })).text();
+    expect(landing).toContain('<link rel="icon" href="/favicon.svg"');
+    const versioned = await t.fetch(`${BASE}${CLERK_SIGNIN_URL}`);
+    expect(versioned.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    expect(CLERK_SIGNIN_URL).toMatch(/^\/assets\/clerk-signin\.js\?v=[0-9a-z]+$/);
+  });
+
+  it("compares ETags weakly", () => {
+    expect(etagMatches(undefined, 'W/"a"')).toBe(false);
+    expect(etagMatches('W/"a"', 'W/"a"')).toBe(true);
+    expect(etagMatches('"b", W/"a"', 'W/"a"')).toBe(true);
+    expect(etagMatches('"a"', 'W/"a"')).toBe(true);
+    expect(etagMatches('"b"', 'W/"a"')).toBe(false);
+    expect(etagMatches("*", 'W/"a"')).toBe(true);
   });
 });
 

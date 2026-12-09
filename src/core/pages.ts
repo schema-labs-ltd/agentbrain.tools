@@ -1,3 +1,4 @@
+import { FAVICON_LINK } from "./assets.js";
 import { clerkCsp, clerkScripts, type ClerkPage } from "./clerkui.js";
 import { SCOPES, type Scope } from "./oauth.js";
 
@@ -41,7 +42,7 @@ export const PAGE_HEADERS = {
 };
 
 function layout(title: string, body: string): string {
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${esc(title)}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">${FAVICON_LINK}<title>${esc(title)}</title><style>${STYLE}</style></head><body><main>${body}</main></body></html>`;
 }
 
 export function consentPage(opts: {
