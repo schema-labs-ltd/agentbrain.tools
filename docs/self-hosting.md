@@ -1,6 +1,6 @@
 # Running Agent Brain
 
-Agent Brain is one small service: an OAuth-protected MCP endpoint at `/mcp`, the OAuth endpoints it needs, and a SQLite database. The same code runs in Docker (Node and better-sqlite3) and on Cloudflare Workers (one SQLite-backed Durable Object).
+Agent Brain is one small service: an OAuth-protected MCP endpoint at `/mcp`, the OAuth endpoints it needs, and a SQLite database. It ships as one Docker image (Node and better-sqlite3).
 
 Every deployment needs three settings:
 
@@ -24,25 +24,15 @@ curl http://localhost:8787/healthz
 
 Data lives in the `agentbrain-data` volume (`/data/agentbrain.db`), so restarts and image upgrades keep brains and OAuth state. To upgrade, pull or rebuild the image and run `docker compose up -d` again; schema migrations run on start.
 
-Remote agents need HTTPS. Put the container behind a reverse proxy that terminates TLS (Caddy, Traefik, nginx or a Cloudflare Tunnel) and set `PUBLIC_URL` to that address.
+Remote agents need HTTPS. Put the container behind a reverse proxy that terminates TLS (Caddy, Traefik or nginx), have it set `X-Real-IP` to the client address, and set `PUBLIC_URL` to that address.
 
 **Backups:** copy `/data/agentbrain.db` while the container is stopped, or use `sqlite3 agentbrain.db ".backup backup.db"`. A closed brain's content is deleted from the live database immediately but remains in older backups until they expire, so keep backup retention short.
 
-## Cloudflare Workers
+## AWS
 
-`wrangler.jsonc` deploys the Worker with a SQLite-backed Durable Object. Edit `account_id`, `routes` and `PUBLIC_URL` for your own account and domain, then:
+The public instance at https://agentbrain.tools runs this image on AWS, defined in Terraform under [`infra/`](../infra/README.md): one EC2 instance with Caddy for HTTPS, the database on a separate encrypted EBS volume with daily snapshots, and secrets in SSM Parameter Store. Every push to `main` applies the Terraform and deploys the new image. The same layout works for your own account: change the account ID, state bucket, region and domain in `infra/`.
 
-```sh
-npm ci
-npx wrangler secret put OWNER_EMAIL
-npx wrangler secret put OWNER_PASSWORD
-# Optional, for accounts through Clerk:
-npx wrangler secret put CLERK_PUBLISHABLE_KEY
-npx wrangler secret put CLERK_SECRET_KEY
-npx wrangler deploy
-```
-
-All state for the instance lives in one Durable Object, which serialises writes and keeps each change transactional. That is plenty for a private instance.
+SQLite serialises writes and keeps each change transactional, which is plenty for a private instance. Run one copy of the server per database.
 
 ## Checking a deployment
 

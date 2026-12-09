@@ -28,7 +28,7 @@ export function timingSafeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
-// Cloudflare Workers cap PBKDF2 at 100,000 iterations.
+// Existing password hashes use 100,000 iterations.
 const PBKDF2_ITERATIONS = 100_000;
 
 async function pbkdf2(password: string, salt: Uint8Array, iterations: number): Promise<string> {

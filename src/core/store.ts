@@ -50,7 +50,7 @@ export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 /** Statuses that still need someone to act. */
 export const ACTIVE_REQUEST_STATUSES: readonly RequestStatus[] = ["open", "accepted"];
 
-/** Image bytes are stored in chunks below the 2 MB Durable Object row limit. */
+/** Image bytes are stored in 1 MB chunks. */
 const IMAGE_CHUNK_BYTES = 1024 * 1024;
 /** Upload and download links last this long. */
 export const IMAGE_LINK_TTL_MS = 15 * 60 * 1000;

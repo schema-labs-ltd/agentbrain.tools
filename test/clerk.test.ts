@@ -74,7 +74,7 @@ async function webLogin(t: ReturnType<typeof testInstance>, clerkToken: string, 
   return t.fetch(`${BASE}/login`, {
     method: "POST",
     // A fresh address each time, so the failed-attempt limit does not get in the way.
-    headers: { "content-type": "application/x-www-form-urlencoded", origin, "cf-connecting-ip": `10.0.0.${++ip % 250}` },
+    headers: { "content-type": "application/x-www-form-urlencoded", origin, "x-real-ip": `10.0.0.${++ip % 250}` },
     body: new URLSearchParams({ clerk_token: clerkToken, next: "/" }).toString(),
     redirect: "manual",
   });

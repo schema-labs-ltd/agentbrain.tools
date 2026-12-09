@@ -18,7 +18,7 @@ A key acts as the person who created it on the MCP endpoint (`/mcp`), within the
 
 The list on the same page shows each key's name, first few characters, access, projects, creation time and when it was last used (updated at most once a minute). **Revoke** stops a key immediately: the next request that uses it gets HTTP 401. A key also stops working if its owner's account is removed or suspended. Each account can have up to 50 keys.
 
-Treat a key like a password. Keep it in a secret store (for example `npx wrangler secret put AGENTBRAIN_API_KEY` for a Cloudflare Worker), never in a repository, a brain or a prompt.
+Treat a key like a password. Keep it in a secret store (for example an environment variable from your CI or cloud secret manager), never in a repository, a brain or a prompt.
 
 ## Using a key
 

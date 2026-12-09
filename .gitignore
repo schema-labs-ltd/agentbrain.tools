@@ -2,8 +2,6 @@ node_modules/
 dist/
 data/
 .env
-.dev.vars
-.wrangler/
 coverage/
 .terraform/
 *.tfstate

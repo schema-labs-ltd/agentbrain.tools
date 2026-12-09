@@ -76,7 +76,7 @@ export function registerWebsite(
     return !site || site === "same-origin" || site === "none";
   };
 
-  const clientKey = (c: Context) => c.req.header("cf-connecting-ip") ?? c.req.header("x-real-ip") ?? "direct";
+  const clientKey = (c: Context) => c.req.header("x-real-ip") ?? "direct";
 
   type Handler = (c: Context, user: SiteUser & { userId: string }) => Response | Promise<Response>;
   const signedIn = (handler: Handler) => async (c: Context) => {

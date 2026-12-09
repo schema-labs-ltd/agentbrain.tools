@@ -189,7 +189,7 @@ const MIGRATIONS: string[][] = [
       updated_by TEXT NOT NULL,
       PRIMARY KEY (brain_id, id)
     )`,
-    // Image bytes, split into chunks because a Durable Object SQLite row is limited to 2 MB.
+    // Image bytes, split into 1 MB chunks so no single row holds a whole image.
     `CREATE TABLE image_chunks (
       brain_id TEXT NOT NULL,
       image_id TEXT NOT NULL,

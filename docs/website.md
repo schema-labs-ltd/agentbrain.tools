@@ -22,7 +22,7 @@ Opening a project or brain that belongs to another account shows a "Belongs to a
 
 - A successful sign-in sets an `HttpOnly`, `SameSite=Lax` session cookie that lasts seven days. On HTTPS deployments it is a `Secure`, `__Host-` cookie. The server stores only a SHA-256 hash of the cookie value.
 - Sign-in and sign-out reject posts from other sites (the `Origin` header must match `PUBLIC_URL`).
-- After 10 failed attempts from one address in 15 minutes, further attempts from that address are refused until the window passes. On Cloudflare the address comes from `CF-Connecting-IP`; behind your own proxy, set `X-Real-IP`.
+- After 10 failed attempts from one address in 15 minutes, further attempts from that address are refused until the window passes. The address comes from the `X-Real-IP` header, which the reverse proxy in front of the server must set (the AWS deployment's Caddy does).
 - Signing out deletes the session on the server, and with Clerk also signs the browser out of Clerk.
 - With Clerk, a session ends within 15 minutes of the person being removed, banned or locked in Clerk.
 

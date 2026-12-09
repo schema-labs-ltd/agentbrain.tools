@@ -5,7 +5,7 @@ The first version should make shared context reliable without becoming a task ma
 
 # Status
 
-Phase 1 is implemented: an OAuth-protected MCP server with projects, brains, revision-checked Markdown documents, a change feed, and close with or without export. It runs on Cloudflare Workers or in Docker from the same code.
+Phase 1 is implemented: an OAuth-protected MCP server with projects, brains, revision-checked Markdown documents, a change feed, and close with or without export. It runs as one Docker image; the public instance runs it on AWS, defined in Terraform ([infra/](infra/README.md)).
 
 A read-only website lets the owner browse every project, task and document from a desktop or phone, with sanitised Markdown rendering. Sign in at the server's address (for example https://agentbrain.tools). With Clerk configured, several people can each have their own account, added by invitation; see [docs/accounts.md](docs/accounts.md).
 
@@ -13,7 +13,7 @@ Brains can also hold images (PNG, JPEG, GIF, WebP) so agents can pass on screens
 
 Change events are delivered to ChatGPT through MCP events (signed webhooks, built into the server) and to Claude Code through channels (a small local bridge). Other clients poll the change feed.
 
-- [Running Agent Brain](docs/self-hosting.md): Docker, Cloudflare and the smoke test.
+- [Running Agent Brain](docs/self-hosting.md): Docker, AWS and the smoke test.
 - [Global agent rule](docs/agent-rule.md): connecting agent clients and recognising `agentBrain:` references.
 - [Best practices for agents](docs/best-practices.md): when to create brains and documents, what belongs in them, consolidation, conflicts, events and closing.
 - [Plugins for Claude and ChatGPT](docs/plugins.md): install the Agent Brain server and skill from this repository's marketplace, for example `/plugin install agentbrain --marketplace schema-labs-ltd/agentbrain.tools`.
@@ -45,7 +45,7 @@ The rest of this README is the product plan the implementation follows.
 
 - Closing a task deletes its brain. An export can be returned for the agent to archive elsewhere, but keeping an archive is optional.
 
-- The software will be open source, with a very simple launch experience targeted at Docker, Railway and Cloudflare.
+- The software will be open source, with a very simple launch experience targeted at Docker, Railway and AWS.
 
 - References take the form `agentBrain:<project>.<task>`: the stable project token and the task's brain identifier, both unguessable. A user-installed global agent rule recognises them and connects through the configured MCP server.
 
@@ -165,7 +165,7 @@ The launch goal is a short setup flow: choose a deployment option, configure the
 
 **Railway:** aim for a deploy template using the same server image or application, with durable database or volume configuration, generated secrets and a documented public endpoint. Avoid relying on ephemeral container files for documents, events or export state.
 
-**Cloudflare:** provide a deployment configuration suited to the selected Cloudflare runtime. A Workers route may require runtime-compatible code and adapters for durable database, coordination and object storage, rather than running the Docker image unchanged. Keep the core behaviour and MCP contract consistent across targets, and verify streaming, request limits, event reconnects and export handling on that runtime.
+**AWS:** the reference deployment (built 2026-12-09, [#30](https://github.com/schema-labs-ltd/agentbrain.tools/issues/30)): the same Docker image on one EC2 instance behind Caddy, the database on an encrypted EBS volume with daily snapshots, secrets in SSM Parameter Store, all defined in Terraform under `infra/` and deployed from `main` by GitHub Actions. Keep the core behaviour and MCP contract consistent across targets.
 
 Treat these as deployment targets to build and test, not currently supported launch buttons. Start with the simplest reference deployment, then validate the other two against the same acceptance suite. Avoid making a multi-service architecture a prerequisite for a small private instance.
 
@@ -193,7 +193,7 @@ Add close without export, close with export, deletion cleanup and clear export e
 
 ## Phase 4 Validate every deployment target
 
-Add the Railway template and the Cloudflare deployment. Run the same acceptance suite against Docker, Railway and Cloudflare, including durable data surviving restart and upgrade. Test the global agent rule in each initial client against each target, and publish the setup guide.
+Add the Railway template. Run the same acceptance suite against Docker, Railway and AWS, including durable data surviving restart and upgrade. Test the global agent rule in each initial client against each target, and publish the setup guide.
 
 These phases describe the build sequence, not delivery dates or a commitment to a particular technology stack.
 
@@ -217,7 +217,7 @@ These phases describe the build sequence, not delivery dates or a commitment to 
 
 - The first version contains no task list, agent routing, code execution or automatic model launching.
 
-- A fresh installation can be launched through documented Docker, Railway and Cloudflare paths, with durable data surviving restart and upgrade.
+- A fresh installation can be launched through documented Docker, Railway and AWS paths, with durable data surviving restart and upgrade.
 
 - A configured global agent rule recognises `agentBrain:` references, resolves only through the intended trusted server and still enforces OAuth permissions.
 
@@ -235,6 +235,6 @@ These phases describe the build sequence, not delivery dates or a commitment to 
 
 - **Open-source licence:** choose the licence and contribution policy before release.
 
-- **Deployment baseline:** which runtime and storage combination should be the reference implementation, and which Cloudflare deployment model will be supported?
+- **Deployment baseline:** Docker with SQLite on a persistent volume is the reference implementation, deployed to AWS (decided 2026-12-09). Which other hosts should get a ready-made template?
 
 - **Multiple instances:** is one configured server per agent profile sufficient initially, or is a trusted instance mapping needed from the first release?
