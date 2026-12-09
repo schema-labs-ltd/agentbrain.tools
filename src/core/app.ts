@@ -9,6 +9,7 @@ import { BrainError } from "./errors.js";
 import { extensionFor, imageHeaders } from "./images.js";
 import { SUPPORTED_SIGNING_ALGS } from "./jwt.js";
 import type { EventService } from "./events.js";
+import { log, logError, redactPath, securityTag, truncate } from "./log.js";
 import { createMcpServer, readLimited, SERVER_VERSION } from "./mcp.js";
 import { ALL_SCOPES, OAuthError, type FetchFn, type OAuthService, type Scope, type TokenInfo } from "./oauth.js";
 import { clerkPageHeaders, consentPage, errorPage, PAGE_HEADERS } from "./pages.js";
@@ -35,6 +36,8 @@ export interface AppOptions {
   accounts: AccountService;
   /** API keys for agents that cannot complete an OAuth sign-in. Omit to accept only OAuth access tokens. */
   apiKeys?: ApiKeyService;
+  /** Write one structured log entry per request (see log.ts). Off by default, so tests stay quiet. */
+  accessLog?: boolean;
 }
 
 /** Large enough for an inline base64 image at the default 5 MiB limit, plus JSON overhead. */
@@ -48,6 +51,38 @@ export function createApp(opts: AppOptions): Hono {
   const { store, oauth, accounts } = opts;
   const clerkUi = accounts.clerk ? clerkPage(accounts.clerk) : undefined;
   const app = new Hono();
+  // OAuth error codes by request, for the access log.
+  const oauthErrors = new WeakMap<Request, string>();
+
+  if (opts.accessLog) {
+    // One line per request. Only the method, a redacted path (no query string), status, timing,
+    // client address and user agent: never headers, cookies, bodies or tokens.
+    app.use("*", async (c, next) => {
+      const started = performance.now();
+      await next();
+      const path = new URL(c.req.url).pathname;
+      const status = c.res.status;
+      const security = securityTag({
+        method: c.req.method,
+        path,
+        status,
+        credentials: !!c.req.header("authorization"),
+        oauthError: oauthErrors.get(c.req.raw),
+      });
+      log({
+        level: status >= 500 ? "error" : security ? "warn" : "info",
+        msg: "request",
+        method: c.req.method,
+        path: redactPath(path),
+        status,
+        ms: Math.round(performance.now() - started),
+        ip: c.req.header("x-real-ip") ?? "direct",
+        ua: truncate(c.req.header("user-agent"), 200),
+        ...(security ? { security } : {}),
+        ...(oauthErrors.has(c.req.raw) ? { oauth_error: oauthErrors.get(c.req.raw) } : {}),
+      });
+    });
+  }
 
   app.use("*", async (c, next) => {
     if (opts.ready) await opts.ready();
@@ -55,8 +90,11 @@ export function createApp(opts: AppOptions): Hono {
   });
 
   app.onError((err, c) => {
-    if (err instanceof OAuthError) return c.json(err.toJSON(), err.status as 400);
-    console.error(err);
+    if (err instanceof OAuthError) {
+      oauthErrors.set(c.req.raw, err.error);
+      return c.json(err.toJSON(), err.status as 400);
+    }
+    logError("unhandled error", err, { method: c.req.method, path: redactPath(new URL(c.req.url).pathname) });
     return c.json({ error: "server_error", error_description: "Unexpected server error." }, 500);
   });
 

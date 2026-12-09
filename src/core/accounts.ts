@@ -1,5 +1,6 @@
 import type { ClerkAuth } from "./clerk.js";
 import { newOpaqueId } from "./ids.js";
+import { logError } from "./log.js";
 import { one, type Sql } from "./sql.js";
 
 /** How long a user's Clerk status is trusted before it is checked again. */
@@ -36,7 +37,7 @@ export class AccountService {
       if (!clerkUserId) return { ok: false, reason: "invalid" };
       user = await this.clerk.getUser(clerkUserId);
     } catch (e) {
-      console.error("Clerk sign-in check failed", e);
+      logError("Clerk sign-in check failed", e);
       return { ok: false, reason: "unavailable" };
     }
     if (!user || !user.active) return { ok: false, reason: "inactive" };
@@ -95,7 +96,7 @@ export class AccountService {
       this.sql.run(`UPDATE users SET disabled = ?, clerk_checked_at = ? WHERE id = ?`, active ? 0 : 1, this.now(), userId);
       return active;
     } catch (e) {
-      console.error("Clerk status check failed; keeping the last known status", e);
+      logError("Clerk status check failed; keeping the last known status", e);
       return row.disabled === 0;
     }
   }

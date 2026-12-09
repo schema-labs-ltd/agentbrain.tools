@@ -7,6 +7,7 @@ import { hashPassword, verifyPassword } from "./crypto.js";
 import { EventService, type EventOptions } from "./events.js";
 import { OAuthService, type FetchFn } from "./oauth.js";
 import { migrate } from "./schema.js";
+import { log } from "./log.js";
 import type { Sql } from "./sql.js";
 import { BrainStore, DEFAULT_LIMITS, type Limits } from "./store.js";
 import { WebSessionService } from "./websession.js";
@@ -58,7 +59,7 @@ export function limitsFrom(config: InstanceConfig): Limits {
  */
 export async function ensureOwner(store: BrainStore, email: string | undefined, password: string | undefined, clerk = false): Promise<void> {
   if (!email || !password) {
-    if (!clerk) console.warn("OWNER_EMAIL and OWNER_PASSWORD are not set: nobody can sign in.");
+    if (!clerk) log({ level: "warn", msg: "OWNER_EMAIL and OWNER_PASSWORD are not set: nobody can sign in." });
     return;
   }
   if (password.length < 12) throw new Error("OWNER_PASSWORD must be at least 12 characters.");
@@ -88,6 +89,8 @@ export interface InstanceDeps {
   events?: EventOptions;
   /** Called after MCP requests; the runtime decides how to run delivery in the background. */
   afterMcpRequest?: () => void;
+  /** Log every request as structured JSON (production); see log.ts. */
+  accessLog?: boolean;
 }
 
 export function createInstance(
@@ -110,6 +113,6 @@ export function createInstance(
   }));
   const sessions = new WebSessionService(sql, now);
   const apiKeys = new ApiKeyService(sql, now);
-  const app = createApp({ publicUrl: config.PUBLIC_URL, store, oauth, events, sessions, ready, afterMcpRequest: deps.afterMcpRequest, fetch: deps.fetch, accounts, apiKeys });
+  const app = createApp({ publicUrl: config.PUBLIC_URL, store, oauth, events, sessions, ready, afterMcpRequest: deps.afterMcpRequest, fetch: deps.fetch, accounts, apiKeys, accessLog: deps.accessLog });
   return { app, store, oauth, events, accounts, apiKeys };
 }
