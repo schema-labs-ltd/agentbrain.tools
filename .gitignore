@@ -5,3 +5,6 @@ data/
 .dev.vars
 .wrangler/
 coverage/
+.terraform/
+*.tfstate
+*.tfstate.*

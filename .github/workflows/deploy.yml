@@ -1,0 +1,105 @@
+name: Deploy
+
+# Every push to main applies infra/production, builds the image, pushes it to
+# ECR and deploys it to the instance through SSM. Runs one at a time.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  AWS_REGION: eu-west-2
+  DEPLOY_ROLE: arn:aws:iam::926114524989:role/agentbrain-github-deploy
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  infra:
+    needs: test
+    runs-on: ubuntu-latest
+    outputs:
+      repository: ${{ steps.out.outputs.repository }}
+      instance: ${{ steps.out.outputs.instance }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.3
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Terraform apply
+        working-directory: infra/production
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve -lock-timeout=5m
+      - id: out
+        working-directory: infra/production
+        run: |
+          echo "repository=$(terraform output -raw ecr_repository_url)" >> "$GITHUB_OUTPUT"
+          echo "instance=$(terraform output -raw instance_id)" >> "$GITHUB_OUTPUT"
+
+  image:
+    needs: infra
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+      - name: Build and push
+        run: |
+          docker build -t "${{ needs.infra.outputs.repository }}:${{ github.sha }}" .
+          docker push "${{ needs.infra.outputs.repository }}:${{ github.sha }}"
+
+  deploy:
+    needs: [infra, image]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ env.DEPLOY_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Deploy through SSM
+        env:
+          INSTANCE: ${{ needs.infra.outputs.instance }}
+          IMAGE: ${{ needs.infra.outputs.repository }}:${{ github.sha }}
+        run: |
+          # A new instance needs a few minutes to boot and register with SSM.
+          for _ in $(seq 1 60); do
+            state=$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$INSTANCE" --query 'InstanceInformationList[0].PingStatus' --output text)
+            [ "$state" = "Online" ] && break; sleep 10
+          done
+          id=$(aws ssm send-command --instance-ids "$INSTANCE" --document-name AWS-RunShellScript \
+            --comment "deploy ${GITHUB_SHA::7}" \
+            --parameters "commands=[\"cloud-init status --wait >/dev/null || true\",\"/usr/local/bin/agentbrain-deploy $IMAGE\"]" \
+            --query Command.CommandId --output text)
+          for _ in $(seq 1 90); do
+            status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" --query Status --output text 2>/dev/null || echo Pending)
+            case "$status" in Success|Failed|Cancelled|TimedOut) break;; esac
+            sleep 5
+          done
+          aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" --query '[StandardOutputContent,StandardErrorContent]' --output text
+          [ "$status" = "Success" ]

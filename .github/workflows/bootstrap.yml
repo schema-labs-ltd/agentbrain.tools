@@ -1,0 +1,28 @@
+name: Bootstrap
+
+# Applies infra/bootstrap (Terraform state bucket and the GitHub deploy and
+# plan roles). Run by hand only, after changing infra/bootstrap.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.3
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::926114524989:role/agentbrain-github-deploy
+          aws-region: eu-west-2
+      - working-directory: infra/bootstrap
+        run: |
+          terraform init -input=false
+          terraform apply -input=false -auto-approve -lock-timeout=5m

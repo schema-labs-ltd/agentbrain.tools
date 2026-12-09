@@ -1,0 +1,174 @@
+#!/bin/bash
+# Agent Brain production host (Amazon Linux 2023). Rendered by Terraform:
+# changing this file replaces the instance; the data volume is kept.
+set -euo pipefail
+
+dnf install -y docker
+systemctl enable --now docker
+
+# ---- Data volume -----------------------------------------------------------
+# The attached EBS volume holds the database (/data/agentbrain) and Caddy's
+# certificates (/data/caddy). It is formatted only when it has no filesystem.
+VOL=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${data_volume_id}
+for _ in $(seq 1 120); do [ -e "$VOL" ] && break; sleep 5; done
+[ -e "$VOL" ] || { echo "data volume $VOL never appeared" >&2; exit 1; }
+if [ -z "$(blkid -o value -s TYPE "$VOL" || true)" ]; then
+  mkfs.ext4 -L agentbrain-data "$VOL"
+fi
+mkdir -p /data
+grep -q 'LABEL=agentbrain-data' /etc/fstab || echo 'LABEL=agentbrain-data /data ext4 defaults,nofail,noatime 0 2' >> /etc/fstab
+mount -a
+mkdir -p /data/agentbrain /data/caddy/data /data/caddy/config /data/import
+chown 1000:1000 /data/agentbrain
+
+# ---- Configuration ---------------------------------------------------------
+mkdir -p /etc/agentbrain
+cat > /etc/agentbrain/host.env <<'CONF'
+REGION=${region}
+PARAM_PATH=${param_path}
+PUBLIC_URL=${public_url}
+REGISTRY=${registry}
+LOG_GROUP=${log_group}
+CONF
+
+cat > /etc/agentbrain/Caddyfile <<'CONF'
+{
+%{ if acme_email != "" ~}
+	email ${acme_email}
+%{ endif ~}
+	# Certificates are requested on the first HTTPS request for a listed name,
+	# so nothing is requested before DNS points here.
+	on_demand_tls {
+		ask http://127.0.0.1:5555/allowed
+	}
+}
+
+http://127.0.0.1:5555 {
+	bind 127.0.0.1
+	@allowed query ${join(" ", [for h in hostnames : "domain=${h}"])}
+	respond @allowed 200
+	respond 404
+}
+
+${join(", ", hostnames)} {
+	tls {
+		on_demand
+	}
+	encode zstd gzip
+	reverse_proxy app:8787 {
+		header_up X-Real-IP {remote_host}
+	}
+}
+CONF
+
+# ---- Scripts ---------------------------------------------------------------
+# Logs in to ECR, pulls the configured image and writes the app's environment
+# from SSM Parameter Store (placeholders are skipped).
+cat > /usr/local/bin/agentbrain-env <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+. /etc/agentbrain/host.env
+IMAGE=$(cat /etc/agentbrain/image)
+aws ecr get-login-password --region "$REGION" | docker login --username AWS --password-stdin "$REGISTRY" >/dev/null
+docker pull -q "$IMAGE" >/dev/null
+umask 077
+mkdir -p /run/agentbrain
+{
+  echo "PUBLIC_URL=$PUBLIC_URL"
+  aws ssm get-parameters-by-path --region "$REGION" --path "$PARAM_PATH" --with-decryption \
+    --query 'Parameters[?Value!=`unset`].[Name,Value]' --output text |
+    while IFS=$'\t' read -r name value; do echo "$${name##*/}=$value"; done
+} > /run/agentbrain/env.tmp
+mv /run/agentbrain/env.tmp /run/agentbrain/env
+SCRIPT
+
+# Deploys an image: agentbrain-deploy <registry>/agentbrain:<tag>
+cat > /usr/local/bin/agentbrain-deploy <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+[ -n "$${1:-}" ] || { echo "usage: agentbrain-deploy <image>" >&2; exit 2; }
+echo "$1" > /etc/agentbrain/image
+# Remembered on the data volume so a replacement instance starts the same image.
+echo "$1" > /data/agentbrain/.image
+systemctl restart agentbrain-app
+for _ in $(seq 1 60); do
+  if docker exec app node -e "fetch('http://127.0.0.1:8787/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))" 2>/dev/null; then
+    echo "healthy: $1"; exit 0
+  fi
+  sleep 2
+done
+echo "app did not become healthy" >&2
+journalctl -u agentbrain-app -n 50 --no-pager >&2 || true
+exit 1
+SCRIPT
+
+# Replaces the database with a dump: agentbrain-import s3://bucket/key
+# The previous database is kept beside it as agentbrain.db.before-import-<time>.
+cat > /usr/local/bin/agentbrain-import <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+. /etc/agentbrain/host.env
+[ -n "$${1:-}" ] || { echo "usage: agentbrain-import s3://bucket/dump.ndjson" >&2; exit 2; }
+IMAGE=$(cat /etc/agentbrain/image)
+aws s3 cp --region "$REGION" --only-show-errors "$1" /data/import/dump.ndjson
+chmod 644 /data/import/dump.ndjson
+systemctl stop agentbrain-app
+status=0
+docker run --rm --user 1000:1000 -v /data/agentbrain:/data -v /data/import:/import:ro "$IMAGE" \
+  node dist/node/import.js /import/dump.ndjson /data/agentbrain.db --replace > /data/import/report.json || status=$?
+truncate -s 0 /data/import/dump.ndjson
+cat /data/import/report.json
+systemctl start agentbrain-app
+exit $status
+SCRIPT
+chmod 755 /usr/local/bin/agentbrain-env /usr/local/bin/agentbrain-deploy /usr/local/bin/agentbrain-import
+
+# ---- Services --------------------------------------------------------------
+docker network inspect agentbrain >/dev/null 2>&1 || docker network create agentbrain
+
+cat > /etc/systemd/system/agentbrain-app.service <<'UNIT'
+[Unit]
+Description=Agent Brain app container
+After=docker.service network-online.target
+Requires=docker.service
+ConditionPathExists=/etc/agentbrain/image
+
+[Service]
+EnvironmentFile=/etc/agentbrain/host.env
+Restart=always
+RestartSec=10
+TimeoutStartSec=300
+ExecStartPre=/usr/local/bin/agentbrain-env
+ExecStartPre=-/usr/bin/docker rm -f app
+ExecStart=/bin/sh -c 'exec /usr/bin/docker run --rm --name app --network agentbrain --env-file /run/agentbrain/env -v /data/agentbrain:/data --log-driver awslogs --log-opt awslogs-region=$${REGION} --log-opt awslogs-group=$${LOG_GROUP} --log-opt awslogs-stream=app "$(cat /etc/agentbrain/image)"'
+ExecStop=/usr/bin/docker stop -t 20 app
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+cat > /etc/systemd/system/agentbrain-caddy.service <<'UNIT'
+[Unit]
+Description=Caddy HTTPS proxy for Agent Brain
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+EnvironmentFile=/etc/agentbrain/host.env
+Restart=always
+RestartSec=10
+ExecStartPre=-/usr/bin/docker rm -f caddy
+ExecStart=/bin/sh -c 'exec /usr/bin/docker run --rm --name caddy --network agentbrain -p 80:80 -p 443:443 -p 443:443/udp -v /etc/agentbrain/Caddyfile:/etc/caddy/Caddyfile:ro -v /data/caddy/data:/data -v /data/caddy/config:/config --log-driver awslogs --log-opt awslogs-region=$${REGION} --log-opt awslogs-group=$${LOG_GROUP} --log-opt awslogs-stream=caddy caddy:2'
+ExecStop=/usr/bin/docker stop -t 20 caddy
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+# A replacement instance starts the last image deployed, if any.
+if [ -s /data/agentbrain/.image ] && [ ! -e /etc/agentbrain/image ]; then cp /data/agentbrain/.image /etc/agentbrain/image; fi
+
+systemctl daemon-reload
+systemctl enable --now agentbrain-caddy
+systemctl enable agentbrain-app
+if [ -e /etc/agentbrain/image ]; then systemctl start agentbrain-app; fi
