@@ -1,0 +1,51 @@
+# Working on Agent Brain
+
+Agent Brain is an OAuth-protected MCP server that lets several AI agents share the Markdown context of one task. These are the rules for any agent changing this repository, whatever model or client it runs on. Product behaviour is described in [README.md](README.md) and [docs/](docs/).
+
+## Layout
+
+- `src/core/`: the server (MCP tools in `mcp.ts`, storage in `store.ts` and `schema.ts`, OAuth in `oauth.ts`, website in `web.ts` and `site.ts`, events in `events.ts`).
+- `src/node/`: the Node entry point and SQLite adapter. `src/channel/`: the Claude Code channel bridge.
+- `test/`: Vitest suites. Use `test/helpers.ts` to run the app in process.
+- `plugins/agentbrain/`: the Claude and ChatGPT plugin (MCP config and the `agent-brain` skill).
+- `infra/`: Terraform for production on AWS (see [infra/README.md](infra/README.md)).
+- `scripts/`: `smoke.ts` (end-to-end check), `sync-guide.ts` and `plan-guard.ts`.
+
+## Commands
+
+```sh
+npm ci
+npm run typecheck   # tsc over src, test and scripts
+npm test            # vitest
+npm run build
+npm run dev         # local server on :8787; set OWNER_EMAIL and OWNER_PASSWORD (12+ characters)
+npm run smoke       # against AGENTBRAIN_URL; see docs/self-hosting.md
+```
+
+CI runs these checks on every PR:
+
+- **test:** typecheck, test and build.
+- **docker:** builds the image, checks `/healthz` and runs the smoke test against the container.
+- **terraform:** `fmt` and `validate`, then plans production and refuses deletes or replacements.
+
+## A merge is a production deploy
+
+Every push to `main` runs the Deploy workflow. It runs CI, then `terraform apply`, then deploys the new image to https://agentbrain.tools. So:
+
+- Merge only once every check on the PR has passed. Never merge while checks are running.
+- If the production plan deletes or replaces a resource, CI fails. Confirm that the replacement is intended, say so in the PR, then add the `infra-replace-ok` label. Editing `infra/production/templates/user-data.sh.tftpl` replaces the instance.
+- Never edit the Terraform state, the AWS account or the DNS by hand to work around a failing check.
+
+## Keep these in step
+
+- **Guide.** After editing `plugins/agentbrain/skills/agent-brain/SKILL.md`, run `npm run sync-guide`. A test fails if `src/core/guide.ts` differs.
+- **Plugin version.** When the skill or the server's tools change, bump the version in both plugin manifests and both marketplace entries (`docs/plugins.md`). `test/plugins.test.ts` checks that they match.
+- **Agent guidance.** `docs/best-practices.md`, `docs/agent-rule.md`, the skill and the server's MCP instructions say the same things. Change them together.
+- **Docs.** Update the page in `docs/` that describes any behaviour, configuration or environment variable you change.
+
+## Pull requests and issues
+
+- Start each piece of work from a GitHub issue and link it from the PR (`Closes #N`).
+- Title PRs and commits as `Area: what changes`, for example `Website: let browsers keep pages`.
+- Add a test that fails without your change. Never skip, weaken or delete a test or check to get green.
+- Never commit secrets, API keys or `.env` files.
