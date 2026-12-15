@@ -1,7 +1,10 @@
 name: Deploy
 
-# Every push to main applies infra/production, builds the image, pushes it to
-# ECR and deploys it to the instance through SSM. Runs one at a time.
+# Every push to main first runs the whole CI workflow (tests, build, the Docker
+# image with a smoke test, Terraform checks). Only if it passes does it apply
+# infra/production, build the image, push it to ECR and deploy it to the
+# instance through SSM, then smoke-test production when SMOKE_API_KEY is set.
+# Runs one at a time.
 on:
   push:
     branches: [main]
@@ -20,20 +23,11 @@ env:
   DEPLOY_ROLE: arn:aws:iam::926114524989:role/agentbrain-github-deploy
 
 jobs:
-  test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm run typecheck
-      - run: npm test
+  ci:
+    uses: ./.github/workflows/ci.yml
 
   infra:
-    needs: test
+    needs: ci
     runs-on: ubuntu-latest
     outputs:
       repository: ${{ steps.out.outputs.repository }}
@@ -103,3 +97,27 @@ jobs:
           done
           aws ssm get-command-invocation --command-id "$id" --instance-id "$INSTANCE" --query '[StandardOutputContent,StandardErrorContent]' --output text
           [ "$status" = "Success" ]
+
+  smoke:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      # Opt-in: add an Agent Brain API key (read and write, ideally limited to
+      # the "Agent Brain smoke test" project) as the SMOKE_API_KEY secret. The
+      # run reuses one brain in that project and empties it again.
+      - name: Smoke test production
+        env:
+          AGENTBRAIN_URL: https://agentbrain.tools
+          AGENTBRAIN_API_KEY: ${{ secrets.SMOKE_API_KEY }}
+        run: |
+          if [ -z "$AGENTBRAIN_API_KEY" ]; then
+            echo "SMOKE_API_KEY is not set, so production is not smoke-tested." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          npm ci
+          npm run smoke

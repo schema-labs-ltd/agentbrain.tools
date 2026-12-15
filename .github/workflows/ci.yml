@@ -1,9 +1,12 @@
 name: CI
 
+# Runs on every pull request, and from Deploy (workflow_call) before every
+# production deploy, so a deploy only happens when these same checks pass.
 on:
-  push:
-    branches: [main]
   pull_request:
+    # labeled/unlabeled re-run the plan guard when `infra-replace-ok` changes.
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  workflow_call:
 
 jobs:
   test:
@@ -23,6 +26,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
       - name: Build the production image
         run: docker build -t agentbrain:ci .
       - name: Start it and check /healthz
@@ -31,17 +38,32 @@ jobs:
             -e OWNER_EMAIL=ci@example.com -e OWNER_PASSWORD=ci-password-123456 agentbrain:ci
           for _ in $(seq 1 30); do curl -sf http://localhost:8787/healthz && exit 0; sleep 1; done
           docker logs ab; exit 1
+      - run: npm ci
+      - name: Smoke test against the container
+        env:
+          AGENTBRAIN_URL: http://localhost:8787
+          OWNER_EMAIL: ci@example.com
+          OWNER_PASSWORD: ci-password-123456
+        run: npm run smoke
+      - name: Container log
+        if: failure()
+        run: docker logs ab
 
   terraform:
     runs-on: ubuntu-latest
     permissions:
       contents: read
       id-token: write
+    env:
+      # Plan production only for PRs from this repository. Dependabot PRs get
+      # no OIDC token, so they skip the plan as well.
+      PLAN: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.17.3
+          terraform_wrapper: false
       - run: terraform fmt -check -recursive infra
       - name: Validate both stacks
         run: |
@@ -50,14 +72,30 @@ jobs:
             terraform -chdir=infra/$stack validate
           done
       - name: AWS credentials (read-only plan role)
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: env.PLAN == 'true'
         uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: arn:aws:iam::926114524989:role/agentbrain-github-plan
           aws-region: eu-west-2
       - name: Plan production
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: env.PLAN == 'true'
+        # shell: bash adds pipefail, so a failing plan is not hidden by tee.
+        shell: bash
         run: |
           terraform -chdir=infra/production init -input=false -reconfigure
-          terraform -chdir=infra/production plan -input=false -no-color -lock-timeout=5m | tee plan.txt
+          terraform -chdir=infra/production plan -input=false -no-color -lock-timeout=5m -out=tfplan | tee plan.txt
+          terraform -chdir=infra/production show -json tfplan > plan.json
           { echo '### Terraform plan (production)'; echo '```'; grep -E '^(Plan:|No changes)' plan.txt || true; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@v4
+        if: env.PLAN == 'true'
+        with:
+          node-version: 22
+      # A plan that deletes or replaces anything (for example the instance,
+      # when the user-data template changes) fails here. Add the
+      # `infra-replace-ok` label to the PR once the replacement is intended.
+      - name: Refuse unlabelled deletes and replacements
+        if: env.PLAN == 'true'
+        env:
+          ALLOW_REPLACE: ${{ contains(github.event.pull_request.labels.*.name, 'infra-replace-ok') }}
+        shell: bash
+        run: node --experimental-strip-types scripts/plan-guard.ts plan.json | tee -a "$GITHUB_STEP_SUMMARY"
