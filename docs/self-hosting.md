@@ -36,11 +36,21 @@ SQLite serialises writes and keeps each change transactional, which is plenty fo
 
 ## Checking a deployment
 
-`scripts/smoke.ts` signs two OAuth clients in as the owner, shares a brain between them, forces and resolves an edit conflict, and closes the brain with an export so nothing is left behind:
+`scripts/smoke.ts` runs two MCP clients against a deployment: they share a brain, force and resolve an edit conflict, and pass images between them. It has two modes:
 
-```sh
-AGENTBRAIN_URL=https://brain.example.com OWNER_EMAIL=... OWNER_PASSWORD=... npx tsx scripts/smoke.ts
-```
+- **Password** (instances without Clerk): signs two OAuth clients in as the owner and closes the brain with an export, so nothing is left behind. CI runs this against the Docker image on every PR.
+
+  ```sh
+  AGENTBRAIN_URL=https://brain.example.com OWNER_EMAIL=... OWNER_PASSWORD=... npm run smoke
+  ```
+
+- **API key** (works with Clerk sign-in): both clients use one [API key](api-keys.md). Keys cannot close brains, so the run reuses one brain titled "Smoke test (API key)" in the "Agent Brain smoke test" project and deletes everything it added. Create a read-and-write key, limited to that project once it exists.
+
+  ```sh
+  AGENTBRAIN_URL=https://brain.example.com AGENTBRAIN_API_KEY=abk_... npm run smoke
+  ```
+
+On agentbrain.tools, Deploy runs the API key mode after every deploy when the repository has a `SMOKE_API_KEY` secret, and skips it otherwise.
 
 ## Connecting agents
 
