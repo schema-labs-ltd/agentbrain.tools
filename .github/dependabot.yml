@@ -1,0 +1,26 @@
+# Weekly dependency updates, grouped so each ecosystem opens at most one PR
+# for minor and patch releases. Major releases come as their own PRs.
+# Terraform providers are left out on purpose: Dependabot PRs cannot run the
+# production plan (no OIDC token), so provider upgrades stay a planned change.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependency]
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    labels: [dependency]
+    groups:
+      actions:
+        patterns: ["*"]
