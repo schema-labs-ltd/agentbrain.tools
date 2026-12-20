@@ -3,7 +3,8 @@ import { clerkScripts, type ClerkPage } from "./clerkui.js";
 import { SEARCH_MAX_LENGTH, type SearchHit, type SearchResults } from "./search.js";
 import { escapeHtml as esc, renderMarkdown, safeHref } from "./markdown.js";
 import type { ApiKeySummary } from "./apikeys.js";
-import type { ActivityItem, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail } from "./store.js";
+import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisions.js";
+import type { ActivityItem, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo } from "./store.js";
 
 /** HTML for the read-only website. No JavaScript: everything is server-rendered. */
 
@@ -80,6 +81,9 @@ details.source pre { margin:0; border-radius:0 0 12px 12px; border:0; border-top
 .history li { padding:8px 0; border-bottom:1px solid var(--line); }
 .history .cur { font-weight:700; }
 .history .sum { color:var(--muted); display:block; }
+.compare-link { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin:28px 0 8px; }
+.compare-link h2.section { margin:0; }
+.compare-link .btn:hover { background:var(--soft); }
 .card { max-width:420px; margin:40px auto 0; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:24px; }
 .card:has(.clerk) { max-width:480px; }
 .clerk { display:flex; justify-content:center; margin:8px 0 16px; }
@@ -173,11 +177,11 @@ export interface SiteUser {
   email: string;
 }
 
-function page(title: string, body: string, user?: SiteUser): string {
+function page(title: string, body: string, user?: SiteUser, styles = ""): string {
   const header = `<header class="top"><div class="top-in"><a class="brand" href="/">Agent Brain</a>${
     user ? `<a class="navlink" href="/search">Search</a><a class="navlink" href="/keys">API keys</a><form method="post" action="/logout"><button class="btn" type="submit">Sign out</button></form>` : ""
   }</div></header>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="same-origin">${FAVICON_LINK}<title>${esc(title)} · Agent Brain</title><style>${STYLE}</style></head><body>${header}<main class="wrap">${body}</main></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="same-origin">${FAVICON_LINK}<title>${esc(title)} · Agent Brain</title><style>${STYLE}${styles}</style></head><body>${header}<main class="wrap">${body}</main></body></html>`;
 }
 
 function when(isoString: string): string {
@@ -477,6 +481,10 @@ export interface DocumentView {
 export function documentPage(user: SiteUser, d: DocumentView): string {
   const base = `${brainPath(d.brain.reference)}/documents/${d.id}`;
   const old = d.revision !== d.latestRevision;
+  const from = old ? d.revision : d.history[1]?.revision;
+  const comparison = from && d.history.length >= 2
+    ? `<a class="btn" href="${esc(`${base}/compare?from=${from}&to=${d.latestRevision}`)}">Compare revisions</a>`
+    : "";
   const history = d.history.length
     ? `<ul class="history">${d.history
         .map((h) => {
@@ -502,8 +510,132 @@ ${d.description ? `<p class="lead">${esc(d.description)}</p>` : ""}
 ${old ? `<p class="notice">You are viewing an older revision. <a href="${esc(base)}">See the latest (revision ${d.latestRevision})</a>.</p>` : ""}
 <article class="md">${d.html || `<p class="lead">This document is empty.</p>`}</article>
 <details class="source"><summary>Markdown source</summary><pre>${esc(d.markdown)}</pre></details>
-<h2 class="section">History</h2>${history}`,
+<div class="compare-link"><h2 class="section">History</h2>${comparison}</div>${history}`,
     user,
+  );
+}
+
+const COMPARISON_STYLE = `
+.pick { display:flex; gap:12px; align-items:end; flex-wrap:wrap; margin:20px 0 12px; }
+.pick label { flex:1 1 120px; min-width:0; font-size:14px; font-weight:600; }
+.pick select { display:block; width:100%; margin-top:4px; padding:8px; min-height:40px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:inherit; font:400 16px system-ui,sans-serif; }
+.chosen { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr)); gap:10px; margin:16px 0; }
+.chosen div { padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:var(--card); }
+.chosen a { font-weight:600; }
+.chosen p { font-size:14px; margin:4px 0 0; }
+.field-change { margin:14px 0; }
+.field-change h2 { font-size:16px; margin:0 0 2px; }
+.field-change del, .removed { color:var(--err); }
+.field-change ins, .added { color:var(--accent); }
+.field-change ins { text-decoration:none; font-weight:600; }
+.field-change .arrow { margin:0 8px; color:var(--muted); }
+.counts { display:flex; flex-wrap:wrap; gap:4px 16px; margin:-4px 0 12px; font-size:14px; font-weight:600; }
+.diff { border-radius:10px; border:1px solid var(--line); background:var(--card); overflow:hidden; }
+.diff .row { display:grid; grid-template-columns:4.5ch 4.5ch 3ch minmax(0,1fr); font:13px/1.65 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; padding:2px 10px 2px 2px; }
+.row > span { text-align:right; color:var(--muted); user-select:none; font-size:12px; }
+.row > b { text-align:center; user-select:none; }
+.row code { color:var(--fg); font:inherit; white-space:break-spaces; tab-size:2; unicode-bidi:plaintext; }
+.diff .added { background:color-mix(in srgb, var(--accent) 10%, transparent); }
+.diff .removed { background:color-mix(in srgb, var(--err) 9%, transparent); }
+.diff .columns, .diff summary { font-weight:600; color:var(--muted); background:var(--soft); padding-block:6px; }
+.diff summary { cursor:pointer; padding-inline:14px; font-size:14px; }
+.diff summary:focus-visible { outline-offset:-3px; }
+.sr { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; white-space:nowrap; }
+@media (max-width:450px) { .pick .btn { width:100%; } }
+`;
+
+export interface ComparisonView {
+  brain: BrainSummary;
+  id: string;
+  history: RevisionInfo[];
+  before?: RevisionInfo;
+  after?: RevisionInfo;
+  result: "invalid" | "missing" | "large" | { lines: RevisionLine[]; fromDescription: string; toDescription: string };
+}
+
+function revisionRow(line: RevisionLine): string {
+  const { before, after, text } = line;
+  const [kind, symbol, label] = !before ? ["added", "+", `Added line ${after}`]
+    : !after ? ["removed", "−", `Removed line ${before}`] : ["", "", `Line ${after}`];
+  // Markdown uses trailing spaces for hard breaks. HTML parsers discard an unmarked NUL.
+  const trimmed = text.trimEnd();
+  const body = esc(trimmed).replaceAll("\0", "<mark>␀</mark>");
+  const trailing = text.length > trimmed.length ? `<mark>${esc(text.slice(trimmed.length))}</mark>` : "";
+  return `<div class="row ${kind}"><span aria-hidden="true">${before ?? ""}</span><span aria-hidden="true">${after ?? ""}</span><b aria-hidden="true">${symbol}</b><code><span class="sr">${label} </span>${body}${trailing}</code></div>`;
+}
+
+function lineChanges(lines: RevisionLine[]): string {
+  const added = lines.filter((line) => !line.before).length;
+  const removed = lines.filter((line) => !line.after).length;
+  if (!added && !removed) return '<p class="empty">No changes to the Markdown source.</p>';
+
+  // Keep three lines next to each change. Native details keeps all other lines available without scripts.
+  const rows: string[] = [];
+  for (let i = 0; i < lines.length;) {
+    const start = i;
+    while (i < lines.length && lines[i]!.before && lines[i]!.after) i++;
+    const first = start === 0 ? start : start + 3;
+    const last = i === lines.length ? i : i - 3;
+    if (last - first >= 3) {
+      rows.push(...lines.slice(start, first).map(revisionRow));
+      rows.push(`<details><summary>${last - first} unchanged lines</summary>${lines.slice(first, last).map(revisionRow).join("")}</details>`);
+      rows.push(...lines.slice(last, i).map(revisionRow));
+    } else {
+      rows.push(...lines.slice(start, i).map(revisionRow));
+    }
+    if (i < lines.length) rows.push(revisionRow(lines[i++]!));
+  }
+  return `<div class="counts"><span class="added">+ ${plural(added, "line")} added</span><span class="removed">− ${plural(removed, "line")} removed</span></div>
+<div class="diff"><div class="row columns" aria-hidden="true"><span>Old</span><span>New</span><b></b>Source</div>${rows.join("")}</div>`;
+}
+
+function fieldChange(label: string, before: string, after: string): string {
+  if (before === after) return "";
+  const value = (s: string) => esc(s) || "<em>Empty</em>";
+  return `<div class="field-change"><h2>${label}</h2><del><span class="sr">Before </span>${value(before)}</del><span class="arrow" aria-hidden="true">→</span><ins><span class="sr">After </span>${value(after)}</ins></div>`;
+}
+
+export function comparisonPage(user: SiteUser, d: ComparisonView): string {
+  const { brain, before, after, history, result } = d;
+  const base = `${brainPath(brain.reference)}/documents/${d.id}`;
+  const picker = (name: string, label: string, selected?: RevisionInfo) => {
+    const options = history.map(({ revision }) =>
+      `<option value="${revision}"${revision === selected?.revision ? " selected" : ""}>Revision ${revision}</option>`
+    ).join("");
+    return `<label>${label}<select name="${name}" required>${options}</select></label>`;
+  };
+  const revision = (h: RevisionInfo) =>
+    `<div><a href="${esc(base)}?revision=${h.revision}">Revision ${h.revision}</a> · ${esc(h.clientName ?? "Unnamed client")}<br><span class="muted">${when(h.at)}</span>${h.summary ? `<p>${esc(h.summary)}</p>` : ""}</div>`;
+  let content: string;
+  if (result === "invalid") {
+    content = '<p class="notice">Choose two different revisions, with the earlier one first.</p>';
+  } else if (result === "missing" || !before || !after) {
+    content = '<p class="notice">One or both revisions are unavailable. Choose a pair from the saved history.</p>';
+  } else {
+    content = `<div class="chosen">${revision(before)}${revision(after)}</div>`;
+    if (result === "large") {
+      content += `<p class="notice">These revisions are too large to compare. Open them individually above. Each can have up to ${COMPARISON_BYTES / 1024} KiB and ${COMPARISON_LINES.toLocaleString("en-GB")} lines.</p>`;
+    } else {
+      content += fieldChange("Title", before.title, after.title) + fieldChange("Description", result.fromDescription, result.toDescription);
+      content += `<h2 class="section">Markdown changes</h2>${lineChanges(result.lines)}`;
+    }
+  }
+  return page(
+    "Compare revisions",
+    `${crumbs([
+      { href: "/", label: "Projects" },
+      { href: `/projects/${brain.project.token}`, label: brain.project.name },
+      { href: brainPath(brain.reference), label: brainTitle(brain) },
+      { href: base, label: history[0]?.title ?? "Document" },
+    ])}
+<h1>Compare revisions</h1>
+${history.length < 2 ? '<p class="notice">There are fewer than two saved revisions of this document.</p>' : `
+<form class="pick" method="get" action="${esc(base)}/compare">
+${picker("from", "From revision", before ?? history[1])}
+${picker("to", "To revision", after ?? history[0])}
+<button type="submit" class="btn primary">Compare</button></form>
+${content}`}`,
+    user, COMPARISON_STYLE,
   );
 }
 

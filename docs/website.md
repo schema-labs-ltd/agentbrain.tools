@@ -9,10 +9,24 @@ Agent Brain serves a small read-only website at its public address, for example 
 - **Images:** each image on its own page with its description, type, size and dimensions, the `image:<id>` reference to use in documents, and its public link.
 
 Every image also has a public link, `/i/<token>.<ext>`, that anyone can open without signing in, so agents can show images in GitHub and other tools. The token is random and unrelated to the project or brain. The link returns 404 once the image is deleted or its brain is closed; caches may keep it for up to an hour.
-- **Documents:** the rendered Markdown, the Markdown source, and the revision history. Older revisions that are still kept can be opened from the history list.
+- **Documents:** the rendered Markdown, the Markdown source and the revision history. Open a saved revision or [compare two revisions](#compare-revisions) from History.
 - **Closed tasks:** listed with their closing time. Closing deletes a brain's documents, so there is nothing else to show.
 
 Browsing and searching never change a brain. The only forms that submit changes are sign-in, sign-out and the **API keys** page, where you create and revoke keys for agents that cannot sign in through a browser (see [API keys](api-keys.md)).
+
+## Compare revisions
+
+Open a document and choose **Compare revisions** beside **History**. The link appears when at least two revisions remain. It compares the previous revision with the latest one. From an older revision it compares that version with the latest one.
+
+Pick the earlier version in **From revision** and the later one in **To revision**, then choose **Compare**. Follow a revision link to read that version with its original title, description and rendered Markdown.
+
+- The page shows the client, time and any change summary for each version. Changes to the title and description appear separately from the Markdown.
+- A minus sign marks a line that was removed. A plus sign marks a line that was added. **Old** and **New** show line numbers in the two versions. Expand a group of unchanged lines to see more context.
+- The comparison treats CR, LF and CRLF as equivalent line breaks. It preserves spaces, tabs and a final blank line. It highlights trailing whitespace and shows an embedded zero as a highlighted `␀`. Markdown links and images appear as source text.
+
+The address identifies the exact pair, even after another edit. Only the signed-in owner can open it. A revision that has dropped out of history is unavailable, as are the contents of a deleted document or closed task. Comparing revisions makes no changes and saves no extra copies.
+
+Each revision can contain up to 128 KiB of Markdown and 2,000 lines for comparison. If either is larger, use the two revision links to read them individually.
 
 ## Save a task
 
@@ -74,4 +88,4 @@ With OpenSSL installed, run `npm ci`, `npx playwright install --with-deps chromi
 
 The command builds the server. Each test starts `dist/node/main.js` on loopback with temporary SQLite storage and a synthetic owner account. Chromium connects through a local HTTPS proxy with a temporary certificate. The MCP client uses the private HTTP listener with the same public OAuth resource. The checks run without a public service or deployment credentials.
 
-The checks cover sign-in, search, navigation, a keyboard-initiated ZIP download, document history, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. One test restarts Node on the same database, reloads a signed-in page and checks a new edit from the original MCP client. The process and database are removed after each test. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.
+The checks cover sign-in, search, navigation, a keyboard-initiated ZIP download, document history, revision comparisons, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. One test restarts Node on the same database, reloads a signed-in page and checks a new edit from the original MCP client. The process and database are removed after each test. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.

@@ -220,6 +220,17 @@ type DocRow = {
   updated_by: string;
 };
 
+export interface RevisionInfo {
+  revision: number;
+  kind: string;
+  title: string;
+  summary: string | null;
+  bytes: number;
+  client: string;
+  clientName: string | null;
+  at: string;
+}
+
 export class BrainStore {
   constructor(
     private readonly sql: Sql,
@@ -559,15 +570,14 @@ export class BrainStore {
     });
   }
 
-  documentHistory(
-    userId: string,
-    reference: string,
-    id: string,
-  ): { id: string; revisions: { revision: number; kind: string; title: string; summary: string | null; bytes: number; client: string; clientName: string | null; at: string }[] } {
+  documentHistory(userId: string, reference: string, id: string): { id: string; revisions: RevisionInfo[] } {
     const brain = this.loadActiveBrain(userId, reference);
-    if (!this.findDoc(brain.id, id)) throw new BrainError("not_found", `Document ${id} does not exist in this brain.`);
-    const rows = this.sql.all<{ revision: number; kind: string; title: string; summary: string | null; body: string; actor: string; created_at: number }>(
-      `SELECT revision, kind, title, summary, body, actor, created_at FROM revisions
+    if (!one(this.sql, "SELECT 1 FROM documents WHERE brain_id = ? AND id = ? AND deleted = 0", brain.id, id)) {
+      throw new BrainError("not_found", `Document ${id} does not exist in this brain.`);
+    }
+    // Read sizes without materialising every retained body. SQLite counts UTF-8 bytes, including embedded zeros, on a BLOB.
+    const rows = this.sql.all<{ revision: number; kind: string; title: string; summary: string | null; bytes: number; actor: string; created_at: number }>(
+      `SELECT revision, kind, title, summary, length(CAST(body AS BLOB)) AS bytes, actor, created_at FROM revisions
        WHERE brain_id = ? AND document_id = ? ORDER BY revision DESC`,
       brain.id,
       id,
@@ -579,7 +589,7 @@ export class BrainStore {
         kind: r.kind,
         title: r.title,
         summary: r.summary,
-        bytes: byteLength(r.body),
+        bytes: r.bytes,
         ...parseActor(r.actor),
         at: iso(r.created_at),
       })),
@@ -587,16 +597,21 @@ export class BrainStore {
   }
 
   readRevision(userId: string, reference: string, id: string, revision: number): { id: string; revision: number; title: string; markdown: string } {
+    const { title, markdown } = this.savedRevision(userId, reference, id, revision);
+    return { id, revision, title, markdown };
+  }
+
+  savedRevision(userId: string, reference: string, id: string, revision: number) {
     const brain = this.loadActiveBrain(userId, reference);
-    const row = one<{ title: string; body: string }>(
+    const row = one<{ title: string; description: string; body: string }>(
       this.sql,
-      `SELECT title, body FROM revisions WHERE brain_id = ? AND document_id = ? AND revision = ?`,
+      `SELECT title, description, body FROM revisions WHERE brain_id = ? AND document_id = ? AND revision = ?`,
       brain.id,
       id,
       revision,
     );
     if (!row) throw new BrainError("not_found", `Revision ${revision} of document ${id} is not available.`);
-    return { id, revision, title: row.title, markdown: row.body };
+    return { id, revision, title: row.title, description: row.description, markdown: row.body };
   }
 
   // ---------------------------------------------------------------- images
