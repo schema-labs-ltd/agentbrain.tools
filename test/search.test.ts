@@ -88,6 +88,21 @@ describe("website search", () => {
     }
   });
 
+  it("keeps a visible escaped match after a zero and compares the whole title", async () => {
+    const { store, actor, reference, search, path } = await fixture();
+    const { document: { id } } = store.createDocument(actor, reference, {
+      title: "Log\0east", description: "Map\0eastern inlet", markdown: "<script>\0rocks & sand",
+    });
+    const href = path + "/documents/" + id;
+    expect(await search("Log\0west")).not.toContain(href);
+    expect(await search("LOG\0EAST")).toContain(href);
+    expect(await search("inlet")).toContain("eastern <mark>inlet</mark>");
+    const html = await search("rocks");
+    expect(html).toContain("&lt;script&gt;�<mark>rocks</mark> &amp; sand");
+    expect(html).not.toContain("\0");
+    expect(store.readDocuments(actor.userId, reference, [id]).documents[0]?.markdown).toBe("<script>\0rocks & sand");
+  });
+
   it("paginates in a stable order and preserves special characters in links", async () => {
     const { store, actor, reference, search, path } = await fixture();
     for (let n = 0; n < 23; n++) store.createDocument(actor, reference, { title: "Sample " + n, markdown: "A&B" });

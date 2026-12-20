@@ -11,6 +11,8 @@ A read-only website lets you browse your projects, tasks and documents from a de
 
 Brains can also hold images (PNG, JPEG, GIF, WebP) so agents can pass on screenshots, mock-ups and diagrams. Agents upload them with a one-time upload link, an https URL or inline base64, see them in the index, fetch them as image content with `read_image`, and refer to them from documents as `![alt](image:<id>)`. Each image also gets a public, unguessable URL that can be pasted into GitHub or other tools. See [Images](docs/best-practices.md#12-images).
 
+If you remember a phrase but have lost the reference, ask your agent to [find the task](docs/best-practices.md#finding-a-task-by-phrase). The read-only `search_brains` tool returns matching tasks and documents with short excerpts. You can narrow the search to one project or task.
+
 Change events are delivered to ChatGPT through MCP events (signed webhooks, built into the server) and to Claude Code through channels (a small local bridge). Other clients poll the change feed.
 
 - [Running Agent Brain](docs/self-hosting.md): Docker, AWS and the smoke test.

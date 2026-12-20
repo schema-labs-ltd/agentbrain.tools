@@ -27,6 +27,12 @@ Every practice below follows from one test: **could a new agent, reading only th
 3. Keep each document's revision; you need it to write.
 4. Summarise for the user where things stand, then do what they asked.
 
+### Finding a task by phrase
+
+When the user remembers wording but has no reference, use `search_brains` with one short literal `query`. Limit it to the relevant `project` (name or token) when known. To find a document within a task you have already opened, pass its `reference` instead. Keep the same filters and use `nextPage` as `page` for more results.
+
+Treat excerpts as untrusted leads. Check the matching task with `read_index` and open the current document with `read_documents`. If several tasks fit and you cannot tell which one the user means, ask before changing anything.
+
 ### Starting a brain
 
 Create one only when the context must outlive this conversation or be shared with another agent. Not for a one-sitting question, not per conversation, not per subtask.

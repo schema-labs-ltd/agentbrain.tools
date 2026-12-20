@@ -6,7 +6,7 @@ import { connect, temporarySignIn, withCleanup, type Owner, type Target } from "
 type Agent = Awaited<ReturnType<typeof connect>>;
 
 const tools = [
-  "read_guide", "open_project", "list_projects", "list_brains", "create_brain", "read_index", "update_brain",
+  "read_guide", "open_project", "list_projects", "list_brains", "search_brains", "create_brain", "read_index", "update_brain",
   "read_documents", "create_document", "replace_document", "patch_document", "rename_document", "delete_document",
   "document_history", "get_changes", "upload_image", "create_image_upload", "read_image", "update_image", "delete_image",
   "create_request", "list_requests", "read_requests", "update_request", "close_brain",
@@ -15,6 +15,9 @@ const tools = [
 async function checkGuide({ client }: Agent) {
   const inventory = await client.listTools();
   assert.deepEqual(inventory.tools.map((t) => t.name).sort(), [...tools].sort(), "Unexpected MCP tool inventory.");
+  const search = inventory.tools.find((t) => t.name === "search_brains")!;
+  assert.equal(search.annotations?.readOnlyHint, true);
+  assert.deepEqual(search.inputSchema.required, ["query"]);
   const close = inventory.tools.find((t) => t.name === "close_brain")!;
   assert(close.inputSchema.properties?.expected_cursor, "The server must advertise the close guard before clients use it.");
   assert(!close.inputSchema.required?.includes("expected_cursor"));
@@ -131,6 +134,11 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     assert(created.warnings.some((warning: string) => warning.includes("800 of 1000")));
     assert.deepEqual(await required(a, "create_document", input), { ...created, replayed: true });
     const document_id = created.document.id;
+    const matches = await required(b, "search_brains", { project: token, query: "x".repeat(30) });
+    assert.equal(matches.hits.length, 1);
+    assert.equal(matches.hits[0].reference, reference);
+    assert.equal(matches.hits[0].documentId, document_id);
+    assert.equal(matches.hasMore, false);
     const tooLarge = await b.call("replace_document", { reference, document_id, base_revision: 1, markdown: "x".repeat(1001) });
     assert.equal(tooLarge.body.error?.code, "limit_exceeded");
     const before = await required(b, "read_index", { reference });

@@ -451,7 +451,8 @@ ${searchForm(long ? "" : query)}`;
       body += `<nav class="pages" aria-label="Search results">${number > 1 ? link(number - 1, "Previous") : ""}<span>Page ${number}</span>${results.hasMore ? link(number + 1, "Next") : ""}</nav>`;
     }
   }
-  return page("Search", body, user);
+  // HTML cannot represent an embedded zero. Substitute only after highlighting.
+  return page("Search", body.replaceAll("\0", "\uFFFD"), user);
 }
 
 export function projectPage(user: SiteUser, project: ProjectOverview, brains: BrainListing[]): string {

@@ -1,7 +1,7 @@
 import { BrainError } from "./errors.js";
 import { formatReference, newDocumentId, newOpaqueId, parseReference, type ParsedReference } from "./ids.js";
 import { detectImage, extensionFor, IMAGE_TYPES } from "./images.js";
-import { searchWebsite, type SearchResults } from "./search.js";
+import { searchLive, type SearchResults } from "./search.js";
 import { one, toBytes, type Sql, type SqlValue } from "./sql.js";
 
 /** Errors for references and project tokens that exist but belong to another account. */
@@ -1243,10 +1243,36 @@ export class BrainStore {
     });
   }
 
+  searchBrains(
+    userId: string,
+    input: { query: string; project?: string; reference?: string; page?: number; allowedProjects?: readonly string[] | null },
+  ) {
+    if (input.project && input.reference) throw new BrainError("invalid_request", "Specify either project or reference, or leave both out.");
+    const page = input.page ?? 1;
+    const { hits, hasMore } = searchLive(this.sql, userId, input.query, page, {
+      includeProjects: false,
+      allowedProjects: input.allowedProjects,
+      projectId: input.project ? this.resolveProject(userId, input.project).id : undefined,
+      brainId: input.reference ? this.loadActiveBrain(userId, input.reference).id : undefined,
+    });
+    return {
+      hits: hits.map((h) => ({
+        reference: formatReference(h.projectId, h.brainId!),
+        project: { name: h.projectName, token: h.projectId },
+        brainTitle: h.brainTitle,
+        documentId: h.documentId,
+        documentTitle: h.documentTitle,
+        excerpt: h.excerpt,
+      })),
+      hasMore,
+      nextPage: hasMore ? page + 1 : null,
+    };
+  }
+
   // ---------------------------------------------------------------- website (read-only)
 
   search(userId: string, query: string, page: number): SearchResults {
-    return searchWebsite(this.sql, userId, query, page);
+    return searchLive(this.sql, userId, query, page, { includeProjects: true });
   }
 
   /** Every project with brain counts and last activity, newest activity first. */
