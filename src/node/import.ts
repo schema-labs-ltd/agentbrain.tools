@@ -9,12 +9,13 @@
  * and the command refuses to run without it. Prints a JSON report and exits
  * non-zero, leaving any previous database in place, if anything differs.
  */
-import Database from "better-sqlite3";
+import type Database from "better-sqlite3";
 import { createHash } from "node:crypto";
 import { createReadStream, existsSync, renameSync, rmSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { DUMP_FORMAT, dumpLines, ident, type DumpEnd, type DumpHeader, type DumpRecord, type SchemaEntry } from "../core/dump.js";
 import type { Row, Sql, SqlValue } from "../core/sql.js";
+import { openDatabase } from "./sqlite.js";
 
 /** A read-only Sql view of a database file, closed by the caller. */
 function readOnly(db: Database.Database): Sql {
@@ -50,7 +51,7 @@ async function* records(path: string): AsyncGenerator<DumpRecord> {
 /** Import a dump into a new database file at target, which must not exist. */
 export async function importDump(dumpPath: string, target: string): Promise<ImportReport> {
   const problems: string[] = [];
-  const db = new Database(target);
+  const db = openDatabase(target);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = OFF");
   let header: DumpHeader | undefined;
@@ -104,7 +105,7 @@ export async function importDump(dumpPath: string, target: string): Promise<Impo
   // Read the new file back through the same code that wrote the dump.
   const copy = new Map<string, ReturnType<typeof hasher>>();
   const copyCounts = new Map<string, number>();
-  const check = new Database(target);
+  const check = openDatabase(target);
   for (const line of dumpLines(readOnly(check))) {
     const record = JSON.parse(line) as DumpRecord;
     if (record.kind !== "rows") continue;
@@ -156,7 +157,7 @@ async function main(argv: string[]): Promise<number> {
     return 1;
   }
   // Fold the WAL into the main file so a single rename moves the whole database.
-  const db = new Database(staging);
+  const db = openDatabase(staging);
   db.pragma("wal_checkpoint(TRUNCATE)");
   db.close();
   if (existsSync(target)) {

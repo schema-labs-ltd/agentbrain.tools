@@ -1,6 +1,8 @@
 # Running Agent Brain
 
-Agent Brain is one small service: an OAuth-protected MCP endpoint at `/mcp`, the OAuth endpoints it needs, and a SQLite database. It ships as one Docker image (Node and better-sqlite3).
+Agent Brain runs an OAuth-protected MCP endpoint at `/mcp`, the OAuth endpoints it needs, and a SQLite database. The Docker image includes Node.js and better-sqlite3.
+
+If you build from source, use a current Node.js LTS release (22.14 or later). The server and database importer require Node-API 10 for SQLite. Check your runtime with `node -p process.versions.napi` before upgrading.
 
 Every deployment needs three settings:
 
