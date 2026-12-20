@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { testPicture } from "../scripts/test-client.js";
 import { connect, OWNER, testInstance } from "./helpers.js";
 
 async function setup() {
@@ -23,6 +24,87 @@ async function setup() {
 }
 
 describe("search_brains", () => {
+  it("returns compact image and request matches a reader can verify without changing the task", async () => {
+    const { brain, reader, store, actor } = await setup();
+    const { reference, project } = brain("Moorings", "Upper reach");
+    const query = "Pier 50%_done";
+    const image = store.createImage(actor, reference, {
+      title: "Scale drawing", description: query, data: testPicture().slice(0, 128),
+    }).image;
+    const request = store.createRequest(actor, reference, {
+      title: "Check measurements", details: "Review " + reference, to: "Bridge team", deliverTo: "private destination",
+    }).request;
+    const result = "🌊".repeat(350) + " " + query + " " + "x".repeat(800);
+    store.updateRequest(actor, reference, { id: request.id, status: "done", result, baseRevision: 1 });
+    const index = store.getIndex(actor.userId, reference);
+    const { search, call } = await reader([project.token]);
+    const base = { reference, project, brainTitle: "Upper reach" };
+    expect((await search(query)).hits).toEqual([]);
+    expect(await search(reference, { type: "work" })).toEqual(await search(reference));
+    const images = await search(query.toLowerCase(), { type: "images", project: project.name });
+    expect(images).toEqual({
+      hits: [{ ...base, imageId: image.id, imageTitle: "Scale drawing", excerpt: query }], hasMore: false, nextPage: null,
+    });
+    const photo = images.hits[0];
+    expect((await call("read_image", { reference: photo.reference, image_id: photo.imageId })).body.image.id).toBe(image.id);
+    const requests = await search(query, { type: "requests", reference });
+    expect(requests.hits).toEqual([{
+      ...base, requestId: request.id, requestTitle: request.title, to: "Bridge team", status: "done", excerpt: expect.stringContaining(query),
+    }]);
+    const hit = requests.hits[0];
+    expect([...hit.excerpt]).toHaveLength(240);
+    expect(hit.excerpt).not.toContain("�");
+    const read = await call("read_requests", { reference: hit.reference, request_ids: [hit.requestId] });
+    expect(read.body.requests[0].result).toBe(result);
+    for (const q of ["Bridge team", "check measurements", reference]) {
+      expect((await search(q, { type: "requests" })).hits).toMatchObject([{ requestId: request.id }]);
+    }
+    for (const type of ["images", "requests"]) {
+      for (const q of ["private destination", "50__done"]) expect((await search(q, { type })).hits).toEqual([]);
+    }
+    expect(store.getIndex(actor.userId, reference)).toEqual(index);
+    store.updateRequest(actor, reference, { id: request.id, result: "Updated", baseRevision: 2 });
+    expect((await search(query, { type: "requests" })).hits).toEqual([]);
+    store.deleteImage(actor, reference, { id: image.id, baseRevision: 1 });
+    expect((await search(query, { type: "images" })).hits).toEqual([]);
+    store.closeBrain(actor, reference, false);
+    expect((await search("Updated", { type: "requests" })).hits).toEqual([]);
+  });
+
+  it.each(["images", "requests"])("limits %s to allowed projects before ranking and pagination", async type => {
+    const { brain, reader, store, actor } = await setup();
+    const a = brain("Allowed A");
+    const b = brain("Allowed B");
+    const hidden = brain("Hidden");
+    const alsoHidden = brain(hidden.project.token);
+    const other = { userId: store.upsertUser("other@example.test", "x"), clientId: "other" };
+    const foreign = store.createBrain(other, { project: "Other" });
+    const data = testPicture().slice(0, 128);
+    const create = (owner: typeof actor, ref: string, title: string) => type === "images"
+      ? store.createImage(owner, ref, { title, description: "Early crossing", data }).image.id
+      : store.createRequest(owner, ref, { title, details: "Early crossing", to: "Planner" }).request.id;
+    const query = "crossing";
+    create(other, foreign.reference, query);
+    const ids = [];
+    for (let i = 0; i < 21; i++) {
+      create(actor, i % 2 ? hidden.reference : alsoHidden.reference, query);
+      ids.push(create(actor, i % 2 ? a.reference : b.reference, "Proposal " + i));
+    }
+    const { search } = await reader([a.project.token, b.project.token]);
+    const one = await search(query, { type });
+    expect(one).toMatchObject({ nextPage: 2, hasMore: true });
+    expect(one.hits).toHaveLength(20);
+    const two = await search(query, { type, page: one.nextPage });
+    expect(two).toMatchObject({ nextPage: null, hasMore: false });
+    expect(two.hits).toHaveLength(1);
+    expect([...one.hits, ...two.hits].map(h => h.imageId ?? h.requestId).sort()).toEqual(ids.sort());
+    expect((await search(query, { type, project: b.project.token })).hits).toHaveLength(11);
+    expect((await search(query, { type, reference: a.reference })).hits).toHaveLength(10);
+    const unrestricted = await reader();
+    expect((await unrestricted.search(query, { type, page: 3 })).hits).toHaveLength(2);
+    for (const hit of (await unrestricted.search(query, { type })).hits) expect(hit.project).toEqual(hidden.project);
+  });
+
   it("ranks literal matches, bounds excerpts and lets a reader follow the result", async () => {
     const { brain, document, reader } = await setup();
     const { reference, project } = brain("Survey", "Pier 50%_done");
@@ -139,6 +221,7 @@ describe("search_brains", () => {
     const { client, call } = await reader();
     for (const args of [
       { query: " " }, { query: "a".repeat(121) }, { project: " " }, { reference: "" },
+      { type: "all" }, { type: "" }, { type: ["images", "requests"] },
       { page: 0 }, { page: 1.5 }, { page: 1_000_001 }, { project: "Alpha", reference },
     ]) {
       const result = await client.callTool({ name: "search_brains", arguments: { query: "lookup", ...args } });
