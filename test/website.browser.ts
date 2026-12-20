@@ -219,6 +219,51 @@ test("reads and filters What’s new with and without an account", async ({ page
   await expect(page).toHaveURL(site.base + "/search");
 });
 
+test("opens an earlier edit and a comparison from private task activity", async ({ page, site }, info) => {
+  const { base, call } = site;
+  const { reference, project } = (await call("create_brain", { project: "Orchard survey", title: "Review the harvest" })).body;
+  const created = await call("create_document", {
+    reference, title: "Field notes", markdown: "Collect samples on Tuesday.", change_summary: "Plan the first visit",
+  });
+  const document_id = created.body.document.id;
+  await call("replace_document", {
+    reference, document_id, base_revision: 1, markdown: "Collect samples on Friday.", change_summary: "Wait for the rain to clear",
+  });
+  await call("rename_document", {
+    reference, document_id, base_revision: 2, title: "Harvest plan", change_summary: "Confirm the new date",
+  });
+  await page.goto(base + "/projects/" + project.token);
+  await signIn(page);
+  await page.getByRole("link", { name: /Review the harvest/ }).click();
+  const task = page.url();
+  const doc = task + "/documents/" + document_id;
+  await page.getByRole("link", { name: "View all activity" }).press("Enter");
+  await expect(page).toHaveURL(task + "/activity");
+  await expect(page.getByRole("heading", { name: "Task activity" })).toBeVisible();
+  await expect(page.getByText("Created the task")).toBeVisible();
+  await checkPage(page);
+  const filters = page.getByRole("navigation", { name: "Activity type" });
+  await filters.getByRole("link", { name: "Images" }).press("Enter");
+  await expect(page.getByText(/No matching changes/)).toBeVisible();
+  await filters.getByRole("link", { name: "Documents" }).press("Enter");
+  await expect(filters.locator("[aria-current]")).toHaveText("Documents");
+  await expect(page.getByText("Created the task")).toHaveCount(0);
+  await expect(page.getByText("Wait for the rain to clear")).toBeVisible();
+  await checkPage(page);
+  await page.screenshot({ path: info.outputPath("task-activity.png"), fullPage: true });
+  await page.getByRole("link", { name: "Field notes (revision 1)" }).press("Enter");
+  await expect(page).toHaveURL(doc + "?revision=1");
+  await expect(page.getByRole("article")).toHaveText("Collect samples on Tuesday.");
+  await page.goBack();
+  await page.getByRole("link", { name: "Compare revisions 1 and 2 of Field notes" }).press("Enter");
+  await expect(page).toHaveURL(doc + "/compare?from=1&to=2");
+  await expect(page.locator(".diff .added")).toContainText("Friday");
+  await page.goBack();
+  await page.getByRole("link", { name: "Review the harvest" }).press("Enter");
+  await expect(page).toHaveURL(task);
+  await expect(page.locator("code.ref")).toHaveText(reference);
+});
+
 test("compares retained revisions and expands unchanged source using the keyboard", async ({ page, site }, info) => {
   const { base, call } = site;
   const brain = (await call("create_brain", { project: "Orchard survey", title: "Check the harvest" })).body;

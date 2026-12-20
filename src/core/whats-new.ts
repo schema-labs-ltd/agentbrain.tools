@@ -17,6 +17,14 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "task-activity",
+    type: "new",
+    title: "Catch up on older changes to a task",
+    text: "Choose View all activity on an open task to see who changed what and when. Filter by task details, documents, images or requests. Open a saved edit to read that version or compare it with the previous one. Task history stays private to your account.",
+    link: { label: "Open your projects", href: "/login" },
+  },
+  {
+    date: "2026-12-20",
     id: "one-sign-in-decision",
     type: "fixed",
     title: "One decision per sign-in form",

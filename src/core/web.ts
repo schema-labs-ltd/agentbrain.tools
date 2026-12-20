@@ -16,6 +16,7 @@ import { COMPARISON_BYTES, compareLines } from "./revisions.js";
 import { NEWS_FEED, releaseFeed } from "./rss.js";
 import { SEARCH_MAX_LENGTH } from "./search.js";
 import {
+  activityPage,
   apiKeysPage,
   type ApiKeysView,
   brainPage,
@@ -35,10 +36,10 @@ import {
   type SiteUser,
   whatsNewPage,
 } from "./site.js";
-import type { BrainStore } from "./store.js";
+import type { ActivityQuery, BrainStore } from "./store.js";
 import { WEB_SESSION_TTL_MS, type WebSessionService } from "./websession.js";
 
-function revisionNumber(values: string[]): number | undefined {
+function positiveInteger(values: string[]): number | undefined {
   const n = Number(values[0]);
   return values.length === 1 && Number.isSafeInteger(n) && n > 0 && String(n) === values[0] ? n : undefined;
 }
@@ -272,6 +273,30 @@ export function registerWebsite(
     }),
   );
 
+  app.get(
+    "/brains/:project/:brain/activity",
+    signedIn((c, user) => {
+      const reference = referenceOf(c);
+      const brain = store.describeBrain(user.userId, reference);
+      if (brain.status !== "active") return html(closedBrainPage(user, brain));
+      const params = new URL(c.req.url).searchParams;
+      const type = params.get("type") ?? undefined;
+      const before = positiveInteger(params.getAll("before"));
+      const after = positiveInteger(params.getAll("after"));
+      const headers = { ...SITE_HEADERS, "cache-control": "private, no-store" };
+      if (params.getAll("type").length > 1 ||
+          (type !== undefined && type !== "brain" && type !== "document" && type !== "image" && type !== "request") ||
+          (params.has("before") && !before) || (params.has("after") && !after) || (before && after)) {
+        return new Response(messagePage("Invalid activity link", "Open the task and choose View all activity to start again.", user), {
+          status: 400, headers,
+        });
+      }
+      const query: ActivityQuery = { type, before, after };
+      const history = store.activityHistory(user.userId, reference, query);
+      return new Response(activityPage(user, brain, history, query), { headers });
+    }),
+  );
+
   app.post(
     "/brains/:project/:brain/archive",
     signedIn((c, user) => {
@@ -307,8 +332,8 @@ export function registerWebsite(
       const id = c.req.param("doc")!;
       const history = store.documentHistory(user.userId, reference, id).revisions;
       const query = new URL(c.req.url).searchParams;
-      const from = revisionNumber(query.getAll("from"));
-      const to = revisionNumber(query.getAll("to"));
+      const from = positiveInteger(query.getAll("from"));
+      const to = positiveInteger(query.getAll("to"));
       const before = history.find((h) => h.revision === from);
       const after = history.find((h) => h.revision === to);
       const show = (status: number, result: ComparisonView["result"]) =>
@@ -336,7 +361,7 @@ export function registerWebsite(
       if (!current) return html(messagePage("Not found", "That document does not exist or was deleted.", user), 404);
       const history = store.documentHistory(user.userId, reference, id).revisions;
       const values = new URL(c.req.url).searchParams.getAll("revision");
-      const wanted = values.length ? revisionNumber(values) : current.revision;
+      const wanted = values.length ? positiveInteger(values) : current.revision;
       if (!wanted) return html(messagePage("Invalid revision", "Choose one revision number from the document history.", user), 400);
       const shown = wanted === current.revision ? current : store.savedRevision(user.userId, reference, id, wanted);
       const isLatest = shown.revision === current.revision;

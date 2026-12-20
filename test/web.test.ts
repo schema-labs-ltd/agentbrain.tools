@@ -487,6 +487,139 @@ describe("website", () => {
     expect(doc).toContain("rewrite");
   });
 
+  it("pages through task activity in both directions, even when new changes arrive between reads", async () => {
+    const t = testInstance({}, { now: () => 1_800_000_000_000 });
+    const { actor, brain: { reference }, docId } = await seed(t);
+    const cookie = await session(t);
+    const path = pathOf(reference);
+    const get = async (url: string) => {
+      const res = await t.fetch(BASE + url, { headers: { cookie } });
+      expect(res.status).toBe(200);
+      if (url !== path) expect(res.headers.get("cache-control")).toBe("private, no-store");
+      return res.text();
+    };
+    const read = (html: string) => Array.from(html.matchAll(/id="change-(\d+)"/g), (m) => Number(m[1]));
+    const follow = (html: string, label: string) => {
+      const href = html.match(new RegExp('href="([^"]+)">' + label + "</a>"))?.[1];
+      expect(href).toBeTruthy();
+      return get(href!.replaceAll("&amp;", "&"));
+    };
+    for (let i = 0; i < 23; i++) {
+      t.store.updateBrain(actor, reference, { description: String(i) });
+      t.store.replaceDocument(actor, reference, { id: docId, baseRevision: i + 2, markdown: "Edit " + i });
+    }
+    const task = await get(path);
+    expect(task).toContain('href="' + path + '/activity"');
+    const recent = task.match(/<ul class="activity">([\s\S]+?)<\/ul>/)?.[1];
+    expect(recent?.match(/<li>/g)).toHaveLength(20);
+    const first = await get(path + "/activity");
+    expect(read(first)).toHaveLength(20);
+    expect(first).not.toContain("Newer changes");
+    const docs = await follow(first, "Documents");
+    expect(read(docs)).toHaveLength(20);
+    t.store.replaceDocument(actor, reference, { id: docId, baseRevision: 25, markdown: "Another edit" });
+    const before = t.store.getIndex(actor.userId, reference);
+    const second = await follow(first, "Older changes");
+    const third = await follow(second, "Older changes");
+    expect(third).not.toContain("Older changes");
+    const ids = Array.from({ length: 49 }, (_, i) => 49 - i);
+    expect([...read(first), ...read(second), ...read(third)]).toEqual(ids);
+    expect(read(await follow(third, "Newer changes"))).toEqual(read(second));
+    expect(read(await follow(second, "Newer changes"))).toEqual(read(first));
+    const olderDocs = await follow(docs, "Older changes");
+    expect([...read(docs), ...read(olderDocs)]).toEqual(ids.filter((id) => id === 2 || (id > 1 && id % 2 === 1)));
+    expect(read(await follow(olderDocs, "Newer changes"))).toEqual(read(docs));
+    expect(read(await follow(olderDocs, "Latest activity"))[0]).toBe(50);
+    expect(read(await follow(docs, "Task details"))).toEqual(ids.filter((id) => id > 2 && id % 2 === 0).slice(0, 20));
+    expect(t.store.getIndex(actor.userId, reference)).toEqual(before);
+  });
+
+  it("links the exact saved change and comparison, hiding old and deleted content in task activity", async () => {
+    const t = testInstance({ LIMIT_REVISIONS_PER_DOCUMENT: "2" });
+    const { actor, brain: { reference }, docId: id } = await seed(t);
+    const cookie = await session(t);
+    const path = pathOf(reference);
+    const activity = path + "/activity";
+    const doc = path + "/documents/" + id;
+    const get = async (url: string) => (await t.fetch(BASE + url, { headers: { cookie } })).text();
+    const author = { ...actor, clientName: "Tess <editor>", clientId: "https://private.invalid/metadata" };
+    t.store.renameDocument(author, reference, { id, baseRevision: 2, title: "Notes & plans", summary: "<script>new name</script>" });
+    const before = await get(activity + "?type=document");
+    for (const html of [await get(path), before]) {
+      expect(html).toContain(doc + '?revision=2"');
+      expect(html).toContain("Overview");
+      expect(html).toContain(doc + '?revision=3"');
+      expect(html).toContain("Notes &amp; plans");
+      expect(html).toContain("Tess &lt;editor&gt;");
+      expect(html).not.toContain(doc + "?revision=1");
+      expect(html).not.toContain("private.invalid");
+    }
+    expect(before).toContain("Revision 1 is no longer available");
+    expect(before).toContain("rewrite");
+    expect(before).toContain("&lt;script&gt;new name&lt;/script&gt;");
+    expect(before).toContain(doc + "/compare?from=2&amp;to=3");
+    expect(before).not.toMatch(/compare\?from=1|Second \*\*version|<script>/);
+    const image = t.store.createImage(author, reference, { title: "Lake sketch", data: testPicture() }).image;
+    const images = await get(activity + "?type=image");
+    expect(images).toContain(path + "/images/" + image.id);
+    expect(images).toContain("Lake sketch");
+    expect(images).not.toMatch(/\/i\/|new name|Overview/);
+    const { request } = t.store.createRequest(author, reference, { title: "Check & approve", to: "Fran <reviewer>", details: "confidential request" });
+    t.store.updateRequest(actor, reference, { id: request.id, baseRevision: 1, status: "done", result: "confidential result" });
+    const requests = await get(activity + "?type=request");
+    expect(requests).toContain("Check &amp; approve");
+    expect(requests).toContain("Fran &lt;reviewer&gt;");
+    expect(requests).toContain("now done");
+    expect(requests).not.toMatch(/confidential|private.invalid|Lake sketch|Overview/);
+    t.store.deleteImage(author, reference, { id: image.id, baseRevision: 1 });
+    t.store.deleteDocument(author, reference, { id, baseRevision: 3 });
+    for (const html of [await get(path), await get(activity)]) {
+      expect(html).toContain("Deleted a document");
+      expect(html).toContain("Deleted an image");
+      expect(html).not.toMatch(/new name|rewrite|Lake sketch|Notes &amp; plans|Overview|private.invalid/);
+      expect(html).not.toContain(doc);
+      expect(html).not.toContain(path + "/images/" + image.id);
+    }
+  });
+
+  it("keeps task activity private and handles pruned, empty, invalid and closed views", async () => {
+    const t = testInstance({ LIMIT_EVENTS_PER_BRAIN: "2" });
+    const { actor, brain } = await seed(t);
+    const cookie = await session(t);
+    const path = pathOf(brain.reference) + "/activity";
+    const get = (url: string) => t.fetch(BASE + url, { headers: { cookie } });
+    const back = path + "?type=document&before=3";
+    const res = await t.fetch(BASE + back, { redirect: "manual" });
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/login?next=" + encodeURIComponent(back));
+    expect(await (await get(back)).text()).toContain("Overview");
+    t.store.updateBrain(actor, brain.reference, { description: "Later" });
+    const stale = await (await get(back)).text();
+    expect(stale).toContain("Older activity has been removed");
+    expect(stale).toContain("Latest activity");
+    expect(stale).not.toMatch(/Overview|Older changes/);
+    expect(await (await get(path + "?type=image")).text()).toContain("No matching changes");
+    for (const args of ["before=0", "before=-1", "before=2&after=3", "before=2&before=3", "after=1.0",
+      "after=9007199254740992", "after=", "type=", "type=image&type=document", "type=__proto__", "type=private.invalid"]) {
+      const error = await get(path + "?" + args);
+      expect(error.status, args).toBe(400);
+      expect(await error.text()).not.toMatch(/Overview|rewrite|private.invalid/);
+    }
+    const userId = t.store.upsertUser("other@example.org", "unused");
+    const theirs = t.store.createBrain({ userId, clientId: "unknown" }, { project: "Hidden project", title: "Hidden task" });
+    const denied = await get(pathOf(theirs.reference) + "/activity");
+    expect(denied.status).toBe(403);
+    expect(await denied.text()).not.toMatch(/Hidden project|Hidden task/);
+    expect((await get(path.replace(brain.project.token, theirs.project.token))).status).toBe(404);
+    for (const url of ["/whats-new", "/whats-new.xml"]) {
+      expect(await (await get(url)).text()).not.toMatch(/Fix the export|AFX Markets|Overview|Hidden task/);
+    }
+    t.store.closeBrain(actor, brain.reference, false);
+    const closed = await (await get(path)).text();
+    expect(closed).toContain("This task was closed");
+    expect(closed).not.toMatch(/Overview|rewrite|Claude Code|change-3/);
+  });
+
   it("offers stable comparisons from current and older revisions without changing the task", async () => {
     const t = testInstance();
     const { actor, brain: { reference }, docId } = await seed(t);
