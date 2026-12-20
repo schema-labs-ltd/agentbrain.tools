@@ -391,8 +391,8 @@ ${opts.error ? `<p class="error" role="alert">${esc(opts.error)}</p>` : ""}
   );
 }
 
-export function messagePage(title: string, message: string, user?: SiteUser): string {
-  return page(title, `<h1>${esc(title)}</h1><p class="lead">${esc(message)}</p><p><a href="/">Back to projects</a></p>`, user);
+export function messagePage(title: string, message: string, user?: SiteUser, back = { href: "/", label: "Back to projects" }): string {
+  return page(title, `<h1>${esc(title)}</h1><p class="lead">${esc(message)}</p><p><a href="${esc(back.href)}">${esc(back.label)}</a></p>`, user);
 }
 
 const LIST_STYLE = FILTER_STYLE + `
@@ -951,6 +951,7 @@ ${images ? `<h2 class="section">Images</h2>${images}` : ""}
 }
 
 const DOCUMENT_STYLE = LINK_STYLE + `
+#history { scroll-margin-top:112px; }
 #source-match { scroll-margin-top:clamp(120px, 30vh, 320px); outline:2px solid var(--accent); outline-offset:2px; }
 .sections { background:var(--card); border:1px solid var(--line); border-radius:12px; margin-bottom:16px; }
 .sections summary { padding:11px 16px; cursor:pointer; font-weight:600; color:var(--accent); }
@@ -962,7 +963,7 @@ const DOCUMENT_STYLE = LINK_STYLE + `
 .sections-back { width:fit-content; margin-top:8px; }
 .md :is(h1,h2,h3,h4,h5,h6)[tabindex] { scroll-margin-top:112px; padding-inline-end:40px; }
 .md :target { background:color-mix(in srgb,var(--accent) 7%,transparent); }
-.md [tabindex]:focus-visible, .sections :focus-visible, .section-link:focus-visible, .sections-back:focus-visible {
+#history:focus-visible, .md [tabindex]:focus-visible, .sections :focus-visible, .section-link:focus-visible, .sections-back:focus-visible {
   outline:2px solid var(--accent); outline-offset:3px; border-radius:4px;
 }
 .md .section-link { position:absolute; inset-inline-end:0; top:0; width:36px; height:36px; display:grid; place-items:center;
@@ -1013,6 +1014,13 @@ export function documentPage(user: SiteUser, d: DocumentView): string {
   const comparison = from && d.history.length >= 2
     ? `<a class="btn" href="${esc(`${base}/compare?from=${from}&to=${d.latestRevision}`)}">Compare revisions</a>`
     : "";
+  const first = d.history.at(-1)?.revision;
+  const saveHistory = first && first < d.latestRevision
+    ? `<form class="archive" method="post" action="${esc(base)}/archive?from=${first}&amp;to=${d.latestRevision}">
+<button type="submit" class="btn" aria-describedby="history-note">Download history ZIP</button>
+<span id="history-note">Save revisions ${first} to ${d.latestRevision} with their change summaries. Images stay linked.</span>
+</form>`
+    : "";
   const history = d.history.length
     ? `<ul class="history">${d.history
         .map((h) => {
@@ -1052,7 +1060,7 @@ ${sections}
 <article class="md">${d.html || `<p class="lead">This document is empty.</p>`}</article>
 ${sections ? '<a class="sections-back" href="#sections">Back to sections</a>' : ""}
 <details class="source"${match ? " open" : ""}><summary>Markdown source${match ? " · Revision " + d.revision : ""}</summary><pre><span>${source.replaceAll("\0", "\uFFFD")}</span></pre></details>
-<div class="compare-link"><h2 class="section">History</h2>${comparison}</div>${history}`,
+<div class="compare-link"><h2 class="section" id="history" tabindex="-1">History</h2>${comparison}</div>${saveHistory}${history}`,
     user,
     { styles: DOCUMENT_STYLE },
   );

@@ -3,7 +3,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { CLERK_SIGN_IN_ERRORS, type AccountService } from "./accounts.js";
 import { ACTIVITY_TYPES, activityPosition, type ActivityQuery } from "./activity.js";
 import type { ApiKeyService, KeyAccess } from "./apikeys.js";
-import { taskArchive } from "./archive.js";
+import { historyArchive, taskArchive } from "./archive.js";
 import { clerkCsp, clerkPage } from "./clerkui.js";
 import { SPECULATION_RULES_URL } from "./assets.js";
 import { sha256Hex, verifyPassword } from "./crypto.js";
@@ -463,6 +463,30 @@ export function registerWebsite(
         return download(taskArchive(data), "application/zip", filename);
       } catch (e) {
         if (e instanceof BrainError && e.code === "limit_exceeded") return html(messagePage("Task too large to download", e.message, user), 413);
+        throw e;
+      }
+    }),
+  );
+
+  app.post(
+    "/brains/:project/:brain/documents/:doc/archive",
+    signedIn((c, user) => {
+      if (!sameOrigin(c, true)) return html(messagePage("Download blocked", "Start the download from the document page.", user), 403);
+      const { pathname, searchParams: params } = new URL(c.req.url);
+      const from = positiveInteger(params.getAll("from")), to = positiveInteger(params.getAll("to"));
+      if (!from || !to || from >= to) return html(messagePage("Invalid history", "Check the saved revisions on the document page.", user), 400);
+      const id = c.req.param("doc")!;
+      try {
+        const saved = store.historySnapshot(user.userId, referenceOf(c), id, from, to);
+        const label = /^[0-9a-z]{16}$/.test(id) ? id : "document";
+        return download(historyArchive(saved), "application/zip", `agentbrain-${label}-r${from}-r${to}.zip`);
+      } catch (e) {
+        const back = { href: pathname.slice(0, -"/archive".length) + "#history", label: "Review history" };
+        if (e instanceof BrainError && e.code === "conflict") return html(messagePage("History changed", e.message, user, back), 409);
+        if (e instanceof BrainError && e.code === "limit_exceeded") {
+          return html(messagePage("History too large to download",
+            "A history ZIP can contain up to 1,000 revisions and 64 MiB including the index and manifest. Download individual revisions instead.", user, back), 413);
+        }
         throw e;
       }
     }),

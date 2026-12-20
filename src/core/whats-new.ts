@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "download-document-history",
+    type: "new",
+    title: "Save earlier drafts in one download",
+    text: "Open a document with two or more saved revisions. Under History, check the range and choose Download history ZIP to keep the Markdown and change summaries before closing the task.",
+  },
+  {
+    date: "2026-12-20",
     id: "spot-edited-words",
     type: "improved",
     title: "Spot a changed date or figure in a paragraph",

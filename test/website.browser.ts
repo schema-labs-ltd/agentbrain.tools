@@ -244,6 +244,47 @@ test.describe("Document navigation without JavaScript", () => {
 test.describe("Markdown downloads without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 
+  test("downloads the reviewed document history and stops if the list changes", async ({ page, site }, info) => {
+    const { reference } = (await site.call("create_brain", { project: "Map survey", title: "Winter walk" })).body;
+    const first = "# Lunch\r\nMeet at the café. 🥐\r\n";
+    const last = "# Lunch\nMeet at the station instead.";
+    const { document } = (await site.call("create_document", { reference, title: "Walk notes", markdown: first })).body;
+    const doc = { reference, document_id: document.id };
+    const base = site.base + "/brains/" + reference.slice("agentBrain:".length).replace(".", "/") + "/documents/" + document.id;
+    await page.goto(base);
+    await signIn(page);
+    const save = page.getByRole("button", { name: "Download history ZIP" });
+    await expect(save).toHaveCount(0);
+    const updated = await site.call("replace_document", { ...doc, base_revision: 1, markdown: last, change_summary: "Move the meeting point" });
+    await page.reload();
+    await page.getByRole("link", { name: "Revision 1", exact: true }).press("Enter");
+    await expect(page).toHaveURL(base + "?revision=1");
+    await expect(page.getByRole("article")).toContainText("café");
+    await expect(save).toHaveAccessibleDescription("Save revisions 1 to 2 with their change summaries. Images stay linked.");
+    await save.focus();
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("history-zip.png"), fullPage: true });
+    const pending = page.waitForEvent("download");
+    await page.keyboard.press("Enter");
+    const file = await pending;
+    expect(file.suggestedFilename()).toBe("agentbrain-" + document.id + "-r1-r2.zip");
+    const contents = unzipSync(await readFile(await file.path()));
+    await file.delete();
+    expect(Buffer.from(contents["r1.md"]!)).toEqual(Buffer.from(first));
+    expect(Buffer.from(contents["r2.md"]!)).toEqual(Buffer.from(last));
+    expect(strFromU8(contents["index.txt"]!)).toContain("Move the meeting point");
+    expect((await site.call("read_index", { reference })).body.cursor).toBe(updated.body.cursor);
+    await site.call("replace_document", { ...doc, base_revision: 2, markdown: "Newer notes" });
+    await save.press("Enter");
+    await expect(page.getByRole("heading", { name: "History changed" })).toBeVisible();
+    await expect(page.locator("main")).not.toContainText("Newer notes");
+    await checkPage(page);
+    await page.getByRole("link", { name: "Review history" }).press("Enter");
+    await expect(page).toHaveURL(base + "#history");
+    await expect(page.getByRole("heading", { name: "History", exact: true })).toBeFocused();
+    await expect(save).toHaveAccessibleDescription(/revisions 1 to 3/);
+  });
+
   test("saves the displayed revision by keyboard while another client edits", async ({ page, site }, info) => {
     const { reference } = (await site.call("create_brain", { project: "Expedition", title: "Northern route" })).body;
     const draft = "# Departure\r\n\r\nCafé at 08:00 🗺️  \r\nBring a map.\r\n";

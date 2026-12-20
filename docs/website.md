@@ -167,13 +167,23 @@ The file contains the original Markdown source, including whitespace and line en
 
 If another agent edits while you are reading, the button still asks for the displayed revision. If that revision has left the saved history, the document was deleted or the task has closed, the download stops. After signing back in, review the page and press the button again. Downloads leave the task and its history unchanged.
 
+### Save the retained history of a document
+
+To keep earlier drafts, open the document and go to **History**. When two or more revisions remain, check the range beside **Download history ZIP** and press the button. Even from an earlier draft, this saves the whole displayed range, including the latest version. To keep just the draft on screen, use **Download Markdown**.
+
+The ZIP contains the exact Markdown of each retained revision, with names such as `r2.md` and `r3.md`. Open `index.txt` for the titles, times, agent names and change summaries. The `manifest.json` file uses format `agentbrain-document-history/1` and includes the revision numbers, descriptions, byte counts and paths. Images stay linked. To keep the image files too, [download the task](#save-a-task) before closing it.
+
+The download stops if the list of revisions changes. Choose **Review history** and check the new range. After signing back in, press the button again. A draft that has left the history cannot be recovered here. The limit is 1,000 revisions and 64 MiB of file contents including the index and manifest.
+
+Store this copy privately. Older drafts can include material removed from the current document. The server keeps no ZIP. Closing the task or deleting the document leaves your downloaded files on your device.
+
 ## Save a task
 
 Open an active task and choose **Download ZIP**. Only the signed-in owner can do this, from the task page. If your session expires, sign in again and press the button once more. The task stays open and agents can keep editing, even if you cancel the download.
 
 Start with `index.txt`. It lists the reference, time, cursor and files in your copy. All the files come from the same point in the task's history.
 
-- `documents/` contains the current Markdown, exactly as stored. Look up `document:<id>` or `image:<id>` in the index to find a file in `documents/` or `images/`. For links to a specific draft, check the revision in the index. Older drafts are outside the ZIP.
+- `documents/` contains the current Markdown, exactly as stored. Look up `document:<id>` or `image:<id>` in the index to find a file in `documents/` or `images/`. For links to a specific draft, check the revision in the index. For older drafts, [save the history of that document](#save-the-retained-history-of-a-document) separately.
 - `requests/` contains Markdown for every request, including completed and cancelled ones. Look up `request:<id>` in the index to find the file or `request:<id>#result` for the separate `-result.md` file when present.
 - `manifest.json` uses format `agentbrain-archive/1`. It records the project, task, cursor, IDs, revisions, metadata and file paths. Filenames are numbered so two items with the same title stay separate. Use IDs to match items across downloads.
 
