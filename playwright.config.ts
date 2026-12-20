@@ -9,7 +9,7 @@ export default defineConfig({
   use: {
     browserName: "chromium",
     launchOptions: { executablePath: process.env.CHROMIUM_PATH },
-    // Only the in-process, loopback HTTPS server uses a one-run certificate.
+    // Only the loopback HTTPS proxy uses a one-run certificate.
     ignoreHTTPSErrors: true,
     screenshot: "only-on-failure",
   },

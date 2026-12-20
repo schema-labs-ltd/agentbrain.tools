@@ -20,7 +20,7 @@
     "check:links": "tsx scripts/external-docs.ts",
     "test:docker": "tsx scripts/docker-check.ts",
     "test:upgrade": "tsx scripts/upgrade.ts",
-    "test:browser": "playwright test",
+    "test:browser": "npm run build && playwright test",
     "test:channel": "tsx scripts/channel-stdio.ts",
     "test:events": "tsx scripts/docker-events.ts",
     "test:metadata": "tsx scripts/docker-metadata.ts",

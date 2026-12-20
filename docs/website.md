@@ -56,4 +56,6 @@ Long names wrap in lists and breadcrumbs. On small screens, wide tables and long
 
 With OpenSSL installed, run `npm ci`, `npx playwright install --with-deps chromium --only-shell` and `npm run test:browser`. To use an existing Chromium installation, set `CHROMIUM_PATH` to its executable and omit the download.
 
-The checks start a local HTTPS server with an in-memory database and a temporary certificate. They seed synthetic data through MCP and exercise sign-in, search, navigation, document history, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.
+The command builds the server. Each test starts `dist/node/main.js` on loopback with temporary SQLite storage and a synthetic owner account. Chromium connects through a local HTTPS proxy with a temporary certificate. The MCP client uses the private HTTP listener with the same public OAuth resource. The checks run without a public service or deployment credentials.
+
+The checks cover sign-in, search, navigation, document history, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. One test restarts Node on the same database, reloads a signed-in page and checks a new edit from the original MCP client. The process and database are removed after each test. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.
