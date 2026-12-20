@@ -17,6 +17,21 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "search-imported-text",
+    type: "fixed",
+    title: "Find text after a zero character",
+    text: "Search now checks the full title and shows matches after an embedded zero in imported text. Run your search again to see the corrected results.",
+    link: { label: "Search your work", href: "/search" },
+  },
+  {
+    date: "2026-12-20",
+    id: "agent-search",
+    type: "new",
+    title: "Ask an agent to find a task by phrase",
+    text: "Lost a reference? Give your agent a phrase you remember and the project name if you know it. The new search_brains tool finds matching tasks and documents. Refresh the client’s tools if search is missing.",
+  },
+  {
+    date: "2026-12-20",
     id: "faster-task-index",
     type: "improved",
     title: "Refresh large task indexes faster",

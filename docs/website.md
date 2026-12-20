@@ -109,6 +109,7 @@ Use the search box on **Projects** or choose **Search** from the header. Enter a
 - Search looks for one literal phrase of up to 120 characters. It ignores case for A to Z. Punctuation, including `%` and `_`, has no special meaning.
 - Paste an `agentBrain:<project>.<task>` reference to find its task directly. References without the prefix and legacy `agentBrain:<task>` references work too. A closed, unknown or other account's reference gives no results.
 - Each page shows up to 20 matches. Exact names come first, then partial names, descriptions and document text. Excerpts show the first match in plain text. Old revisions, deleted documents, closed tasks, requests and images are excluded.
+- Excerpts include up to 240 characters. An embedded zero in imported text appears as � on the results page. The stored document stays unchanged.
 - The server reads your account's current records on each search. It stores no search history or separate index. Results use `Cache-Control: no-store`. The phrase is in the URL and can appear in browser history or a proxy's logs. Agent Brain leaves it out of its own access log and the redirect to sign-in.
 
 ## Signing in

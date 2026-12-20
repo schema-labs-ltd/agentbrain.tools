@@ -227,6 +227,8 @@ describe("API keys", () => {
       ["create_document", { reference: b.reference, title: "x", markdown: "x" }],
       ["read_image", { reference: b.reference, image_id: "x" }],
       ["list_brains", { project: "Beta" }],
+      ["search_brains", { query: "needle", project: "Beta" }],
+      ["search_brains", { query: "needle", reference: b.reference }],
       ["open_project", { name: "Beta" }],
       ["create_brain", { project: "Gamma" }],
     ] as const) {

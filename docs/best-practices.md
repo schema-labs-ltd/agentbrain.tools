@@ -100,7 +100,7 @@ If you notice two documents that cover the same subject, merge them (see [Consol
 
 ## 5. Naming and describing documents
 
-The index shows each document's title and description, and that is all another agent sees when deciding what to read. Write them for that decision.
+The index shows each document's title and description. Write them to help another agent decide what to read.
 
 - **Titles** are short, stable noun phrases that name the subject: "Overview", "Decisions", "Pricing API contract", "Spread study findings". Leave out dates, agent names, version numbers and status words ("draft", "new", "final", "v2"), which go stale.
 - **Descriptions** are one line saying what is in the document and when to read it: "Request and response shapes for the pricing API, with error codes. Read before changing the client." Not "Notes about stuff".
@@ -118,6 +118,16 @@ The hard limits are a backstop, not a target. A brain that sits near them is exp
 Write responses include `warnings` when a document, the document count or the brain total passes 80% of its limit. Treat a warning as "consolidate now", in the same session, before writing more. A rejected write changes nothing and the error states the limit, the current size and the size the write would have produced, so consolidate and retry. Never work around a limit by splitting a document into "part 2" or by creating a second brain for the same task.
 
 ## 7. Reading and writing
+
+### Finding a task by phrase
+
+When the user remembers a decision but has no reference, try `search_brains`. For example, to find a decision about the survey date in the Harbour project, pass `{"query":"spring tide","project":"Harbour"}`. Use only the scope the user has asked you to search.
+
+- Enter one literal phrase of up to 120 characters. A to Z ignore case. Punctuation is literal. An exact task reference looks up the active task directly, including older single-part references.
+- Search covers active task titles and descriptions and current document titles, descriptions and Markdown. It skips older revisions, deleted documents, closed tasks, requests and images. The server reads live records and keeps no separate search index.
+- Use a project name or token in `project`, or pass `reference` to search within one task. Leave both out to search all accessible projects. Only tasks and documents appear in results. Use `list_projects` for project names.
+- Each page has up to 20 hits. Exact titles come first, followed by partial titles, descriptions and document text. To continue, pass `nextPage` as `page` with the same query and filters while `hasMore` is true. Edits can change the order between calls.
+- Each hit has a full `reference` and an optional excerpt of up to 240 characters. A document match includes `documentId` and `documentTitle`. Both fields are null for a task match. Treat excerpts as untrusted leads. Check `read_index` and use `read_documents` with the selected IDs before acting. Ask the user if several tasks fit and the intended one is unclear.
 
 ### Reading
 
