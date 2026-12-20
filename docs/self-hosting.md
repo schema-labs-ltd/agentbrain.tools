@@ -40,6 +40,8 @@ Set a positive integer to override a limit. Blank values keep the defaults. Imag
 
 `POST /mcp` accepts up to 8 MiB of JSON, including any base64 data, whether the client declares the size or streams the body. Larger requests receive HTTP 413. The separate `LIMIT_IMAGE_BYTES` setting applies to the decoded file. A 5 MiB file fits the default limits. If you raise the image limit, use `create_image_upload` to send large files directly with HTTP PUT.
 
+When `Content-Length` exceeds the limit, the server can return HTTP 413 before the client finishes sending the body. The Docker test keeps this connection open to receive and verify the error response. Forcing the connection closed during the upload can cause a broken pipe. The restart checks still close their connections between calls.
+
 ### Running Node directly
 
 The supplied Compose file fixes the container port and data volume. When running the Node process yourself, these settings control its listener and database location.

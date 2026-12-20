@@ -6,12 +6,13 @@ import { liveTarget, type Target } from "./test-client.js";
 export const owner = { email: "ci@example.test", password: "ci-password-123456" };
 const server = liveTarget("http://127.0.0.1:8787");
 // A restart closes the old server's sockets while the Docker CLI blocks our
-// event loop. Keep the client and credentials, but never reuse those sockets.
+// event loop. Use fresh connections by default. The early 413 check opts in
+// to keep-alive so it can read the response before finishing its upload.
 export const target: Target = {
   base: server.base,
   fetch(input, init) {
     const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
-    headers.set("connection", "close");
+    if (!headers.has("connection")) headers.set("connection", "close");
     return server.fetch(input, { ...init, headers });
   },
 };
