@@ -76,6 +76,8 @@ export type PendingRequest = {
 export interface TokenInfo {
   userId: string;
   clientId: string;
+  /** The grant behind this OAuth sign-in. API keys do not have one. */
+  connectionId?: string;
   clientName?: string;
   scopes: Scope[];
   resource: string | null;
@@ -90,6 +92,24 @@ export interface TokenResponse {
   expires_in: number;
   refresh_token: string;
   scope: string;
+}
+
+export interface ConnectionList {
+  items: { id: string; name: string; host: string | null; scopes: Scope[]; expiresAt: string }[];
+  hasMore: boolean;
+}
+
+/** Whether this app can still receive updates on this owner's behalf. */
+export function hasReadGrant(sql: Sql, userId: string, clientId: string, base: string, now: number, familyId?: string): boolean {
+  return !!one(
+    sql,
+    `SELECT 1 AS x FROM oauth_tokens
+     WHERE user_id = ? AND client_id = ? AND revoked = 0 AND expires_at > ?
+     AND (? IS NULL OR family_id = ?)
+     AND instr(' ' || scopes || ' ', ' brain:read ') > 0
+     AND (resource IS NULL OR rtrim(resource, '/') IN (?, ?)) LIMIT 1`,
+    userId, clientId, now, familyId ?? null, familyId ?? null, base, base + "/mcp",
+  );
 }
 
 type TokenPair = { access: string; refresh: string; accessHash: string; refreshHash: string };
@@ -571,7 +591,7 @@ export class OAuthService {
 
   /** Check an access token on every request, so revocation takes effect immediately. */
   async verifyAccessToken(token: string): Promise<TokenInfo | undefined> {
-    const row = one<{ kind: string; client_id: string; user_id: string; scopes: string; resource: string | null; expires_at: number; revoked: number }>(
+    const row = one<{ kind: string; family_id: string; client_id: string; user_id: string; scopes: string; resource: string | null; expires_at: number; revoked: number }>(
       this.sql,
       `SELECT * FROM oauth_tokens WHERE token_hash = ?`,
       await sha256Hex(token),
@@ -583,11 +603,59 @@ export class OAuthService {
     return {
       userId: row.user_id,
       clientId: row.client_id,
+      connectionId: row.family_id,
       clientName: client?.client_name,
       scopes: row.scopes.split(" ") as Scope[],
       resource: row.resource,
       expiresAt: row.expires_at,
     };
+  }
+
+  /** A sign-in can have several still-valid access tokens as well as its current refresh token. */
+  listConnections(userId: string, page = 1): ConnectionList {
+    const size = 20;
+    const rows = this.sql.all<{ family_id: string; client_id: string; name: string | null; scopes: string; until: number }>(
+      `SELECT t.family_id, t.client_id, json_extract(c.metadata, '$.client_name') AS name,
+              group_concat(DISTINCT t.scopes) AS scopes, max(t.expires_at) AS until
+       FROM oauth_tokens t LEFT JOIN oauth_clients c ON t.client_id = c.client_id
+       WHERE t.user_id = ? AND t.revoked = 0 AND t.expires_at >= ?
+       GROUP BY t.family_id, t.client_id
+       ORDER BY until DESC, t.family_id DESC LIMIT ? OFFSET ?`,
+      userId, this.now(), size + 1, (page - 1) * size,
+    );
+    return {
+      hasMore: rows.length > size,
+      items: rows.slice(0, size).map((row) => {
+        const scopes = new Set(row.scopes.split(/[ ,]+/));
+        return {
+          id: row.family_id,
+          name: row.name?.trim() || "Unnamed client",
+          host: isMetadataDocumentClientId(row.client_id) ? URL.parse(row.client_id)?.host ?? null : null,
+          scopes: ALL_SCOPES.filter((s) => scopes.has(s)),
+          expiresAt: new Date(row.until).toISOString(),
+        };
+      }),
+    };
+  }
+
+  /** End a specific owner's sign-in, including tokens rotated after the page loaded. */
+  disconnect(userId: string, familyId: string, base: string): boolean {
+    return this.sql.transaction(() => {
+      const now = this.now();
+      const row = one<{ client_id: string }>(
+        this.sql,
+        `SELECT client_id FROM oauth_tokens
+         WHERE user_id = ? AND family_id = ? AND revoked = 0 AND expires_at >= ? LIMIT 1`,
+        userId, familyId, now,
+      );
+      if (!row) return false;
+      this.sql.run("UPDATE oauth_tokens SET revoked = 1 WHERE user_id = ? AND family_id = ?", userId, familyId);
+      // Subscriptions belong to an app, so another sign-in can still authorise delivery.
+      if (!hasReadGrant(this.sql, userId, row.client_id, base, now)) {
+        this.sql.run("DELETE FROM event_subscriptions WHERE user_id = ? AND client_id = ?", userId, row.client_id);
+      }
+      return true;
+    });
   }
 
   /** RFC 7009 revocation. Revoking either token revokes the whole grant. */

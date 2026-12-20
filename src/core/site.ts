@@ -5,6 +5,7 @@ import { escapeHtml as esc, renderMarkdown, safeHref } from "./markdown.js";
 import type { ApiKeySummary } from "./apikeys.js";
 import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisions.js";
 import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
+import { SCOPES, type ConnectionList } from "./oauth.js";
 import type { ActivityItem, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo } from "./store.js";
 
 /** HTML for the read-only website. No JavaScript: everything is server-rendered. */
@@ -355,7 +356,7 @@ export function projectsPage(user: SiteUser, projects: ProjectOverview[]): strin
         )
         .join("")}</ul>`
     : `<p class="empty">No projects yet. Ask an agent to create a brain and it will appear here.</p>`;
-  return page("Projects", `<h1>Projects</h1><p class="lead">Signed in as ${esc(user.email)}. Brains are read-only here: agents make every change.</p>${searchForm("")}${items}`, user);
+  return page("Projects", `<h1>Projects</h1><p class="lead">Signed in as ${esc(user.email)}. Only agents can change your tasks. <a href="/connections">Connected agents</a></p>${searchForm("")}${items}`, user);
 }
 
 function searchForm(query: string): string {
@@ -745,6 +746,44 @@ ${i.description ? `<p class="lead">${esc(i.description)}</p>` : ""}
   );
 }
 
+const CONNECTION_STYLE = `
+.connection h2 { margin:0; font-size:18px; }
+.connection .permissions { margin:10px 0 14px; padding-left:20px; font-size:15px; }
+.disconnect[open] { padding-top:12px; border-top:1px solid var(--line); }
+.disconnect[open] .start, .disconnect:not([open]) .cancel { display:none; }
+.disconnect p { margin:10px 0; font-size:15px; }
+.disconnect button { background:var(--err); border-color:var(--err); color:var(--card); }
+`;
+
+export function connectionsPage(user: SiteUser, list: ConnectionList, number: number, disconnected: boolean): string {
+  const rows = list.items.map((item) => {
+    const tag = esc(item.id.slice(-8));
+    return `<li class="item connection"><div>
+<h2><bdi>${esc(item.name)}</bdi></h2>
+<div class="meta">${item.host ? `<span>${esc(item.host)}</span>` : ""}<span>Sign-in <code>${tag}</code></span><span>Expires ${when(item.expiresAt)} unless renewed</span></div>
+<ul class="permissions">${item.scopes.map((scope) => `<li>${esc(SCOPES[scope])}</li>`).join("")}</ul>
+<details class="disconnect"><summary class="btn danger"><span class="start">Disconnect…</span><span class="cancel">Cancel</span></summary>
+<form method="post" action="/connections">
+<p>End sign-in <code>${tag}</code> for <bdi>${esc(item.name)}</bdi>? The agent will need fresh consent to use this connection. Other sign-ins and your tasks stay as they are.</p>
+<input type="hidden" name="connection" value="${esc(item.id)}">
+<button class="btn" type="submit">Disconnect this sign-in</button>
+</form></details></div></li>`;
+  }).join("");
+  const empty = number === 1 ? "No active sign-ins. Agents you connect through a browser will appear here." : "No sign-ins on this page.";
+  const pages = number > 1 || list.hasMore
+    ? `<nav class="pages" aria-label="Connections">${number > 1 ? `<a href="/connections?page=${number - 1}">Previous page</a>` : ""}
+<span>Page ${number}</span>${list.hasMore ? `<a href="/connections?page=${number + 1}">Next page</a>` : ""}</nav>` : "";
+  return page(
+    "Connected agents",
+    `${crumbs([{ href: "/", label: "Projects" }, { label: "Connected agents" }])}
+<h1>Connected agents</h1>
+<p class="lead">Each sign-in lists the permissions you gave an agent through your browser. Agents supply their own names. Manage <a href="/keys">API keys separately</a>.</p>
+${disconnected ? '<p class="notice" role="status">This sign-in has been disconnected.</p>' : ""}
+${rows ? `<ul class="list">${rows}</ul>` : `<p class="empty">${empty}</p>`}${pages}`,
+    user, { styles: CONNECTION_STYLE },
+  );
+}
+
 export interface ApiKeysView {
   keys: ApiKeySummary[];
   projects: { token: string; name: string }[];
@@ -788,6 +827,7 @@ export function apiKeysPage(user: SiteUser, v: ApiKeysView): string {
   return page(
     "API keys",
     `<h1>API keys</h1><p class="lead">For agents that cannot sign in through a browser, such as a server calling the Claude API. A key acts as you on the MCP server, within the limits you set. Keys cannot close brains.</p>
+<p>To manage browser sign-ins, see <a href="/connections">Connected agents</a>.</p>
 ${v.notice ? `<div class="notice" role="status">${esc(v.notice)}</div>` : ""}
 ${created}
 <form class="panel" method="post" action="/keys">

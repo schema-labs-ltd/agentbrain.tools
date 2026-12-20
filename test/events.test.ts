@@ -244,6 +244,53 @@ describe("MCP events (webhooks, as used by ChatGPT)", () => {
     expect(t.events.subscriptionCount()).toBe(0);
   });
 
+  it("does not reattach a sign-in while a callback is still verifying during disconnect", async () => {
+    const arrived = deferred<string>();
+    const pending = deferred<Response>();
+    const t = setup((r) => {
+      if (r.json.type !== "verification") return;
+      arrived.resolve(r.json.challenge);
+      return pending.promise;
+    });
+    const a = await agent(t);
+    const user = t.store.findUserByEmail(OWNER.email)!.id;
+    const reference = (await a.call("create_brain", { project: "P" })).body.reference;
+    const subscribe = a.rpc("events/subscribe", subscribeParams(reference));
+    const challenge = await arrived.promise;
+    expect(t.oauth.disconnect(user, t.oauth.listConnections(user).items[0]!.id, BASE)).toBe(true);
+    await signIn(t.fetch, "Reconnected", "brain:read", { clientId: a.tokens.clientId, redirect: "http://127.0.0.1:9999/callback" });
+    pending.resolve(Response.json({ challenge }));
+    await expect(subscribe).rejects.toMatchObject({ code: -32024 });
+    expect(t.events.subscriptionCount()).toBe(0);
+    await a.client.close();
+  });
+
+  it("keeps subscriptions for another read grant, then retires them on the last disconnect", async () => {
+    const t = setup();
+    const a = await agent(t);
+    const user = t.store.findUserByEmail(OWNER.email)!.id;
+    const reference = (await a.call("create_brain", { project: "P" })).body.reference;
+    await a.rpc("events/subscribe", subscribeParams(reference));
+    const first = t.oauth.listConnections(user).items[0]!;
+    const client = { clientId: a.tokens.clientId, redirect: "http://127.0.0.1:9999/callback" };
+    await signIn(t.fetch, "Second", "brain:read", client);
+    expect(t.oauth.disconnect(user, first.id, BASE)).toBe(true);
+    expect(t.events.subscriptionCount()).toBe(1);
+    t.store.createDocument({ userId: user, clientId: "other" }, reference, { title: "One", markdown: "x" });
+    await t.events.deliver();
+    expect(t.hooks()).toHaveLength(1);
+    const second = t.oauth.listConnections(user).items[0]!;
+    await signIn(t.fetch, "No read", "brain:write", client);
+    expect(t.oauth.disconnect(user, second.id, BASE)).toBe(true);
+    expect(t.events.subscriptionCount()).toBe(0);
+    // A later sign-in must not revive the old callback.
+    await signIn(t.fetch, "Reconnected", "brain:read", client);
+    t.store.createDocument({ userId: user, clientId: "other" }, reference, { title: "Two", markdown: "y" });
+    await t.events.deliver();
+    expect(t.hooks()).toHaveLength(1);
+    await a.client.close();
+  });
+
   it("stops delivering when the subscribing client's tokens are revoked", async () => {
     const t = setup();
     const a = await agent(t);
@@ -444,6 +491,18 @@ describe.each(["brain.changed", "request.opened"] as const)("%s delivery in flig
     expect(await finish(204)).toBeNull();
     expect(t.hooks()).toHaveLength(1);
     expect(t.events.subscriptionCount()).toBe(0);
+    await a.client.close();
+  });
+
+  it("stops a queued delivery even if the app signs back in after a disconnect", async () => {
+    const { t, a, finish } = await pendingBatch(name);
+    const user = t.store.findUserByEmail(OWNER.email)!.id;
+    const signInId = t.oauth.listConnections(user).items[0]!.id;
+    expect(t.oauth.disconnect(user, signInId, BASE)).toBe(true);
+    await signIn(t.fetch, "Reconnected", "brain:read", { clientId: a.tokens.clientId, redirect: "http://127.0.0.1:9999/callback" });
+    expect(await finish(204)).toBeNull();
+    expect(t.events.subscriptionCount()).toBe(0);
+    expect(t.hooks()).toHaveLength(1);
     await a.client.close();
   });
 

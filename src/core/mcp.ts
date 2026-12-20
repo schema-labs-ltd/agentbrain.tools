@@ -712,6 +712,7 @@ function registerEvents(server: McpServer, auth: TokenInfo, events: EventService
   const principal = {
     userId: auth.userId,
     clientId: auth.clientId,
+    connectionId: auth.connectionId,
     canRead: auth.scopes.includes("brain:read"),
     allowProject: gate.limited ? gate.allows : undefined,
   };

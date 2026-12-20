@@ -6,7 +6,7 @@ import { renderMarkdown, safeHref } from "../src/core/markdown.js";
 import { hashPassword } from "../src/core/crypto.js";
 import { CLERK_SIGNIN_URL } from "../src/core/clerkui.js";
 import { etagMatches } from "../src/core/web.js";
-import { BASE, OWNER, testInstance } from "./helpers.js";
+import { BASE, OWNER, signIn, testInstance } from "./helpers.js";
 
 type T = ReturnType<typeof testInstance>;
 
@@ -211,6 +211,138 @@ describe("website", () => {
     expect(res.headers.get("cache-control")).toContain("no-store");
     expect(await res.text()).toContain("64 MiB");
     expect(t.store.getIndex(userId, brain.reference)).toEqual(before);
+  });
+
+  it("lets an owner disconnect one sign-in without affecting other sign-ins, API keys or the website", async () => {
+    const t = testInstance();
+    const { userId, brain: { reference } } = await seed(t);
+    const cookie = await session(t);
+    const url = BASE + "/connections";
+    const get = (path: string) => t.fetch(BASE + path, { headers: { ...HTML, cookie } });
+    for (const path of ["/", "/keys"]) expect(await (await get(path)).text()).toContain('href="/connections"');
+    expect(await (await get("/connections")).text()).toContain("No active sign-ins");
+    const key = await t.apiKeys.create(userId, { name: "Keep this key", access: "read" });
+    const one = await signIn(t.fetch, "Reader <script>", "brain:read");
+    const first = t.oauth.listConnections(userId).items[0]!;
+    const two = await signIn(t.fetch, "Reader", undefined, { clientId: one.clientId, redirect: "http://127.0.0.1:9999/callback" });
+    const rotated = await t.oauth.refresh(one.clientId, one.refresh_token, null, null);
+    const before = t.store.getIndex(userId, reference);
+    const res = await get("/connections");
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
+    const html = await res.text();
+    expect(html).toContain("Reader &lt;script&gt;");
+    expect(html).toContain("Read projects, brain indexes, documents and changes");
+    expect(html).toContain("Close brains, deleting their content");
+    expect(html).toContain('action="/connections"');
+    expect(html).toContain(`name="connection" value="${first.id}"`);
+    expect(html).not.toContain("<script>");
+    const hashes = t.sql.all<{ token_hash: string }>("SELECT token_hash FROM oauth_tokens");
+    for (const secret of [one.access_token, one.refresh_token, rotated.access_token, rotated.refresh_token, two.refresh_token,
+      key.key, cookie, reference, ...hashes.map((r) => r.token_hash)]) expect(html).not.toContain(secret);
+    expect(t.oauth.listConnections(userId).items).toHaveLength(2);
+    const disconnect = () => t.fetch(url, { method: "POST", headers: { cookie, origin: BASE }, body: new URLSearchParams({ connection: first.id }) });
+    const response = await disconnect();
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("/connections?disconnected=1");
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect((await disconnect()).status).toBe(404);
+    for (const token of [one.access_token, rotated.access_token]) {
+      expect((await t.fetch(BASE + "/mcp", { method: "POST", headers: { authorization: "Bearer " + token }, body: "{}" })).status).toBe(401);
+    }
+    await expect(t.oauth.refresh(one.clientId, rotated.refresh_token, null, null)).rejects.toMatchObject({ error: "invalid_grant" });
+    expect(await t.oauth.verifyAccessToken(two.access_token)).toBeDefined();
+    expect(await t.apiKeys.verify(key.key)).toBeDefined();
+    expect(t.oauth.listConnections(userId).items).toHaveLength(1);
+    expect(await (await get("/connections")).text()).not.toContain(first.id);
+    expect(t.store.getIndex(userId, reference)).toEqual(before);
+  });
+
+  it("checks sign-in, origin and ownership and refuses stale or ambiguous disconnects", async () => {
+    const t = testInstance();
+    const userId = await ready(t);
+    const cookie = await session(t);
+    const here = await signIn(t.fetch, "Current");
+    const elsewhere = await signIn(t.fetch, "Another owner");
+    const other = t.store.upsertUser("other@example.test", "unused");
+    t.sql.run("UPDATE oauth_tokens SET user_id = ? WHERE client_id = ?", other, elsewhere.clientId);
+    const url = BASE + "/connections";
+    const id = t.oauth.listConnections(userId).items[0]!.id;
+    const otherId = t.oauth.listConnections(other).items[0]!.id;
+    const post = (value: string, headers: Record<string, string>, duplicate = false) => {
+      const body = new URLSearchParams({ connection: value });
+      if (duplicate) body.append("connection", id);
+      return t.fetch(url, { method: "POST", headers, body });
+    };
+    for (const res of [await t.fetch(url), await post(id, { origin: BASE })]) {
+      expect(res.status).toBe(303);
+      expect(res.headers.get("location")).toBe("/login?next=%2Fconnections");
+    }
+    const body = await (await t.fetch(url, { headers: { cookie } })).text();
+    expect(body).not.toContain("Another owner");
+    expect(body).not.toContain(otherId);
+    const invalid: Record<string, string>[] = [{ cookie }, { cookie, origin: "null" }, { cookie, origin: "https://other.example" }];
+    for (const headers of invalid) {
+      expect((await post(id, headers)).status).toBe(403);
+    }
+    const headers = { cookie, origin: BASE };
+    expect((await post(id, headers, true)).status).toBe(400);
+    expect((await post(otherId, headers)).status).toBe(404);
+    expect(await t.oauth.verifyAccessToken(elsewhere.access_token)).toBeDefined();
+    expect(await t.oauth.verifyAccessToken(here.access_token)).toBeDefined();
+    await t.oauth.revoke(here.clientId, here.access_token);
+    const fresh = await signIn(t.fetch, "Reconnected", undefined, { clientId: here.clientId, redirect: "http://127.0.0.1:9999/callback" });
+    expect((await post(id, headers)).status).toBe(404);
+    expect(await t.oauth.verifyAccessToken(fresh.access_token)).toBeDefined();
+  });
+
+  it("lists each active grant once and keeps live permissions visible across a narrower refresh", async () => {
+    let now = Date.parse("2026-12-01T12:00:00Z");
+    const t = testInstance({}, { now: () => now });
+    const userId = await ready(t);
+    const website = () => t.oauth.listConnections(userId).items;
+    const grant = await signIn(t.fetch, "Desktop");
+    const first = website()[0]!;
+    expect(first.scopes).toEqual(["brain:read", "brain:write", "brain:close"]);
+    expect(first.expiresAt).toBe("2026-12-31T12:00:00.000Z");
+    now += 30_000;
+    await t.oauth.refresh(grant.clientId, grant.refresh_token, "brain:read", null);
+    expect(website()).toEqual([{ ...first, expiresAt: "2026-12-31T12:00:30.000Z" }]);
+    now += 60 * 60_000;
+    expect(website()[0]!.scopes).toEqual(["brain:read"]);
+    now += 31 * 86_400_000;
+    expect(website()).toEqual([]);
+    expect(t.oauth.disconnect(userId, first.id, BASE)).toBe(false);
+  });
+
+  it("paginates sign-ins with identical expiry and omits private client URLs and credential data", async () => {
+    const t = testInstance();
+    const user = await ready(t);
+    const cookie = await session(t);
+    const client = "https://tools.example.test/hidden/client.json?q=private";
+    const expires = Date.now() + 7_200_000;
+    t.sql.run("INSERT INTO oauth_clients VALUES (?, ?, ?, ?)", client, "hidden-secret", JSON.stringify({
+      client_name: "Reader", redirect_uris: ["https://tools.example.test/hidden/callback"],
+    }), Date.now());
+    for (let i = 1; i <= 25; i++) {
+      t.sql.run(`INSERT INTO oauth_tokens (token_hash, kind, family_id, client_id, user_id, scopes, resource, expires_at)
+                 VALUES (?, 'access', ?, ?, ?, 'brain:read', ?, ?)`,
+        "hidden-test-" + i, String(i).padStart(26, "0"), client, user, BASE + "/mcp", expires);
+    }
+    const first = t.oauth.listConnections(user);
+    const second = t.oauth.listConnections(user, 2);
+    expect(first.items).toHaveLength(20);
+    expect(first.hasMore).toBe(true);
+    expect(second.hasMore).toBe(false);
+    expect(new Set([...first.items, ...second.items].map((x) => x.id)).size).toBe(25);
+    for (const page of [1, 2]) {
+      const res = await t.fetch(BASE + "/connections?page=" + page, { headers: { cookie } });
+      const html = await res.text();
+      expect(html.match(/name="connection"/g)).toHaveLength(page === 1 ? 20 : 5);
+      expect(html).toContain(page === 1 ? "Next page" : "Previous page");
+      expect(html).toContain("tools.example.test");
+      expect(html).not.toMatch(/hidden-secret|hidden-test|hidden\/client|q=private|hidden\/callback/);
+    }
   });
 
   it("links to public, script-free release notes without exposing signed-in account data", async () => {

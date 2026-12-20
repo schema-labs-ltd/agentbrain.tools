@@ -18,7 +18,17 @@ Every image also has a public link, `/i/<token>.<ext>`, that anyone can open wit
 - **Documents:** the rendered Markdown, the Markdown source and the revision history. Open a saved revision or [compare two revisions](#compare-revisions) from History.
 - **Closed tasks:** listed with their closing time. Closing deletes a brain's documents, so there is nothing else to show.
 
-Browsing and searching never change a brain. The only forms that submit changes are sign-in, sign-out and the **API keys** page, where you create and revoke keys for agents that cannot sign in through a browser (see [API keys](api-keys.md)).
+Browsing and searching never change a brain. You can sign in and out, manage [connected agents](#connected-agents) and create or revoke [API keys](api-keys.md) for agents without a browser.
+
+## Connected agents
+
+Open **Connected agents** from **Projects** or **API keys** to review the agents you authorised in a browser. Each entry is one active sign-in. A client can appear more than once, for example when you sign in on two devices.
+
+Check the permissions and expiry before disconnecting. Agents supply their own names. The short sign-in identifier distinguishes entries with the same name. Some agents also have a public client metadata domain. An agent can renew a sign-in and extend its expiry. The list includes all permissions still available to the sign-in, including any that remain valid for a short time after a renewal with fewer permissions.
+
+Choose **Disconnect…** on the entry and confirm **Disconnect this sign-in**. You can choose **Cancel** before confirming. This ends that sign-in, including the right to renew it. To reconnect, authorise the agent again. To stop an app entirely, disconnect each of its sign-ins and revoke any separate API keys you gave it.
+
+Your tasks, other sign-ins and website session stay intact. An operation already under way can finish. See [OAuth sessions](accounts.md#oauth-sessions) for details.
 
 ## Compare revisions
 
@@ -94,4 +104,4 @@ With OpenSSL installed, run `npm ci`, `npx playwright install --with-deps chromi
 
 The command builds the server. Each test starts `dist/node/main.js` on loopback with temporary SQLite storage and a synthetic owner account. Chromium connects through a local HTTPS proxy with a temporary certificate. The MCP client uses the private HTTP listener with the same public OAuth resource. The checks run without a public service or deployment credentials.
 
-The checks cover sign-in, search, navigation, a keyboard-initiated ZIP download, document history, revision comparisons, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. One test restarts Node on the same database, reloads a signed-in page and checks a new edit from the original MCP client. The process and database are removed after each test. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.
+The checks cover sign-in, search, navigation, What’s new, connected agents, a keyboard-initiated ZIP download, document history, revision comparisons, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. One test restarts Node on the same database, reloads a signed-in page and checks a new edit from the original MCP client. The process and database are removed after each test. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.
