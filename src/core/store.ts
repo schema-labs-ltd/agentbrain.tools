@@ -324,34 +324,32 @@ export class BrainStore {
     name: string,
     create: boolean,
   ): { name: string; token: string; created: boolean; brains: BrainSummary[] } {
+    return this.sql.transaction(() => {
+      const project = this.findOrCreateProject(userId, name, create);
+      return { ...project, brains: project.created ? [] : this.listBrains(userId, project.token) };
+    });
+  }
+
+  /** Called inside the open or create transaction. Only openProject needs a task list. */
+  private findOrCreateProject(userId: string, name: string, create: boolean) {
     const key = projectKey(name);
     if (!key) throw new BrainError("invalid_request", "A project name is required.");
     if (key.length > 200) throw new BrainError("invalid_request", "Project names are limited to 200 characters.");
-    return this.sql.transaction(() => {
-      const existing = one<{ id: string; name: string }>(
-        this.sql,
-        `SELECT id, name FROM projects WHERE user_id = ? AND (name_key = ? OR id = ?) ORDER BY name_key = ? DESC LIMIT 1`,
-        userId,
-        key,
-        key,
-        key,
-      );
-      if (existing) {
-        return { name: existing.name, token: existing.id, created: false, brains: this.listBrains(userId, existing.id) };
-      }
-      this.assertNotOthersProject(userId, key);
-      if (!create) throw new BrainError("not_found", `No project named "${name.trim()}" exists.`);
-      const id = newOpaqueId();
-      this.sql.run(
-        `INSERT INTO projects (id, user_id, name, name_key, created_at) VALUES (?, ?, ?, ?, ?)`,
-        id,
-        userId,
-        name.trim().replace(/\s+/g, " "),
-        key,
-        this.now(),
-      );
-      return { name: name.trim().replace(/\s+/g, " "), token: id, created: true, brains: [] };
-    });
+    const existing = one<{ id: string; name: string }>(
+      this.sql,
+      `SELECT id, name FROM projects WHERE user_id = ? AND (name_key = ? OR id = ?) ORDER BY name_key = ? DESC LIMIT 1`,
+      userId, key, key, key,
+    );
+    if (existing) return { name: existing.name, token: existing.id, created: false };
+    this.assertNotOthersProject(userId, key);
+    if (!create) throw new BrainError("not_found", `No project named "${name.trim()}" exists.`);
+    const token = newOpaqueId();
+    const displayName = name.trim().replace(/\s+/g, " ");
+    this.sql.run(
+      `INSERT INTO projects (id, user_id, name, name_key, created_at) VALUES (?, ?, ?, ?, ?)`,
+      token, userId, displayName, key, this.now(),
+    );
+    return { name: displayName, token, created: true };
   }
 
   listProjects(userId: string): { name: string; token: string; activeBrains: number }[] {
@@ -402,7 +400,7 @@ export class BrainStore {
     input: { project: string; title?: string; description?: string },
   ): BrainIndex {
     return this.sql.transaction(() => {
-      const opened = this.openProject(actor.userId, input.project, true);
+      const opened = this.findOrCreateProject(actor.userId, input.project, true);
       const id = newOpaqueId();
       const now = this.now();
       this.sql.run(

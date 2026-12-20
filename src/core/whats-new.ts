@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "quicker-task-creation",
+    type: "improved",
+    title: "Start a task faster in a busy project",
+    text: "Agents can create a task without loading the list of other tasks first. Opening the project still shows all its active tasks.",
+  },
+  {
+    date: "2026-12-20",
     id: "search-one-project-or-task",
     type: "new",
     title: "Search one project or task",
