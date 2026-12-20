@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "find-links-to-an-item",
+    type: "new",
+    title: "See where an item is linked",
+    text: "Before replacing a picture or retiring a document, check which notes use it. Open the item and follow the links back to current documents, request details and results on the task. You can do the same for a request.",
+  },
+  {
+    date: "2026-12-20",
     id: "faster-request-search",
     type: "improved",
     title: "Search a project’s requests faster",

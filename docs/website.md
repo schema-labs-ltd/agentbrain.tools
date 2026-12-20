@@ -94,6 +94,16 @@ Open a request and choose **Link to this request**. Select the **Request** text 
 
 The links use `[Review](request:<id>)` and `[Outcome](request:<id>#result)`. They open the current request, even from an older document revision. The label stays as written. If an agent removes a result, the result link tells you there is no result recorded. For a record of an earlier decision, save the relevant text in a document and [link to that revision](#link-to-another-document).
 
+## Find links to an item
+
+Open a document, image or request and choose **Where this document is linked**, **Where this image is linked** or **Where this request is linked**. Use this before replacing a diagram or retiring a document. Only the signed-in owner can see the list.
+
+Each row counts the links in one current document, request’s details or result on this task. Open a row to read that document revision or jump to the relevant part of the current request. Choose **Back to** at the top to return to the item.
+
+The list covers Markdown links using `document:` and `request:` and pictures embedded with `image:`. It includes links to particular document revisions, headings and request results, even if the destination has since changed. It skips old source drafts, code examples, ordinary text, public image URLs and other tasks. A link elsewhere may still depend on the item.
+
+Each page checks up to 20 possible sources. Follow **Next page** even if a page contains no links. If a source exceeds 128 KiB, open it to check it yourself. Refresh from the first page after edits.
+
 ## Task activity
 
 Open an active task and choose **View all activity** next to **Recent activity**. Only the signed-in owner can see it. The public [What’s new](#whats-new) page and feed contain product news only.

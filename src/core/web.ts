@@ -23,6 +23,7 @@ import {
   agentRequestsPage,
   apiKeysPage,
   type ApiKeysView,
+  backlinksPage,
   brainPage,
   browserSessionsPage,
   closedBrainPage,
@@ -431,6 +432,24 @@ export function registerWebsite(
       if (brain.status !== "active") return new Response(closedBrainPage(user, brain), { status: 410, headers });
       if (!request) return new Response(messagePage("Not found", "This request is unavailable.", user), { status: 404, headers });
       return new Response(requestPage(user, brain, request), { headers });
+    }),
+  );
+
+  app.get(
+    "/brains/:project/:brain/:collection/:item/links",
+    signedIn((c, user) => {
+      const collection = c.req.param("collection");
+      const headers = { ...SITE_HEADERS, "cache-control": "private, no-store" };
+      if (collection !== "documents" && collection !== "images" && collection !== "requests") {
+        return new Response(messagePage("Not found", "This item is unavailable.", user), { status: 404, headers });
+      }
+      const params = new URL(c.req.url).searchParams;
+      const page = params.has("page") ? positiveInteger(params.getAll("page")) : 1;
+      if (!page || page > 1_000_000) {
+        return new Response(messagePage("Invalid page", "Open the item again and follow its links.", user), { status: 400, headers });
+      }
+      const { brain, links } = store.linksForWebsite(user.userId, referenceOf(c), collection, c.req.param("item")!.toLowerCase(), page);
+      return new Response(backlinksPage(user, brain, links), { headers });
     }),
   );
 

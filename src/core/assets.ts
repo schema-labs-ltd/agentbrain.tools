@@ -34,6 +34,7 @@ export const SPECULATION_RULES = JSON.stringify({
           { not: { href_matches: "/login*" } },
           { not: { href_matches: "/logout*" } },
           { not: { href_matches: "/brains/*/*/images/*/raw" } },
+          { not: { href_matches: "/brains/*/*/*/*/links*" } },
           { not: { href_matches: "/images/*" } },
           { not: { href_matches: "/i/*" } },
           { not: { href_matches: "/mcp*" } },
