@@ -406,6 +406,20 @@ test.describe("Images without JavaScript", () => {
     await checkPage(page);
     await page.screenshot({ path: info.outputPath("image-reference.png"), fullPage: true });
 
+    const save = page.getByRole("button", { name: "Download original" });
+    await expect(save).toHaveAccessibleDescription(/Save the PNG file/);
+    const requests: string[] = [];
+    page.on("request", request => requests.push(request.url()));
+    const pending = page.waitForEvent("download");
+    await save.press("Enter");
+    const file = await pending;
+    expect(file.suggestedFilename()).toBe("Sample-2-A-west.png");
+    expect(await readFile(await file.path())).toEqual(Buffer.from(data_base64, "base64"));
+    await file.delete();
+    expect(requests).toContain(detail + "/download");
+    expect(requests).not.toContain(image.url);
+    await expect(page).toHaveURL(detail);
+
     await call("create_document", { reference, title: "Print guide", markdown });
     await page.getByRole("link", { name: "Test prints" }).press("Enter");
     await page.getByRole("link", { name: /Print guide.*Revision 1/ }).press("Enter");

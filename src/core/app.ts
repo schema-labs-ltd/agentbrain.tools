@@ -6,7 +6,7 @@ import { FAVICON_CACHE, FAVICON_SVG, IMMUTABLE_CACHE, SPECULATION_RULES, SPECULA
 import { CLERK_SIGNIN_JS, clerkPage } from "./clerkui.js";
 import { sha256Hex, verifyPassword } from "./crypto.js";
 import { BrainError } from "./errors.js";
-import { extensionFor, imageHeaders } from "./images.js";
+import { imageHeaders } from "./images.js";
 import { SUPPORTED_SIGNING_ALGS } from "./jwt.js";
 import type { EventService } from "./events.js";
 import { log, logError, redactPath, securityTag, truncate } from "./log.js";
@@ -466,7 +466,7 @@ export function createApp(opts: AppOptions): Hono {
   app.get("/images/download/:token", async (c) => {
     try {
       const { image, data } = store.downloadWithLink(await sha256Hex(c.req.param("token")!));
-      return new Response(data as Uint8Array<ArrayBuffer>, { headers: imageHeaders(image.mimeType, `${image.title}.${extensionFor(image.mimeType)}`) });
+      return new Response(data as Uint8Array<ArrayBuffer>, { headers: imageHeaders(image.mimeType, image.title) });
     } catch (e) {
       return linkError(e);
     }
@@ -479,7 +479,7 @@ export function createApp(opts: AppOptions): Hono {
       const { image, data } = store.publicImage(token);
       return new Response(data as Uint8Array<ArrayBuffer>, {
         headers: {
-          ...imageHeaders(image.mimeType, `${image.title}.${extensionFor(image.mimeType)}`),
+          ...imageHeaders(image.mimeType, image.title),
           "cache-control": "public, max-age=3600",
           "cross-origin-resource-policy": "cross-origin",
           "x-robots-tag": "noindex",
