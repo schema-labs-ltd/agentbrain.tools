@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ChannelBridge } from "../src/channel/bridge.js";
 import { signWebhook } from "../src/core/events.js";
 import { BASE, connect, OWNER, signIn, testInstance } from "./helpers.js";
@@ -149,6 +149,25 @@ describe("Requests between agents", () => {
     expect(t.hooks()).toHaveLength(2);
   });
 
+  it("delivers the first request beyond the webhook batch exactly once and in order", async () => {
+    const t = setup();
+    const receiver = await agent(t, "Receiver");
+    const actor = { userId: t.store.findUserByEmail(OWNER.email)!.id, clientId: "writer" };
+    const { reference } = t.store.createBrain(actor, { project: "Batch" });
+    await receiver.rpc("events/subscribe", {
+      name: "request.opened", arguments: { to: "Receiver" },
+      delivery: { mode: "webhook", url: HOOK, secret: SECRET },
+    });
+    const ids = Array.from({ length: 51 }, (_, i) =>
+      t.store.createRequest(actor, reference, { title: "Request " + i, to: "Receiver", details: "Not for delivery" }).request.id,
+    );
+    await t.events.deliver();
+    expect(t.hooks().map(h => h.json.eventId)).toEqual(ids);
+    expect(t.hooks().some(h => h.body.includes("Not for delivery"))).toBe(false);
+    await t.events.deliver();
+    expect(t.hooks()).toHaveLength(51);
+  });
+
   it("supports events/poll for request.opened and brain.changed", async () => {
     const t = setup();
     const claude = await agent(t, "Claude");
@@ -172,6 +191,67 @@ describe("Requests between agents", () => {
 
     await expect(chatgpt.rpc("events/poll", { name: "request.opened", arguments: { to: "ChatGPT" }, cursor: "999" })).rejects.toThrow(/cursor/);
     await expect(chatgpt.rpc("events/poll", { name: "request.opened", arguments: {}, cursor: null })).rejects.toThrow(/to/);
+  });
+
+  it("counts only permitted requests towards a poll page and never loses the lookahead", async () => {
+    const t = setup();
+    await t.ready();
+    const userId = t.store.findUserByEmail(OWNER.email)!.id;
+    const writer = { userId, clientId: "writer", clientName: "Author" };
+    const a = t.store.createBrain(writer, { project: "A" });
+    const b = t.store.createBrain(writer, { project: "B" });
+    const hidden = t.store.createBrain(writer, { project: "Outside" });
+    const request = (reference: string, title: string, to = "Agent") =>
+      t.store.createRequest(writer, reference, { to, title, details: "Unsent details" }).request;
+    request(hidden.reference, "Hidden before");
+    const first = request(a.reference, "First");
+    request(hidden.reference, "Hidden between");
+    request(b.reference, "Different agent", "Other");
+    const second = request(b.reference, "Second");
+    request(hidden.reference, "Hidden after");
+    const { key } = await t.apiKeys.create(userId, { name: "Reader", access: "read", projects: [a.project.token, b.project.token] });
+    const { client } = await connect(t.fetch, key);
+    const poll = (cursor: string, reference?: string, maxAgeMs?: number) => client.request({
+      method: "events/poll", params: { name: "request.opened", arguments: { to: "agent", reference }, cursor, maxEvents: 1, maxAgeMs },
+    } as never, z.any());
+    const page = await poll("0");
+    expect(page).toMatchObject({ events: [{ eventId: first.id, data: { reference: a.reference, title: "First", clientName: "Author" } }], hasMore: true });
+    expect(await poll("0")).toEqual(page);
+    const end = await poll(page.cursor);
+    expect(end).toMatchObject({ events: [{ eventId: second.id, data: { title: "Second" } }], hasMore: false });
+    expect(await poll(end.cursor)).toMatchObject({ events: [], hasMore: false });
+    expect(await poll("0", b.reference)).toMatchObject({ events: [{ eventId: second.id }], hasMore: false });
+    t.advance(1000);
+    expect(await poll(page.cursor, undefined, 100)).toMatchObject({ events: [], truncated: true, hasMore: false, cursor: end.cursor });
+    const extra = request(a.reference, "Third");
+    expect(await poll(end.cursor)).toMatchObject({ events: [{ eventId: extra.id }], hasMore: false });
+    await client.close();
+  });
+
+  it("loads only notification fields and at most one extra allowed row from SQLite", async () => {
+    const t = setup();
+    await t.ready();
+    const userId = t.store.findUserByEmail(OWNER.email)!.id;
+    const actor = { userId, clientId: "author", clientName: "Writer" };
+    const { reference, project } = t.store.createBrain(actor, { project: "Allowed", title: "Measurements" });
+    const other = t.store.createBrain(actor, { project: "Unlisted" });
+    const data = { title: "Check", details: "X".repeat(16384), to: "Jo", deliverTo: "Journal" };
+    t.store.createRequest(actor, other.reference, { ...data, title: "Hidden" });
+    const { id } = t.store.createRequest(actor, reference, data).request;
+    t.store.updateRequest({ ...actor, clientName: "Later" }, reference, { id, baseRevision: 1, status: "done", result: "Private result" });
+    for (let i = 0; i < 4; i++) t.store.createRequest(actor, reference, data);
+    const read = vi.spyOn(t.sql, "all");
+    const page = t.store.requestFeed(userId, { to: "jo", after: 0, limit: 1, projects: [project.token] });
+    const rows = read.mock.results.flatMap(r => r.type === "return" ? r.value : []);
+    read.mockRestore();
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row).toMatchObject({ title: "Check" });
+      for (const field of ["details", "result", "updated_by", "updated_at"]) expect(row).not.toHaveProperty(field);
+    }
+    expect(page.items).toMatchObject([{ request: { id, reference, deliverTo: "Journal", status: "done", revision: 2 }, createdBy: { clientName: "Writer" } }]);
+    expect(t.store.requestFeed(userId, { to: "jo", after: 0, limit: 1, projects: [] }).items).toEqual([]);
+    expect(t.store.readRequests(userId, reference, [id]).requests[0]).toMatchObject({ details: data.details, result: "Private result" });
   });
 
   it("keeps a project-limited API key to its projects", async () => {

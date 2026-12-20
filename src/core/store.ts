@@ -1050,34 +1050,38 @@ export class BrainStore {
 
   /**
    * New requests addressed to one agent, after a feed position, for the request.opened event.
-   * The position is a user-wide sequence, so one subscription can follow every brain.
+   * A subscription can follow more than one brain. Filter before the page limit.
    */
   requestFeed(
     userId: string,
-    input: { to: string; brainId?: string; after: number; limit: number; allowProject?: (token: string) => boolean },
-  ): { items: { seq: number; request: RequestSummary; brainTitle: string | null; createdBy: { client: string; clientName: string | null } }[]; last: number; raw: number } {
-    const rows = this.sql.all<RequestRow & { project_id: string; brain_title: string | null }>(
-      `SELECT r.*, b.project_id, b.title AS brain_title FROM requests r JOIN brains b ON b.id = r.brain_id
+    input: { to: string; brainId?: string; after: number; limit: number; projects?: readonly string[] | null },
+  ) {
+    type FeedRow = Pick<RequestRow, "brain_id" | "id" | "to_name" | "title" | "deliver_to" | "status" | "revision" | "feed_seq" | "created_at" | "created_by">
+      & { project_id: string; brain_title: string | null };
+    const rows = this.sql.all<FeedRow>(
+      `SELECT r.brain_id, r.id, r.to_name, r.title, r.deliver_to, r.status, r.revision, r.feed_seq, r.created_at, r.created_by,
+              b.project_id, b.title AS brain_title
+       FROM requests r JOIN brains b ON b.id = r.brain_id AND b.user_id = r.user_id
        WHERE r.user_id = ? AND r.feed_seq > ? AND r.to_key = ? AND b.status = 'active' ${input.brainId ? "AND r.brain_id = ?" : ""}
+       ${input.projects ? "AND b.project_id IN (SELECT value FROM json_each(?))" : ""}
        ORDER BY r.feed_seq LIMIT ?`,
       userId,
       input.after,
       agentKey(input.to),
       ...(input.brainId ? [input.brainId] : []),
-      input.limit,
+      ...(input.projects ? [JSON.stringify(input.projects)] : []),
+      input.limit + 1,
     );
-    return {
-      items: rows
-        .filter((r) => !input.allowProject || input.allowProject(r.project_id))
-        .map((r) => ({
-          seq: r.feed_seq,
-          request: this.requestSummary(r, formatReference(r.project_id, r.brain_id), r.brain_title),
-          brainTitle: r.brain_title,
-          createdBy: parseActor(r.created_by),
-        })),
-      last: rows.length ? rows[rows.length - 1]!.feed_seq : input.after,
-      raw: rows.length,
-    };
+    const items = rows.slice(0, input.limit).map(r => ({
+      seq: r.feed_seq,
+      request: {
+        id: r.id, reference: formatReference(r.project_id, r.brain_id), to: r.to_name, title: r.title,
+        deliverTo: r.deliver_to, status: r.status as RequestStatus, revision: r.revision, createdAt: iso(r.created_at),
+      },
+      brainTitle: r.brain_title,
+      createdBy: parseActor(r.created_by),
+    }));
+    return { items, last: items.at(-1)?.seq ?? input.after, hasMore: rows.length > input.limit };
   }
 
   /** The latest request feed position, shared by all users. */

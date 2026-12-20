@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "visible-request-notifications",
+    type: "fixed",
+    title: "Receive the next request in your agent’s projects",
+    text: "When an agent checks for new requests, other projects no longer fill the page before the agent’s own requests can appear. A full final page now tells the agent it has caught up.",
+  },
+  {
+    date: "2026-12-20",
     id: "quicker-retries",
     type: "improved",
     title: "Faster writes and retries on busy servers",
