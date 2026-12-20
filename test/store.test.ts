@@ -61,6 +61,42 @@ describe("references", () => {
 });
 
 describe("projects", () => {
+  it("creates by name or token without reading sibling tasks, but still lists them when opening the project", () => {
+    const { sql, store, alice, a1 } = setup();
+    const first = store.createBrain(a1, { project: " Field   work ", title: "Sibling", description: "Existing data" });
+    const closed = store.createBrain(a1, { project: first.project.token, title: "Old task" });
+    store.closeBrain(a1, closed.reference, false);
+    const reads = vi.spyOn(sql, "all");
+    const second = store.createBrain(a1, { project: " fIeLd   WORK ", title: "Notes" });
+    const third = store.createBrain(a1, { project: first.project.token.toUpperCase(), title: "Samples" });
+    const rows = reads.mock.results.flatMap(r => r.type === "return" ? r.value : []);
+    reads.mockRestore();
+    expect(rows.some(row => row.title === "Sibling" || row.description === "Existing data")).toBe(false);
+    for (const brain of [second, third]) {
+      expect(brain.project).toEqual(first.project);
+      expect(brain).toEqual(store.getIndex(alice, brain.reference));
+      expect(store.getChanges(alice, brain.reference, "0").events.map(change => change.type)).toEqual(["brain.created"]);
+    }
+    const opened = store.openProject(alice, first.project.token, false);
+    expect(opened).toMatchObject({ name: "Field work", token: first.project.token, created: false });
+    expect(opened.brains.map(b => b.reference).sort()).toEqual([first.reference, second.reference, third.reference].sort());
+  });
+
+  it("rolls back the new project and task together if recording creation fails", () => {
+    const { sql, store, alice, a1 } = setup();
+    const prior = store.createBrain(a1, { project: "Prior" });
+    sql.run(`CREATE TEMP TRIGGER interrupt_creation BEFORE INSERT ON events WHEN NEW.type = 'brain.created'
+      BEGIN SELECT RAISE(ABORT, 'creation interrupted'); END`);
+    for (const project of ["New project", prior.project.token]) {
+      expect(() => store.createBrain(a1, { project })).toThrow("creation interrupted");
+    }
+    expect(store.listProjects(alice)).toEqual([{ ...prior.project, activeBrains: 1 }]);
+    expect(store.listBrains(alice).map(b => b.reference)).toEqual([prior.reference]);
+    expect(store.getIndex(alice, prior.reference)).toEqual(prior);
+    sql.run("DROP TRIGGER interrupt_creation");
+    expect(store.createBrain(a1, { project: "New project" }).project.name).toBe("New project");
+  });
+
   it("opens just the selected project with matching counts, activity and live document sizes", () => {
     const { sql, alice, a1 } = setup();
     let now = 1_800_000_000_000;
