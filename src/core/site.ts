@@ -978,6 +978,7 @@ export interface ApiKeysView {
   mcpUrl: string;
   /** The full key, shown only on the page that created it. */
   created?: { key: string; summary: ApiKeySummary };
+  draft?: { name: string; access: string; lifetime: string; projects: string[]; requireProject: boolean };
   error?: string;
   notice?: string;
 }
@@ -1021,11 +1022,18 @@ export function apiKeysPage(user: SiteUser, v: ApiKeysView): string {
   const list = v.keys.length
     ? `<ul class="list">${v.keys.map(apiKeyRow).join("")}</ul>`
     : `<p class="empty">No API keys yet.</p>`;
+  const { draft } = v;
+  const access = draft?.access ?? "write";
+  const lifetime = draft?.lifetime ?? "never";
+  const validLifetime = KEY_LIFETIMES.some(item => item.value === lifetime);
+  const chosen = new Set(draft?.projects);
+  // A stale selection must not turn into an empty, unrestricted submission.
+  const requireProject = draft?.requireProject || v.projects.filter(p => chosen.has(p.token)).length < chosen.size;
   const projects = v.projects.length
     ? `<div class="projects-pick">${v.projects
-        .map((p) => `<label class="choice"><input type="checkbox" name="projects" value="${esc(p.token)}"><span>${esc(p.name)}</span></label>`)
+        .map((p) => `<label class="choice"><input type="checkbox" name="projects" value="${esc(p.token)}"${chosen.has(p.token) ? " checked" : ""}><span>${esc(p.name)}</span></label>`)
         .join("")}</div>`
-    : `<p class="muted">You have no projects yet, so a new key can use every project.</p>`;
+    : `<p class="muted">You have no projects yet.</p>`;
   return page(
     "API keys",
     `<h1>API keys</h1><p class="lead">For agents that cannot sign in through a browser, such as a server calling the Claude API. A key acts as you on the MCP server, within the limits you set. Keys cannot close brains.</p>
@@ -1036,19 +1044,23 @@ ${created}
 <h2>Create a key</h2>
 ${v.error ? `<p class="error" role="alert">${esc(v.error)}</p>` : ""}
 <label class="field" for="key-name">Name</label>
-<input id="key-name" name="name" type="text" maxlength="100" required placeholder="Change Request intake agent" autocomplete="off">
+<input id="key-name" name="name" type="text" value="${esc(draft?.name ?? "")}" maxlength="100" required placeholder="Change Request intake agent" autocomplete="off">
 <label class="field" for="key-lifetime">Key lifetime</label>
-<select id="key-lifetime" name="lifetime" aria-describedby="lifetime-hint">${KEY_LIFETIMES.map(({ value, label }) => `<option value="${value}">${label}</option>`).join("")}</select>
+<select id="key-lifetime" name="lifetime" required aria-describedby="lifetime-hint">
+${validLifetime ? "" : '<option value="" selected>Choose a lifetime</option>'}
+${KEY_LIFETIMES.map(({ value, label }) => `<option value="${value}"${value === lifetime ? " selected" : ""}>${label}</option>`).join("")}</select>
 <p class="muted" id="lifetime-hint">Choose how long the agent needs access. When the key expires, requests and event delivery stop and the key leaves this list.</p>
 <fieldset><legend>Access</legend>
-<label class="choice"><input type="radio" name="access" value="write" checked><span>Read and write: read, create and change brains and documents</span></label>
-<label class="choice"><input type="radio" name="access" value="read"><span>Read-only</span></label>
+<label class="choice"><input type="radio" name="access" value="write"${access === "write" ? " checked" : ""} required><span>Read and write: read, create and change brains and documents</span></label>
+<label class="choice"><input type="radio" name="access" value="read"${access === "read" ? " checked" : ""} required><span>Read-only</span></label>
 </fieldset>
 <fieldset><legend>Projects</legend>
-<p class="muted" style="margin:0">Leave all unticked to allow every project, including new ones. A key limited to projects cannot create new ones.</p>
+${requireProject
+  ? '<input type="hidden" name="require_project" value="1"><p class="muted">A selected project is unavailable. Choose at least one project or <a href="/keys">start again</a> to allow all projects.</p>'
+  : '<p class="muted" style="margin:0">Leave all unticked to allow every project, including new ones. A key limited to projects cannot create new ones.</p>'}
 ${projects}
 </fieldset>
-<button class="btn primary" type="submit">Create key</button>
+<button class="btn primary" type="submit"${requireProject && !v.projects.length ? " disabled" : ""}>Create key</button>
 </form>
 <h2 class="section">Your keys</h2>
 ${list}`,

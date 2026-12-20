@@ -19,6 +19,8 @@ A key acts as the person who created it on the MCP endpoint (`/mcp`), within the
 
 The list on the same page shows each active key's name, first few characters, access, projects, creation time, expiry and when it was last used (updated at most once a minute).
 
+If creation fails, correct the highlighted error and review the form. Your valid access level, lifetime and project choices stay selected. If a project is unavailable, choose a project you can still use or select **start again** to return to a fresh form. Check the limits before submitting.
+
 Each account can have up to 50 active keys. If two browser tabs request the last slot at the same time, only one can create a key. Revoking an unused key frees a slot immediately.
 
 Treat a key like a password. Keep it in a secret store (for example an environment variable from your CI or cloud secret manager), never in a repository, a brain or a prompt.

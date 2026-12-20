@@ -486,17 +486,21 @@ export function registerWebsite(
       if (!sameOrigin(c)) return html(messagePage("Request blocked", "That request came from another site.", user), 403);
       const form = await c.req.parseBody({ all: true });
       const raw = form.projects;
-      const projects = (Array.isArray(raw) ? raw : raw ? [raw] : []).map(String);
+      // An omitted checkbox group means all projects. An empty or unavailable token does not.
+      const projects = (Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]).map(String);
+      const requireProject = form.require_project !== undefined;
+      const name = typeof form.name === "string" ? form.name : "";
+      const access = typeof form.access === "string" ? form.access : "";
+      const lifetime = form.lifetime === undefined ? "never" : typeof form.lifetime === "string" ? form.lifetime : "";
       try {
-        const created = await apiKeys.create(user.userId, {
-          name: String(form.name ?? ""),
-          access: String(form.access ?? "") as KeyAccess,
-          projects,
-          lifetime: String(form.lifetime ?? "never"),
-        });
+        if (requireProject && !projects.length) throw new BrainError("invalid_request", "Select at least one project or start again.");
+        const created = await apiKeys.create(user.userId, { name, access: access as KeyAccess, projects, lifetime });
         return html(apiKeysPage(user, keysView(user.userId, { created })), 201);
       } catch (e) {
-        if (e instanceof BrainError) return html(apiKeysPage(user, keysView(user.userId, { error: e.message })), 400);
+        if (e instanceof BrainError) {
+          const draft = { name, access, lifetime, projects, requireProject };
+          return html(apiKeysPage(user, keysView(user.userId, { error: e.message, draft })), 400);
+        }
         throw e;
       }
     }),
