@@ -1,8 +1,39 @@
 import Database from "better-sqlite3";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { openSqlite } from "../src/node/sqlite.js";
 
 describe("SQLite statements", () => {
+  it("closes a file-backed adapter, releases its journal and preserves committed rows", () => {
+    const dir = mkdtempSync(join(tmpdir(), "agentbrain-sqlite-"));
+    const file = join(dir, "notes.db");
+    try {
+      const db = openSqlite(file);
+      const read = "SELECT title FROM notes WHERE id = ?";
+      try {
+        db.run("CREATE TABLE notes (id INTEGER PRIMARY KEY, title TEXT)");
+        db.run("INSERT INTO notes VALUES (?, ?)", 1, "Coast");
+        expect(db.all(read, 1)).toEqual([{ title: "Coast" }]);
+        expect(existsSync(file + "-wal")).toBe(true);
+      } finally {
+        db.close();
+      }
+      expect(existsSync(file + "-wal")).toBe(false);
+      expect(existsSync(file + "-shm")).toBe(false);
+      expect(() => db.all(read, 1)).toThrow(/closed|not open/i);
+      const reopened = openSqlite(file);
+      try {
+        expect(reopened.all(read, 1)).toEqual([{ title: "Coast" }]);
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("prepares each repeated read and write once per connection and always uses current values", () => {
     const left = openSqlite(":memory:");
     const right = openSqlite(":memory:");
