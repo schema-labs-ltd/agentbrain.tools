@@ -337,6 +337,82 @@ describe("agent requests on the website", () => {
 });
 
 describe("request pages", () => {
+  it("lets an agent start with the oldest waiting assignments and page forward across tied creation times", async () => {
+    const t = await setup();
+    const a = t.brain("Harbour");
+    const b = t.brain("Harbour");
+    const c = t.brain("Nearby");
+    const hidden = t.brain("Hidden");
+    const other = { ...t.actor, userId: t.store.upsertUser("elsewhere@example.test", "unused") };
+    const outside = t.store.createBrain(other, { project: "Harbour" });
+    t.store.createRequest(other, outside.reference, { to: "Reader", title: "Other account" });
+    t.request(hidden.reference, "Not permitted");
+    const first = t.request(a.reference, "First");
+    const ignored = t.request(b.reference, "Filed");
+    t.store.updateRequest(t.actor, b.reference, { id: ignored.id, baseRevision: 1, status: "done", result: "Final" });
+    t.request(b.reference, "Another recipient", "Office");
+    const second = t.request(b.reference, "Second");
+    const third = t.request(c.reference, "Third");
+    t.store.updateRequest(t.actor, a.reference, { id: first.id, baseRevision: 1, status: "accepted", title: "Revised" });
+    const before = t.store.getIndex(t.actor.userId, a.reference);
+    const { client, call } = await t.reader([a.project.token, c.project.token]);
+    const schema = (await client.listTools()).tools.find(tool => tool.name === "list_requests")!;
+    expect(schema.inputSchema.properties?.order).toMatchObject({ enum: ["newest", "oldest"] });
+    const options = { to: " READER ", limit: 2 };
+    const desc = (await call("list_requests", options)).body;
+    expect(desc.requests.map((r: { id: string }) => r.id)).toEqual([third.id, second.id]);
+    expect(desc.nextCursor).toMatch(/^[1-9]\d*$/);
+    expect((await call("list_requests", { ...options, order: "newest" })).body).toEqual(desc);
+    const read = async (extra: Record<string, unknown> = {}) =>
+      (await call("list_requests", { ...options, order: "oldest", ...extra })).body;
+    const page = await read();
+    expect(page.requests).toMatchObject([{ id: first.id, title: "Revised", status: "accepted" }, { id: second.id }]);
+    expect(page.hasMore).toBe(true);
+    expect(page.nextCursor).toBeTruthy();
+    const compact = await read({ compact: true });
+    expect(compact.nextCursor).toBe(page.nextCursor);
+    expect(compact.requests).toMatchObject([{ id: first.id, hasResult: false }, { id: second.id }]);
+    expect(compact.requests[0]).not.toHaveProperty("result");
+    expect((await read({ project: " HARBOUR " })).requests).toEqual(page.requests);
+    expect((await read({ project: a.project.token })).hasMore).toBe(false);
+    expect((await read({ reference: b.reference, status: "all", compact: true })).requests)
+      .toMatchObject([{ id: ignored.id, hasResult: true }, { id: second.id }]);
+    expect((await read({ status: "open" })).requests).toMatchObject([{ id: second.id }, { id: third.id }]);
+    expect(t.store.getIndex(t.actor.userId, a.reference)).toEqual(before);
+    await expect(call("list_requests", { order: "oldest", project: hidden.project.token })).rejects.toMatchObject({ code: 403 });
+    t.store.closeBrain(t.actor, b.reference, false);
+    const next = t.request(c.reference, "Arrived later");
+    const end = await read({ cursor: page.nextCursor });
+    expect(end).toMatchObject({ requests: [{ id: third.id }, { id: next.id }], hasMore: false, nextCursor: null });
+    expect((await read({ cursor: page.nextCursor, reference: a.reference })).requests).toEqual([]);
+    const saved = (await read({ limit: 1 })).nextCursor;
+    t.store.updateRequest(t.actor, c.reference, { id: third.id, baseRevision: 1, status: "done" });
+    expect((await read({ cursor: saved })).requests).toMatchObject([{ id: next.id }]);
+    t.store.updateRequest(t.actor, c.reference, { id: third.id, baseRevision: 2, status: "open" });
+    expect((await read({ cursor: saved })).requests).toMatchObject([{ id: third.id, revision: 3 }, { id: next.id }]);
+    await client.close();
+  });
+
+  it("rejects a reversed cursor and malformed oldest-first positions", async () => {
+    const t = await setup();
+    const { reference } = t.brain("Shore");
+    t.request(reference, "Read");
+    t.request(reference, "Write");
+    const { client, call } = await t.reader();
+    const asc = (await call("list_requests", { order: "oldest", limit: 1 })).body.nextCursor;
+    const desc = (await call("list_requests", { limit: 1 })).body.nextCursor;
+    for (const args of [
+      { order: "oldest", cursor: desc }, { cursor: asc }, { order: "newest", cursor: asc },
+      ...["", "after:", "after:0", "after:01", "after:-1", "after:+1", "after:1.5", "after:9007199254740992",
+        "after:1 ", "before:1", "AFTER:1"].map(cursor => ({ cursor, order: "oldest" })),
+      ...["", "reverse", "OLDest", false, 0, null, []].map(order => ({ order })),
+    ]) {
+      const reply = await client.callTool({ name: "list_requests", arguments: args });
+      expect(reply.isError, JSON.stringify(args)).toBe(true);
+    }
+    await client.close();
+  });
+
   it("returns compact request pages with the same filters and cursors and reads the full selected result separately", async () => {
     const t = await setup();
     const task = t.store.createBrain(t.actor, { project: "Field", title: "Station" });

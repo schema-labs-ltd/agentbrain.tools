@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "oldest-agent-handover",
+    type: "new",
+    title: "Ask an agent for the oldest waiting handover",
+    text: "Ask your agent to find the first request made to a particular reviewer. It can now start with the earliest matches in one task, one project or all the projects it can read.",
+  },
+  {
+    date: "2026-12-20",
     id: "project-request-reads",
     type: "improved",
     title: "Catch up faster across selected projects",

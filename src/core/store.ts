@@ -289,10 +289,10 @@ function requestStatuses(status?: RequestStatus | "all") {
 
 const GRANTED_PROJECTS = "b.project_id IN (SELECT value FROM json_each(?))";
 const GRANT_PROBE_LIMIT = 128;
-type RequestScope = { brainId?: string; projectId?: string; projectsJson?: string; before?: number };
+type RequestScope = { brainId?: string; projectId?: string; projectsJson?: string; before?: number; after?: number };
 
 /** Pick a loop order only. Both paths apply the full scope before paging. */
-function requestTables(sql: Sql, userId: string, scope: RequestScope & { recipient?: string; after?: number }) {
+function requestTables(sql: Sql, userId: string, scope: RequestScope & { recipient?: string }) {
   const { brainId, projectId, projectsJson, recipient, after, before } = scope;
   const feed = { from: "FROM requests r CROSS JOIN brains b ON b.id = r.brain_id AND b.user_id = r.user_id", owner: "r.user_id = ?" };
   let index = "";
@@ -1405,7 +1405,10 @@ export class BrainStore {
   /** List outstanding requests by default, across the allowed tasks or within one project or task. */
   listRequests(
     userId: string,
-    input: { reference?: string; project?: string; to?: string; status?: RequestStatus | "all"; projects?: string[] | null; cursor?: string; limit?: number; compact?: boolean },
+    input: {
+      reference?: string; project?: string; to?: string; status?: RequestStatus | "all"; projects?: string[] | null;
+      cursor?: string; limit?: number; compact?: boolean; order?: "newest" | "oldest";
+    },
   ): { requests: (RequestSummary | CompactRequest)[]; hasMore: boolean; nextCursor: string | null } {
     const size = input.limit ?? 500;
     if (!Number.isInteger(size) || size < 1 || size > 500) throw new BrainError("invalid_request", "limit must be an integer from 1 to 500.");
@@ -1417,14 +1420,24 @@ export class BrainStore {
     const brainId = input.reference !== undefined ? this.loadActiveBrain(userId, input.reference).id : undefined;
     const projectsJson = input.projects ? JSON.stringify(input.projects) : undefined;
     // The request feed never reuses a position, even if the previous page's brain has closed.
-    const before = input.cursor === undefined ? undefined : Number(input.cursor);
-    if (input.cursor !== undefined && (!/^[1-9]\d*$/.test(input.cursor) || !Number.isSafeInteger(before))) {
-      throw new BrainError("invalid_request", "Invalid request list cursor.");
+    // Keep legacy numeric cursors for descending pages. An ascending cursor
+    // carries its direction so an omitted order cannot reverse a continuation.
+    const oldest = input.order === "oldest";
+    const scope: RequestScope = { projectId, brainId, projectsJson };
+    let position: number | undefined;
+    if (input.cursor !== undefined) {
+      const match = (oldest ? /^after:([1-9]\d*)$/ : /^([1-9]\d*)$/).exec(input.cursor);
+      position = Number(match?.[1]);
+      if (!Number.isSafeInteger(position)) {
+        throw new BrainError("invalid_request", "Invalid request list cursor. Use nextCursor with the same order and filters.");
+      }
+      if (oldest) scope.after = position;
+      else scope.before = position;
     }
-    const { from, where, params } = this.requestSource(userId, input, { projectId, brainId, projectsJson, before });
-    if (before !== undefined) {
-      where.push("r.feed_seq < ?");
-      params.push(before);
+    const { from, where, params } = this.requestSource(userId, input, scope);
+    if (position !== undefined) {
+      where.push(oldest ? "r.feed_seq > ?" : "r.feed_seq < ?");
+      params.push(position);
     }
     // Both views page over the same visible rows. The compact view checks
     // whether a result exists without copying its text out of SQLite.
@@ -1433,7 +1446,7 @@ export class BrainStore {
     const rows = this.sql.all<PageRow>(
       `SELECT ${columns}, r.brain_id, r.feed_seq, b.project_id, b.title AS brain_title
        ${from} WHERE ${where.join(" AND ")}
-       ORDER BY r.feed_seq DESC LIMIT ?`,
+       ORDER BY r.feed_seq ${oldest ? "ASC" : "DESC"} LIMIT ?`,
       ...params, size + 1,
     );
     const hasMore = rows.length > size;
@@ -1444,7 +1457,7 @@ export class BrainStore {
         return { ...compactRequest(r), reference, brainTitle: r.brain_title };
       }),
       hasMore,
-      nextCursor: hasMore ? String(rows[size - 1]!.feed_seq) : null,
+      nextCursor: hasMore ? (oldest ? "after:" : "") + rows[size - 1]!.feed_seq : null,
     };
   }
 
