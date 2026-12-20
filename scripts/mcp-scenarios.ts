@@ -18,6 +18,7 @@ async function checkGuide({ client }: Agent) {
   const search = inventory.tools.find((t) => t.name === "search_brains")!;
   assert.equal(search.annotations?.readOnlyHint, true);
   assert.deepEqual(search.inputSchema.required, ["query"]);
+  assert(search.inputSchema.properties?.type, "Clients need to discover the optional search categories.");
   const restore = inventory.tools.find((t) => t.name === "restore_document")!;
   assert.equal(restore.annotations?.destructiveHint, true);
   assert.deepEqual(restore.inputSchema.required, ["reference", "document_id", "source_revision", "base_revision"]);
@@ -160,9 +161,20 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     assert.equal((await required(a, "document_history", { ...doc, revision: 3 })).markdown, merged);
     await required(a, "restore_document", { ...doc, source_revision: 3, base_revision: 4 });
 
+    const photo = await required(a, "upload_image", {
+      reference, title: "Scale", description: "Reference drawing",
+      data_base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    });
+    const pictures = await required(b, "search_brains", { type: "images", query: "drawing", project: token });
+    assert.equal(pictures.hits.length, 1);
+    assert.equal(pictures.hits[0].imageId, photo.image.id);
+
     const request = { reference, to: "Reviewer", details: "Read the Measurements document." };
     const older = await required(a, "create_request", { ...request, title: "Check units" });
     const newer = await required(a, "create_request", { ...request, title: "Check totals" });
+    const requests = await required(b, "search_brains", { type: "requests", query: "totals", reference });
+    assert.equal(requests.hits.length, 1);
+    assert.equal(requests.hits[0].requestId, newer.request.id);
     const filters = { reference, to: "reviewer", limit: 1 };
     const page = await required(b, "list_requests", filters);
     assert(page.hasMore && page.nextCursor);

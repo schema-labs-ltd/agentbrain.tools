@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "agent-item-search",
+    type: "new",
+    title: "Ask your agent to find a picture or handover",
+    text: "Try “Find the image described as a scale drawing in Harbour” or “Find the request where the survey team reported the water level.” Your agent can search one project or task at a time.",
+  },
+  {
+    date: "2026-12-20",
     id: "find-images-and-requests",
     type: "new",
     title: "Find images and agent requests by phrase",

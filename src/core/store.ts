@@ -1299,11 +1299,12 @@ export class BrainStore {
 
   searchBrains(
     userId: string,
-    input: { query: string; project?: string; reference?: string; page?: number; allowedProjects?: readonly string[] | null },
+    input: { query: string; type?: SearchType; project?: string; reference?: string; page?: number; allowedProjects?: readonly string[] | null },
   ) {
     if (input.project && input.reference) throw new BrainError("invalid_request", "Specify either project or reference, or leave both out.");
     const page = input.page ?? 1;
     const { hits, hasMore } = searchLive(this.sql, userId, input.query, page, {
+      type: input.type,
       includeProjects: false,
       allowedProjects: input.allowedProjects,
       projectId: input.project ? this.resolveProject(userId, input.project).id : undefined,
@@ -1314,8 +1315,9 @@ export class BrainStore {
         reference: formatReference(h.projectId, h.brainId!),
         project: { name: h.projectName, token: h.projectId },
         brainTitle: h.brainTitle,
-        documentId: h.documentId,
-        documentTitle: h.documentTitle,
+        ...(h.item?.kind === "image" ? { imageId: h.item.id, imageTitle: h.item.title }
+          : h.item ? { requestId: h.item.id, requestTitle: h.item.title, to: h.item.recipient, status: h.item.status }
+          : { documentId: h.documentId, documentTitle: h.documentTitle }),
         excerpt: h.excerpt,
       })),
       hasMore,

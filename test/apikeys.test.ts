@@ -366,6 +366,10 @@ describe("API keys", () => {
       ["list_brains", { project: "Beta" }],
       ["search_brains", { query: "needle", project: "Beta" }],
       ["search_brains", { query: "needle", reference: b.reference }],
+      ["search_brains", { query: "needle", type: "requests", project: b.project.token }],
+      ["search_brains", { query: "needle", type: "requests", reference: b.reference }],
+      ["search_brains", { query: "needle", type: "images", project: "Beta" }],
+      ["search_brains", { query: "needle", type: "images", reference: b.reference }],
       ["open_project", { name: "Beta" }],
       ["create_brain", { project: "Gamma" }],
     ] as const) {
