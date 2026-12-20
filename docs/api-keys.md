@@ -31,6 +31,12 @@ Check the UTC deadline above the new key or in **Your keys**. At that time the k
 
 For a longer project, create a replacement before the deadline, update the agent's secret and check it can read the intended project. If it receives events, subscribe again with the new key and your last processed cursor. Revoke the old key when the switch is complete. The expiry of an existing key cannot be extended.
 
+## Renaming a key
+
+Under **Your keys**, check the first few characters of the key, especially when two agents have the same name. Choose **Rename**, enter up to 100 characters and choose **Save name**. **Cancel** leaves the name as it was. If the name changed while the form was open, check the current name before trying again.
+
+The agent keeps working with the same key. Its access, expiry, temporary image links and webhook subscriptions stay the same. The webhook list and future activity use the new name. Earlier activity keeps the name recorded at the time. Choose a name you are comfortable seeing in task history and exports.
+
 ## Revoking a key
 
 Under **Your keys**, choose **Revoke…**. Check the first few characters, access and projects, especially if two keys have the same name. **Cancel** leaves the key working.

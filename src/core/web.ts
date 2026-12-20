@@ -37,6 +37,7 @@ import {
   messagePage,
   projectPage,
   projectsPage,
+  renameKeyPage,
   requestPage,
   searchPage,
   SITE_HEADERS,
@@ -661,7 +662,10 @@ export function registerWebsite(
 
   app.get(
     "/keys",
-    signedIn((c, user) => html(apiKeysPage(user, keysView(user.userId, { notice: c.req.query("revoked") === "1" ? "The key was revoked. Requests that use it are now refused." : undefined })))),
+    signedIn((c, user) => html(apiKeysPage(user, keysView(user.userId, {
+      renamed: c.req.query("renamed"),
+      notice: c.req.query("revoked") === "1" ? "The key was revoked. Requests that use it are now refused." : undefined,
+    })))),
   );
 
   app.post(
@@ -686,6 +690,30 @@ export function registerWebsite(
           return html(apiKeysPage(user, keysView(user.userId, { error: e.message, draft })), 400);
         }
         throw e;
+      }
+    }),
+  );
+
+  app.on(
+    ["GET", "POST"], "/keys/:id/rename",
+    signedIn(async (c, user) => {
+      const submit = c.req.method === "POST";
+      if (submit && !sameOrigin(c, true)) return html(messagePage("Request blocked", "That request came from another site.", user), 403);
+      const form = submit ? await c.req.parseBody({ all: true }) : undefined;
+      const key = apiKeys.find(user.userId, c.req.param("id")!);
+      if (!key) return html(messagePage("Not found", "That key does not exist, has expired or was already revoked.", user), 404);
+      if (!form) return html(renameKeyPage(user, key));
+      if (typeof form.name !== "string" || typeof form.previous !== "string") {
+        return html(renameKeyPage(user, key, "Submit one name using the form below."), 400);
+      }
+      try {
+        if (!apiKeys.rename(user.userId, key.id, form.previous, form.name)) {
+          return html(renameKeyPage(user, key, "This key has changed. Check its current name before saving again."), 409);
+        }
+        return redirect(`/keys?renamed=${key.id}#key-${key.id}`);
+      } catch (e) {
+        if (!(e instanceof BrainError) || e.code !== "invalid_request") throw e;
+        return html(renameKeyPage(user, key, e.message), 400);
       }
     }),
   );

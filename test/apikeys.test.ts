@@ -53,6 +53,103 @@ async function call(t: T, key: string, name: string, args: Record<string, unknow
   return { status: res.status, json, isError: !!json?.result?.isError, body: first?.type === "text" ? JSON.parse(first.text) : undefined, text };
 }
 
+async function renameFixture() {
+  let now = Date.UTC(2026, 11, 18, 12);
+  const t = testInstance({}, { now: () => now });
+  const cookie = await session(t);
+  const userId = t.store.findUserByEmail(OWNER.email)!.id;
+  const actor = { userId, clientId: "fixture" };
+  const { project, reference } = t.store.createBrain(actor, { project: "Orchard survey" });
+  const name = 'Gauge "A" & <east>';
+  const limited = await t.apiKeys.create(userId, { name, access: "write", projects: [project.token], lifetime: "1h" });
+  const other = await t.apiKeys.create(userId, { name, access: "read" });
+  const id = limited.summary.id;
+  const path = "/keys/" + id + "/rename";
+  const get = (url = path) => t.fetch(BASE + url, { headers: { cookie }, redirect: "manual" });
+  const form = (label: string) => new URLSearchParams({ previous: name, name: label });
+  const post = (body: URLSearchParams, headers: Record<string, string> = { origin: BASE }, url = path) =>
+    t.fetch(BASE + url, { method: "POST", headers: { cookie, ...headers }, body, redirect: "manual" });
+  return { t, actor, name, userId, get, form, post, path, id, limited, other, reference, expire: () => { now += 3_600_000; } };
+}
+
+describe("renaming API keys", () => {
+  it("renames just the chosen live API key, preserving its limits, bearer value and earlier attribution", async () => {
+    const { t, get, form, post, path, actor, reference, id, name, limited, other } = await renameFixture();
+    expect(await (await get("/keys")).text()).toContain('href="' + path + '"');
+    const view = await get();
+    expect(view.status).toBe(200);
+    expect(view.headers.get("cache-control")).toContain("private");
+    const html = await view.text();
+    expect(html).toContain('name="previous" value="Gauge &quot;A&quot; &amp; &lt;east&gt;"');
+    expect(html).toContain(limited.summary.hint + "…");
+    expect(html).toContain("Only Orchard survey");
+    expect(html).not.toContain(other.summary.hint);
+    expect(html.includes(limited.key) || html.includes(other.key)).toBe(false);
+    const before = await call(t, limited.key, "create_document", { reference, title: "Gauge", markdown: "One" });
+    const document_id = before.body.document.id;
+    const rows = () => t.sql.all<{ id: string; name: string }>("SELECT * FROM api_keys ORDER BY id");
+    const previous = rows();
+    const body = form("  🌊   Rain  &   <water>  ");
+    const updated = "🌊 Rain & <water>";
+    const res = await post(body);
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/keys?renamed=" + id + "#key-" + id);
+    expect(rows()).toEqual(previous.map(row => row.id === id ? { ...row, name: updated } : row));
+    const list = await (await get("/keys?renamed=" + id)).text();
+    expect(list).toContain("🌊 Rain &amp; &lt;water&gt;");
+    expect(list).toContain('role="status"');
+    expect(list.includes(limited.key) || list.includes(other.key)).toBe(false);
+    await call(t, limited.key, "replace_document", { reference, document_id, base_revision: 1, markdown: "Two" });
+    const history = await call(t, limited.key, "document_history", { reference, document_id });
+    expect(history.body.revisions.map((r: { clientName: string }) => r.clientName)).toEqual([
+      'API key "' + updated + '"', 'API key "' + name + '"',
+    ]);
+    const hidden = t.store.createBrain(actor, { project: "Other" });
+    expect((await call(t, limited.key, "read_index", { reference: hidden.reference })).status).toBe(403);
+    expect((await call(t, other.key, "read_index", { reference: hidden.reference })).status).toBe(200);
+  });
+
+  it("rejects invalid, ambiguous, cross-site and stale edits without overwriting a newer key name", async () => {
+    const { t, form, post, path, id, userId, name } = await renameFixture();
+    const input = form("New label");
+    for (const method of ["GET", "POST"]) {
+      const res = await t.fetch(BASE + path, { method, headers: { origin: BASE }, redirect: "manual" });
+      expect(res.headers.get("location")).toBe("/login?next=" + encodeURIComponent(path));
+    }
+    expect((await post(input, {})).status).toBe(403);
+    expect((await post(input, { origin: "https://other.example" })).status).toBe(403);
+    for (const fields of [form(" "), form("x".repeat(101)), new URLSearchParams({ name: "Change" }),
+      new URLSearchParams(input + "&name=Again"), new URLSearchParams(input + "&previous=Again")]) {
+      const res = await post(fields);
+      expect(res.status).toBe(400);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(await res.text()).toContain('role="alert"');
+    }
+    expect(t.apiKeys.list(userId).find(k => k.id === id)!.name).toBe(name);
+    const valid = "x".repeat(100);
+    expect((await post(form(valid), { "sec-fetch-site": "same-origin" })).status).toBe(303);
+    const conflict = await post(input);
+    expect(conflict.status).toBe(409);
+    expect(await conflict.text()).toContain(valid);
+    expect(t.apiKeys.list(userId).find(k => k.id === id)!.name).toBe(valid);
+  });
+
+  it("keeps other accounts, revoked keys and expired keys out of the rename form and update", async () => {
+    const { t, get, form, post, name, path, userId, expire, other, limited } = await renameFixture();
+    const foreign = await t.apiKeys.create(t.store.upsertUser("other@example.test", "unused"), { name, access: "read" });
+    t.apiKeys.revoke(userId, other.summary.id);
+    expire();
+    for (const key of [foreign, other, limited]) {
+      const target = path.replace(limited.summary.id, key.summary.id);
+      for (const res of [await get(target), await post(form("Changed"), { origin: BASE }, target)]) {
+        expect(res.status).toBe(404);
+        expect(await res.text()).not.toContain(key.summary.hint);
+      }
+    }
+    expect(t.sql.all("SELECT name FROM api_keys WHERE name <> ?", name)).toEqual([]);
+  });
+});
+
 describe("API keys", () => {
   it("filters restricted listings before pulling unrelated project and task rows into the service", async () => {
     const t = testInstance({}, { now: () => 1_800_000_000_000 });
