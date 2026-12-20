@@ -20,6 +20,39 @@ function failedSend() {
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe("channel delivery", () => {
+  it("reads every request page before announcing arrivals and retries an interrupted page", async () => {
+    const notify = vi.fn<Notify>();
+    let watching = false;
+    let busy = true;
+    const bridge = new ChannelBridge(async (_, args) => {
+      expect(args.to).toBe("Reader");
+      if (!args.cursor) return ok({ requests: [request(watching ? "second" : "old")], hasMore: true, nextCursor: "older" });
+      expect(args.cursor).toBe("older");
+      if (watching && busy) {
+        busy = false;
+        return { ok: false, error: { code: "unavailable", message: "Retry later" } };
+      }
+      return ok({ requests: (watching ? ["first", "old", "older"] : ["older"]).map(request), hasMore: false });
+    }, notify);
+    expect(await bridge.watchRequests("Reader")).toEqual({ ok: true, to: "Reader", waiting: 2 });
+    watching = true;
+    await bridge.poll();
+    expect(notify).not.toHaveBeenCalled();
+    await bridge.poll();
+    await bridge.poll();
+    expect(notify.mock.calls.map(([, meta]) => meta.request_id)).toEqual(["first", "second"]);
+  });
+
+  it("refuses repeated request cursors without treating a partial page as a new watch", async () => {
+    let attempts = 0;
+    const bridge = new ChannelBridge(async () => {
+      if (++attempts > 2) throw new Error("The bridge requested the same page twice.");
+      return ok({ requests: [request("old")], hasMore: true, nextCursor: "same" });
+    }, vi.fn());
+    expect(await bridge.watchRequests("Reader")).toMatchObject({ ok: false, error: { code: "unavailable" } });
+    expect(attempts).toBe(2);
+  });
+
   it.each([
     ["change", ok(changes), { reference, cursor: "2", events: "1" }],
     ["resync", ok({ cursor: "3", resyncRequired: true }), { reference, cursor: "3", resync: "true" }],

@@ -146,12 +146,12 @@ export class ChannelBridge {
     const key = to.trim().replace(/\s+/g, " ").toLowerCase();
     const watch = this.requestWatches.get(key) ?? { to: to.trim(), started: false, seen: new Set<string>() };
     this.requestWatches.set(key, watch);
-    const res = await this.call("list_requests", { to: watch.to });
+    const res = await this.waitingRequests(key, watch);
     if (!res.ok) {
       if (this.requestWatches.get(key) === watch && res.error.code !== "unauthorized" && res.error.code !== "unavailable") this.requestWatches.delete(key);
       return res;
     }
-    const requests = res.body.requests as RequestSummary[];
+    const { requests } = res;
     // Repeating a watch must not swallow arrivals since the last poll.
     if (!watch.started) {
       for (const r of requests) watch.seen.add(r.id);
@@ -193,11 +193,31 @@ export class ChannelBridge {
     }
   }
 
+  /** Finish the full pass before marking anything seen. Older servers only send requests. */
+  private async waitingRequests(key: string, watch: RequestWatch): Promise<{ ok: true; requests: RequestSummary[] } | { ok: false; error: RemoteError }> {
+    const requests: RequestSummary[] = [];
+    const cursors = new Set<string>();
+    let cursor: string | undefined;
+    while (this.requestWatches.get(key) === watch) {
+      const res = await this.call("list_requests", { to: watch.to, ...(cursor ? { cursor } : {}) });
+      if (!res.ok) return res;
+      requests.push(...res.body.requests);
+      if (!res.body.hasMore) return { ok: true, requests };
+      const next = res.body.nextCursor;
+      if (typeof next !== "string" || !next || cursors.has(next)) {
+        return { ok: false, error: { code: "unavailable", message: "The server did not advance the request list cursor." } };
+      }
+      cursors.add(next);
+      cursor = next;
+    }
+    return { ok: false, error: { code: "unavailable", message: "This request watch has stopped." } };
+  }
+
   private async pollRequests(key: string, watch: RequestWatch): Promise<void> {
     if (this.requestWatches.get(key) !== watch) return;
-    const res = await this.call("list_requests", { to: watch.to });
+    const res = await this.waitingRequests(key, watch);
     if (!res.ok || this.requestWatches.get(key) !== watch) return;
-    const requests = res.body.requests as RequestSummary[];
+    const { requests } = res;
     if (!watch.started) {
       // The watch began before sign-in: start from what exists now.
       for (const r of requests) watch.seen.add(r.id);

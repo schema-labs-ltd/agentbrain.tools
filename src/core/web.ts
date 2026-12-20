@@ -240,8 +240,7 @@ export function registerWebsite(
       const reference = referenceOf(c);
       const summary = store.describeBrain(user.userId, reference);
       if (summary.status !== "active") return html(closedBrainPage(user, summary));
-      const requestIds = store.listRequests(user.userId, { reference, status: "all" }).map((r) => r.id);
-      const requests = requestIds.length ? store.readRequests(user.userId, reference, requestIds).requests : [];
+      const requests = store.requestsForWebsite(user.userId, reference);
       return html(brainPage(user, store.getIndex(user.userId, reference), store.recentActivity(user.userId, reference), requests));
     }),
   );
