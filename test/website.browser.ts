@@ -313,6 +313,7 @@ test("reads and filters What’s new with and without an account", async ({ page
   await page.goto(items[0]!.link);
   await expect(page.locator("article:target h3")).toHaveText(items[0]!.title);
   await expect(page.locator("article:target")).toBeInViewport();
+  await expect(page.locator("article:target")).toBeFocused();
 
   const filters = page.getByRole("navigation", { name: "Filter updates" });
   await filters.getByRole("link", { name: "Fixed" }).press("Enter");
@@ -328,6 +329,9 @@ test("reads and filters What’s new with and without an account", async ({ page
   expect(top).toBeGreaterThanOrEqual(await page.locator("header.top").evaluate((el) => el.getBoundingClientRect().bottom));
   await page.getByRole("link", { name: /Back to top/ }).press("Enter");
   await expect(page.getByRole("heading", { name: "What’s new" })).toBeInViewport();
+  await expect(page.locator("#top")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(feed).toBeFocused();
 
   await page.getByRole("link", { name: "Sign in", exact: true }).click();
   await signIn(page);
@@ -346,7 +350,21 @@ test.describe("release notes without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
   test("searches What’s new from the keyboard and follows a permanent link", async ({ page, site }, info) => {
     const news = site.base + "/whats-new";
+    async function checkBackwardTab() {
+      const link = page.locator("#older-requests h3 a");
+      await link.focus();
+      await page.keyboard.press("Tab");
+      // The next control is visible, but the previous one is behind the sticky bar.
+      await link.evaluate((el) => window.scrollBy(0, el.getBoundingClientRect().top - 6));
+      const header = await page.locator("header.top").evaluate((el) => el.getBoundingClientRect().bottom);
+      expect(await link.evaluate((el) => el.getBoundingClientRect().top)).toBeLessThan(header);
+      await page.keyboard.press("Shift+Tab");
+      await expect(link).toBeFocused();
+      await expect(link).toBeInViewport({ ratio: 1 });
+      expect(await link.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(header);
+    }
     await page.goto(news);
+    await checkBackwardTab();
     const input = page.getByRole("searchbox", { name: "Search updates" });
     const filters = page.getByRole("navigation", { name: "Filter updates" });
     await input.fill("API key");
@@ -369,6 +387,9 @@ test.describe("release notes without JavaScript", () => {
     await page.getByRole("link", { name: "Compare document revisions" }).press("Enter");
     await expect(page).toHaveURL(news + "#compare-revisions");
     await expect(page.locator("#compare-revisions")).toBeInViewport();
+    await expect(page.locator("#compare-revisions")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("link", { name: "Compare document revisions" })).toBeFocused();
     await expect(input).toHaveValue("");
     await page.goBack();
     await input.fill("missing update for plot 9473");
@@ -384,6 +405,7 @@ test.describe("release notes without JavaScript", () => {
     await page.getByRole("link", { name: "Sign in", exact: true }).press("Enter");
     await signIn(page);
     await page.getByRole("link", { name: "What’s new", exact: true }).press("Enter");
+    await checkBackwardTab();
     await input.fill("API key");
     await input.press("Enter");
     await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();

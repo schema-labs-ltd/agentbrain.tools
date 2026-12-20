@@ -8,6 +8,8 @@ Choose **What’s new** in the header or visit [/whats-new](https://agentbrain.t
 
 Updates appear newest first. Choose **New**, **Improved** or **Fixed** to filter them. **All** includes every category. Each heading links to that update. Copy this link to share just the announcement, without your search terms or a private task. Links to account features such as Search still require sign-in.
 
+Opening a link to an update puts keyboard focus on that entry. Press Tab to reach the title link, then continue with Tab or move back with Shift+Tab. **Back to top** at the end of the list returns focus to the page heading and filters.
+
 Enter a word or phrase in **Search updates** and press Enter. The page highlights matches in public headings and descriptions. It ignores differences in English capitalisation, curly quotes and common hyphen and dash styles. Try `API key`, for example. Changing category keeps your phrase. **Clear search** keeps the current category.
 
 Search updates works without signing in and never searches your projects, tasks or documents. Use up to 120 characters. A search appears in the URL and can be saved by your browser or a proxy. Agent Brain leaves it out of the access log and returns search results with `Cache-Control: private, no-store`. The [account search](#search) is separate.

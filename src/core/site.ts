@@ -52,6 +52,8 @@ a { color:var(--accent); }
 .pages { display:flex; flex-wrap:wrap; align-items:center; gap:18px; margin:20px 0; }
 mark { background:var(--warn-bg); color:var(--fg); box-shadow:inset 0 -2px var(--warn-line); }
 .wrap { max-width:920px; margin:0 auto; padding:20px 16px 64px; }
+/* When tabbing backwards, leave room for the sticky header and its second row on phones. */
+main :where(a, button, input, select, textarea, summary) { scroll-margin-top:112px; }
 .crumbs { font-size:14px; color:var(--muted); margin:0 0 12px; display:flex; flex-wrap:wrap; gap:4px 6px; }
 .crumbs a { color:var(--muted); }
 .account-links { display:flex; flex-wrap:wrap; gap:8px 18px; }
@@ -254,6 +256,7 @@ const NEWS_STYLE = FILTER_STYLE + `
 .note { position:relative; padding:20px 24px; scroll-margin-top:112px; }
 .note + .note { border-top:1px solid var(--line); }
 .note:target { background:color-mix(in srgb,var(--accent) 6%,transparent); box-shadow:inset 3px 0 var(--accent); }
+.note:focus-visible, .news-head:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 .note:first-child { border-radius:13px 13px 0 0; }
 .note:last-child { border-bottom-right-radius:13px; border-bottom-left-radius:13px; }
 .note header { display:flex; align-items:baseline; gap:6px 10px; flex-wrap:wrap; }
@@ -292,7 +295,7 @@ function releaseNote(note: ReleaseNote, phrase: string): string {
   const { id, title, text, type, link } = note;
   const action = link ? `<a class="action" href="${esc(link.href)}" rel="noreferrer">${esc(link.label)} <span aria-hidden="true">→</span></a>` : "";
   const show = (s: string) => phrase ? highlightAt(s, normaliseUpdateText(s).indexOf(phrase), phrase.length) : esc(s);
-  return `<article id="${esc(id)}" class="note" data-type="${type}">
+  return `<article id="${esc(id)}" class="note" data-type="${type}" tabindex="-1">
 <header><span class="kind">${changeTypes[type]}</span>
 <h3><a href="/whats-new#${esc(id)}" title="Link to this update"><span>${show(title)}</span>
 <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></a></h3></header>
@@ -336,7 +339,7 @@ ${clear}${!count && selected ? `<a href="${path("", query)}">Search all categori
 <div class="notes">${notes.map((note) => releaseNote(note, phrase)).join("")}</div></section>`).join("");
   return page(
     "What’s new",
-    `<div class="news-head" id="top"><div class="news-title"><h1>What’s new</h1><a href="${NEWS_FEED}" type="application/rss+xml" title="Copy this link into your feed reader">RSS feed</a></div><nav class="filters" aria-label="Filter updates">${filters}</nav></div>
+    `<div class="news-head" id="top" tabindex="-1"><div class="news-title"><h1>What’s new</h1><a href="${NEWS_FEED}" type="application/rss+xml" title="Copy this link into your feed reader">RSS feed</a></div><nav class="filters" aria-label="Filter updates">${filters}</nav></div>
 ${form}${results}${editions}${count ? '<a class="news-end" href="#top">Back to top ↑</a>' : ""}`,
     user, { styles: NEWS_STYLE, news: true },
   );

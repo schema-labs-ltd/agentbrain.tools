@@ -135,6 +135,8 @@ describe("What’s new", () => {
       expect(res.status).toBe(200);
       const html = await res.text();
       const notes = releaseNotes.filter((n) => !type || n.type === type);
+      expect(html).toMatch(/id="top"[^>]*tabindex="-1"/);
+      expect(html.match(/<article [^>]*tabindex="-1"/g)).toHaveLength(notes.length);
       expect([...html.matchAll(/<article id="([^"]+)"/g)].map((m) => m[1])).toEqual(notes.map((n) => n.id));
       expect([...html.matchAll(/<time datetime="([^"]+)"/g)].map((m) => m[1])).toEqual([...new Set(notes.map((n) => n.date))]);
       for (const note of notes) {

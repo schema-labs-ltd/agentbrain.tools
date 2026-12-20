@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "keyboard-updates",
+    type: "fixed",
+    title: "Keep your place when reading updates by keyboard",
+    text: "Shift+Tab now keeps links in view below the header. Opening a link to an update moves keyboard focus to that entry. Press Tab to reach its title or choose Back to top at the end of the page.",
+  },
+  {
+    date: "2026-12-20",
     id: "copy-image-markdown",
     type: "fixed",
     title: "Copy image references with punctuation in the title",
