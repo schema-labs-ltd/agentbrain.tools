@@ -638,11 +638,15 @@ export class BrainStore {
     if (!one(this.sql, "SELECT 1 FROM documents WHERE brain_id = ? AND id = ? AND deleted = 0", brain.id, id)) {
       throw new BrainError("not_found", `Document ${id} does not exist in this brain.`);
     }
-    // Read sizes without materialising every retained body. SQLite counts UTF-8 bytes, including embedded zeros, on a BLOB.
+    return this.revisionHistory(brain.id, id);
+  }
+
+  private revisionHistory(brainId: string, id: string): { id: string; revisions: RevisionInfo[] } {
+    // SQLite reads the UTF-8 length from the record header, including embedded zeros.
     const rows = this.sql.all<{ revision: number; kind: string; title: string; summary: string | null; bytes: number; actor: string; created_at: number }>(
-      `SELECT revision, kind, title, summary, length(CAST(body AS BLOB)) AS bytes, actor, created_at FROM revisions
+      `SELECT revision, kind, title, summary, octet_length(body) AS bytes, actor, created_at FROM revisions
        WHERE brain_id = ? AND document_id = ? ORDER BY revision DESC`,
-      brain.id,
+      brainId,
       id,
     );
     return {
@@ -1401,8 +1405,47 @@ export class BrainStore {
 
   /** A brain's summary whether or not it is closed. Closed brains have no content left to show. */
   describeBrain(userId: string, reference: string): BrainSummary & { closedAt: string | null } {
+    return this.websiteTask(userId, reference).brain;
+  }
+
+  private websiteTask(userId: string, reference: string) {
     const row = this.loadBrain(userId, this.requireReference(reference));
-    return { ...this.summary(row), closedAt: row.closed_at ? iso(row.closed_at) : null };
+    const brain = { ...this.summary(row), closedAt: row.closed_at ? iso(row.closed_at) : null };
+    return { brain, brainId: row.id };
+  }
+
+  imageDetailsForWebsite(userId: string, reference: string, id: string) {
+    const { brain, brainId } = this.websiteTask(userId, reference);
+    const row = brain.status === "active" ? this.findImage(brainId, id) : undefined;
+    return { brain, image: row && this.imageSummary(row) };
+  }
+
+  documentForWebsite(userId: string, reference: string, id: string, revision?: number) {
+    const { brain, brainId } = this.websiteTask(userId, reference);
+    if (brain.status !== "active") return { brain };
+    // The current row checks that the document is live. Only fetch its body if it is on screen.
+    const current = one<Pick<DocRow, "revision" | "title" | "description" | "updated_at" | "updated_by"> & { body: string | null }>(
+      this.sql,
+      `SELECT revision, title, description, updated_at, updated_by, CASE WHEN revision = coalesce(?, revision) THEN body END AS body
+       FROM documents WHERE brain_id = ? AND id = ? AND deleted = 0`,
+      revision ?? null, brainId, id,
+    );
+    if (!current) return { brain };
+    const shown = current.body === null
+      ? this.revisionSnapshot(brainId, id, revision ?? current.revision)
+      : { id, revision: current.revision, title: current.title, description: current.description, markdown: current.body };
+    const history = this.revisionHistory(brainId, id).revisions;
+    return {
+      brain,
+      document: {
+        ...shown,
+        latestRevision: current.revision,
+        bytes: history.find(r => r.revision === shown.revision)?.bytes ?? byteLength(shown.markdown),
+        updatedAt: iso(current.updated_at),
+        updatedBy: parseActor(current.updated_by).clientName,
+        history,
+      },
+    };
   }
 
   /** The compact task view and full history use the same saved revision links. */

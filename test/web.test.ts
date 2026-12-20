@@ -75,6 +75,75 @@ const pathOf = (reference: string) => {
 };
 
 describe("website", () => {
+  it("fetches only the selected image metadata on a busy task page", async () => {
+    const t = testInstance();
+    const { actor, brain: { reference } } = await seed(t);
+    const data = testPicture().slice(0, 128);
+    const { id } = t.store.createImage(actor, reference, { title: "Selected drawing", data }).image;
+    t.store.createImage(actor, reference, { title: "Other drawing", data });
+    t.store.createRequest(actor, reference, { title: "Check proportions", to: "Artist" });
+    const cookie = await session(t);
+    const view = (ref: string) => t.fetch(BASE + pathOf(ref) + "/images/" + id.toUpperCase(), { headers: { cookie } });
+    const reads = vi.spyOn(t.sql, "all");
+    const response = await view(reference);
+    const html = await response.text();
+    expect(response.status).toBe(200);
+    expect(html).toContain("Selected drawing");
+    expect(html).toContain("image:" + id);
+    expect(html).not.toContain("Other drawing");
+    expect(reads.mock.calls.some(([s]) => /\b(?:documents|requests|image_chunks)\b/i.test(s))).toBe(false);
+    const rows = reads.mock.results.flatMap(r => r.type === "return" ? r.value : []);
+    expect(rows.filter(row => "mime_type" in row)).toHaveLength(1);
+    reads.mockRestore();
+    const sibling = t.store.createBrain(actor, { project: "AFX Markets", title: "Other" });
+    expect((await view(sibling.reference)).status).toBe(404);
+    const foreign = { ...actor, userId: t.store.upsertUser("other@example.test", "unused") };
+    const theirs = t.store.createBrain(foreign, { project: "Private" });
+    expect((await view(theirs.reference)).status).toBe(403);
+    t.store.deleteImage(actor, reference, { id, baseRevision: 1 });
+    expect((await view(reference)).status).toBe(404);
+    t.store.closeBrain(actor, reference, false);
+    expect(await (await view(reference)).text()).toContain("This task was closed");
+  });
+
+  it("reads just the selected Markdown body when opening an earlier document revision", async () => {
+    const t = testInstance();
+    const { actor, brain: { reference }, docId: id } = await seed(t);
+    const path = BASE + pathOf(reference) + "/documents/" + id;
+    const latest = "latest-draft-" + "x".repeat(60_000);
+    t.store.replaceDocument(actor, reference, { id, baseRevision: 2, markdown: latest });
+    const cookie = await session(t);
+    const view = (query: string) => t.fetch(path + query, { headers: { cookie } });
+    const reads = vi.spyOn(t.sql, "all");
+    const old = await view("?revision=2");
+    expect(old.status).toBe(200);
+    const html = await old.text();
+    expect(html).toContain("Second **version**");
+    expect(html).toContain("Revision 2 of 3");
+    const rows = reads.mock.results.flatMap(r => r.type === "return" ? r.value : []);
+    expect(JSON.stringify(rows)).not.toContain("latest-draft-");
+    expect(JSON.stringify(rows)).toContain("Second **version**");
+    reads.mockRestore();
+    expect(await (await view("")).text()).toContain("latest-draft-");
+    expect((await view("?revision=4")).status).toBe(404);
+    expect((await view("?revision=2&revision=3")).status).toBe(400);
+    t.store.deleteDocument(actor, reference, { id, baseRevision: 3 });
+    expect((await view("?revision=2")).status).toBe(404);
+  });
+
+  it("counts history bytes in SQLite without casting every draft to a blob", async () => {
+    const t = testInstance();
+    const { actor, brain: { reference }, docId: id } = await seed(t);
+    t.store.replaceDocument(actor, reference, { id, baseRevision: 2, markdown: "🌊\0日" });
+    t.store.replaceDocument(actor, reference, { id, baseRevision: 3, markdown: "" });
+    const reads = vi.spyOn(t.sql, "all");
+    const { revisions } = t.store.documentHistory(actor.userId, reference, id);
+    expect(revisions.slice(0, 2).map(r => r.bytes)).toEqual([0, 8]);
+    expect(reads.mock.calls.some(([s]) => /CAST\s*\(\s*body\b/i.test(s))).toBe(false);
+    expect(reads.mock.results.flatMap(r => r.type === "return" ? r.value : []).some(r => "body" in r)).toBe(false);
+    reads.mockRestore();
+  });
+
   it("downloads the exact Markdown revision on screen after another save, without editing the task", async () => {
     const t = testInstance();
     const { actor, brain, userId } = await seed(t);

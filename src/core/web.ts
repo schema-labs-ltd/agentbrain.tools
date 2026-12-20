@@ -447,47 +447,24 @@ export function registerWebsite(
   app.get(
     "/brains/:project/:brain/documents/:doc",
     signedIn((c, user) => {
-      const reference = referenceOf(c);
-      const summary = store.describeBrain(user.userId, reference);
-      if (summary.status !== "active") return html(closedBrainPage(user, summary));
-      const id = c.req.param("doc")!;
-      const current = store.readDocuments(user.userId, reference, [id]).documents[0];
-      if (!current) return html(messagePage("Not found", "That document does not exist or was deleted.", user), 404);
-      const history = store.documentHistory(user.userId, reference, id).revisions;
       const values = new URL(c.req.url).searchParams.getAll("revision");
-      const wanted = values.length ? positiveInteger(values) : current.revision;
-      if (!wanted) return html(messagePage("Invalid revision", "Choose one revision number from the document history.", user), 400);
-      const shown = wanted === current.revision ? current : store.readRevision(user.userId, reference, id, wanted);
-      const isLatest = shown.revision === current.revision;
-      return html(
-        documentPage(user, {
-          brain: summary,
-          id,
-          title: shown.title,
-          description: shown.description,
-          html: renderMarkdown(shown.markdown, { imageBase: `/brains/${c.req.param("project")}/${c.req.param("brain")}/images` }),
-          markdown: shown.markdown,
-          revision: shown.revision,
-          latestRevision: current.revision,
-          bytes: new TextEncoder().encode(shown.markdown).length,
-          updatedAt: current.updatedAt,
-          updatedBy: current.updatedBy.clientName,
-          history: history.map((h) => ({ revision: h.revision, kind: h.kind, summary: h.summary, clientName: h.clientName, at: h.at })),
-        }),
-      );
+      const revision = positiveInteger(values);
+      const { brain, document } = store.documentForWebsite(user.userId, referenceOf(c), c.req.param("doc")!, revision);
+      if (brain.status !== "active") return html(closedBrainPage(user, brain));
+      if (!document) return html(messagePage("Not found", "That document does not exist or was deleted.", user), 404);
+      if (values.length && !revision) return html(messagePage("Invalid revision", "Choose one revision number from the document history.", user), 400);
+      const imageBase = `/brains/${c.req.param("project")}/${c.req.param("brain")}/images`;
+      return html(documentPage(user, { brain, ...document, html: renderMarkdown(document.markdown, { imageBase }) }));
     }),
   );
 
   app.get(
     "/brains/:project/:brain/images/:image",
     signedIn((c, user) => {
-      const reference = referenceOf(c);
-      const summary = store.describeBrain(user.userId, reference);
-      if (summary.status !== "active") return html(closedBrainPage(user, summary));
-      const index = store.getIndex(user.userId, reference);
-      const image = index.images.find((i) => i.id === c.req.param("image")!.toLowerCase());
+      const { brain, image } = store.imageDetailsForWebsite(user.userId, referenceOf(c), c.req.param("image")!.toLowerCase());
+      if (brain.status !== "active") return html(closedBrainPage(user, brain));
       if (!image) return html(messagePage("Not found", "That image does not exist or was deleted.", user), 404);
-      return html(imagePage(user, summary, image));
+      return html(imagePage(user, brain, image));
     }),
   );
 
