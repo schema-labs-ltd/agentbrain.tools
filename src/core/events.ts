@@ -1,4 +1,6 @@
 import { McpError } from "@modelcontextprotocol/sdk/types.js";
+import type { AccountService } from "./accounts.js";
+import { API_KEY_CLIENT_PREFIX, type ApiKeyService } from "./apikeys.js";
 import { sha256Hex, timingSafeEqual } from "./crypto.js";
 import { BrainError } from "./errors.js";
 import { formatReference, newOpaqueId } from "./ids.js";
@@ -245,6 +247,7 @@ export class EventService {
   constructor(
     private readonly sql: Sql,
     private readonly store: BrainStore,
+    private readonly access: { accounts: AccountService; apiKeys: ApiKeyService; base: string },
     private readonly fetchFn: FetchFn = (input, init) => fetch(input, init),
     private readonly now: () => number = Date.now,
     options: EventOptions = {},
@@ -563,7 +566,14 @@ export class EventService {
     if (new TextEncoder().encode(body).length <= MAX_BODY_BYTES) {
       try {
         const request = await this.signedRequest(sub.id, eventId, body, JSON.parse(sub.secrets) as string[]);
+        // Other callbacks may have taken seconds. Check account status only for pending deliveries,
+        // then check the credential again after all asynchronous work and before the network call.
+        const active = await this.access.accounts.isActive(sub.user_id);
         if (this.superseded.has(sub.id)) return false;
+        if (!active || !this.accessAlive(sub)) {
+          this.drop(sub.id);
+          return false;
+        }
         const res = await this.fetchFn(sub.url, request);
         status = res.status;
         await res.body?.cancel().catch(() => undefined);
@@ -768,14 +778,20 @@ export class EventService {
     this.sql.run(`INSERT OR REPLACE INTO verified_callbacks (user_id, url, verified_at) VALUES (?, ?, ?)`, userId, url, this.now());
   }
 
-  /** The subscribing client must still hold a live token for the user; revoking it ends delivery. */
+  /** A key must still be allowed to read this brain. OAuth clients need a live read grant here. */
   private accessAlive(sub: SubRow): boolean {
+    const now = this.now();
+    if (sub.expires_at <= now) return false;
+    if (sub.client_id.startsWith(API_KEY_CLIENT_PREFIX)) {
+      return this.access.apiKeys.permitsWebhook(sub.user_id, sub.client_id.slice(API_KEY_CLIENT_PREFIX.length), sub.brain_id);
+    }
     return !!one(
       this.sql,
-      `SELECT 1 AS x FROM oauth_tokens WHERE user_id = ? AND client_id = ? AND revoked = 0 AND expires_at > ? LIMIT 1`,
-      sub.user_id,
-      sub.client_id,
-      this.now(),
+      `SELECT 1 AS x FROM oauth_tokens
+       WHERE user_id = ? AND client_id = ? AND revoked = 0 AND expires_at > ?
+       AND instr(' ' || scopes || ' ', ' brain:read ') > 0
+       AND (resource IS NULL OR rtrim(resource, '/') IN (?, ?)) LIMIT 1`,
+      sub.user_id, sub.client_id, now, this.access.base, this.access.base + "/mcp",
     );
   }
 

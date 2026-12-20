@@ -7,7 +7,7 @@ import { Webhook } from "standardwebhooks";
 import { z } from "zod";
 import { runDockerCheck } from "./ci-reports.js";
 import { docker, owner, project, target } from "./compose.js";
-import { connect, temporarySignIn, withCleanup } from "./test-client.js";
+import { connect, temporaryKey, temporarySignIn, withCleanup } from "./test-client.js";
 
 const image = process.argv[2] ?? "agentbrain:ci";
 const { compose, name, start } = project({
@@ -63,15 +63,15 @@ async function checkEvents(id: string) {
         closed = true;
       };
       defer(close);
-      return { reference, close };
+      return { reference, close, project: created.body.project.token as string };
     }
     async function document(reference: string, title: string) {
       const created = await call("create_document", { reference, title, markdown: privateText });
       assert(!created.isError);
     }
-    function subscribe(reference: string, url = "https://receiver.example.test/callback") {
+    function subscribe(reference: string, url = "https://receiver.example.test/callback", subscriber = client) {
       const params = { name: "brain.changed", arguments: { reference }, cursor: "1", delivery: { mode: "webhook", url, secret } };
-      return client.request({ method: "events/subscribe", params } as never, z.object({ id: z.string() }));
+      return subscriber.request({ method: "events/subscribe", params } as never, z.object({ id: z.string() }));
     }
 
     // Replay two queued changes. The second must wait until the first is acknowledged.
@@ -120,10 +120,27 @@ async function checkEvents(id: string) {
       [gone.id, "document.created", 410], [sub.id, "brain.closed", 204],
     ]);
     assert.equal(final.at(-1)!.event.data?.reference, active.reference);
+
+    // A second subscription gives a positive completion signal after revoking the key.
+    const watched = await brain("Headless notifications");
+    const api = await temporaryKey(target, owner, defer, { name: "Receiver", access: "read", projects: watched.project });
+    const bot = await connect(target, api.key);
+    defer(() => bot.client.close());
+    const keySub = await subscribe(watched.reference, undefined, bot.client);
+    const oauthSub = await subscribe(watched.reference);
+    await document(watched.reference, "Key active");
+    await waitFor(id, "project key delivery", (hits) => hits.some((h) => h.sub === keySub.id && h.event.data?.documentTitle === "Key active"));
+    await api.revoke();
+    await document(watched.reference, "Key revoked");
+    await waitFor(id, "OAuth delivery after key revocation", (hits) => hits.some((h) => h.sub === oauthSub.id && h.event.data?.documentTitle === "Key revoked"));
+    await watched.close();
+    const done = await waitFor(id, "OAuth closure", (hits) => hits.some((h) => h.sub === oauthSub.id && h.event.data?.type === "brain.closed"));
+    assert.deepEqual(done.filter((h) => h.sub === keySub.id).map((h) => h.event.data?.documentTitle), ["Key active"]);
   });
 }
 
 await runDockerCheck("docker-events", compose, async () => {
   await checkEvents(start(image));
   console.log("Signed webhook challenge, ordered timer retry, startup delivery, 410 and final closure passed.");
+  console.log("Project-limited API key delivery and revocation alongside OAuth passed.");
 });

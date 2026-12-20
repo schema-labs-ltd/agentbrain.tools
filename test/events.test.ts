@@ -3,7 +3,7 @@ import { Webhook } from "standardwebhooks";
 import { describe, expect, it } from "vitest";
 import { ChannelBridge } from "../src/channel/bridge.js";
 import { signWebhook, type EventOptions } from "../src/core/events.js";
-import { BASE, connect, signIn, testInstance } from "./helpers.js";
+import { BASE, connect, OWNER, signIn, testInstance } from "./helpers.js";
 
 const SECRET = `whsec_${btoa("0123456789abcdef0123456789abcdef")}`;
 const HOOK = "https://hooks.example/agentbrain";
@@ -461,6 +461,134 @@ it("keeps ordered delivery after a 413 and an exhausted retry", async () => {
   t.advance(60_000);
   expect(await t.events.deliver()).toBeNull();
   expect(t.hooks().map((h) => h.json.data.documentTitle)).toEqual(["Too large", "Unavailable", "Unavailable", "Success"]);
+  await a.client.close();
+});
+
+describe("API key webhooks", () => {
+  async function receiver(t: ReturnType<typeof setup>, access: "read" | "write", projects?: string[]) {
+    const userId = t.store.findUserByEmail(OWNER.email)!.id;
+    const { key, summary } = await t.apiKeys.create(userId, { name: "Headless", access, projects });
+    const { client } = await connect(t.fetch, key);
+    const subscribe = (name: string, args: Record<string, string>) => client.request({
+      method: "events/subscribe", params: { name, arguments: args, delivery: { mode: "webhook", url: HOOK, secret: SECRET } },
+    } as never, z.object({ id: z.string() }));
+    return { client, subscribe, key, revoke: () => t.apiKeys.revoke(userId, summary.id), userId };
+  }
+
+  it.each(["read", "write"] as const)("delivers signed changes and requests within a %s key's project", async (access) => {
+    const t = setup(undefined, Date.now());
+    const a = await agent(t);
+    const p = (await a.call("create_brain", { project: "Allowed" })).body;
+    const q = (await a.call("create_brain", { project: "Other" })).body;
+    const bot = await receiver(t, access, [p.project.token]);
+    await expect(bot.subscribe("brain.changed", { reference: q.reference })).rejects.toThrow(/limited/);
+    await expect(bot.subscribe("request.opened", { to: "Bot" })).rejects.toThrow(/limited/);
+    await expect(bot.subscribe("request.opened", { reference: q.reference, to: "Bot" })).rejects.toThrow(/limited/);
+    expect(t.received).toHaveLength(0);
+    await bot.subscribe("brain.changed", { reference: p.reference });
+    await bot.subscribe("request.opened", { to: "Bot", reference: p.reference });
+    await t.events.deliver();
+    expect(t.events.subscriptionCount()).toBe(2);
+    expect(JSON.stringify(t.sql.all("SELECT * FROM event_subscriptions"))).not.toContain(bot.key);
+    for (const { reference } of [p, q]) {
+      await a.call("create_document", { reference, title: "Note", markdown: "Private document contents" });
+      await a.call("create_request", { reference, to: "Bot", title: "Review", details: "Private request contents" });
+    }
+    await t.events.deliver();
+    expect(t.hooks().map((h) => h.json.name).sort()).toEqual(["brain.changed", "brain.changed", "request.opened"]);
+    for (const hit of t.hooks()) {
+      verify(hit, SECRET);
+      expect(hit.json.data.reference).toBe(p.reference);
+      expect(hit.body).not.toContain("Private");
+    }
+    await a.call("close_brain", { reference: p.reference, export: false });
+    await t.events.deliver();
+    expect(t.hooks().at(-1)!.json.data.type).toBe("brain.closed");
+    expect(t.events.subscriptionCount()).toBe(0);
+    await bot.client.close();
+    await a.client.close();
+  });
+
+  it("retries for a live unrestricted key and stops after that key is revoked", async () => {
+    let busy = true;
+    const t = setup((hit) => {
+      if (hit.json.name && busy) {
+        busy = false;
+        return new Response(null, { status: 503 });
+      }
+    }, Date.now());
+    const a = await agent(t);
+    const bot = await receiver(t, "read");
+    await bot.subscribe("request.opened", { to: "Bot" });
+    await t.events.deliver();
+    const { reference } = (await a.call("create_brain", { project: "Created after subscription" })).body;
+    await a.call("create_request", { reference, to: "Bot", title: "Review" });
+    expect(await t.events.deliver()).toBeGreaterThan(0);
+    t.advance(10_000);
+    expect(await t.events.deliver()).toBeNull();
+    expect(t.hooks()).toHaveLength(2);
+    expect(t.hooks()[1]!.json.eventId).toBe(t.hooks()[0]!.json.eventId);
+    expect(bot.revoke()).toBe(true);
+    await t.apiKeys.create(bot.userId, { name: "Headless", access: "read" });
+    await a.call("create_request", { reference, to: "Bot", title: "After revocation" });
+    await t.events.deliver();
+    expect(t.hooks()).toHaveLength(2);
+    expect(t.events.subscriptionCount()).toBe(0);
+    await bot.client.close();
+    await a.client.close();
+  });
+
+  it.each(["revoked", "disabled", "expired"])("stops a queued batch when the key, account or subscription is %s", async (change) => {
+    const t = setup((hit) => {
+      if (hit.json.name) {
+        if (change === "revoked") bot.revoke();
+        if (change === "disabled") t.sql.run("UPDATE users SET disabled = 1 WHERE id = ?", bot.userId);
+        if (change === "expired") t.advance(8 * 86_400_000);
+      }
+    });
+    const a = await agent(t);
+    const { reference } = (await a.call("create_brain", { project: "P" })).body;
+    const bot = await receiver(t, "read");
+    await bot.subscribe("brain.changed", { reference });
+    await t.events.deliver();
+    for (const title of ["First", "Second"]) await a.call("create_document", { reference, title, markdown: "x" });
+    await t.events.deliver();
+    expect(t.hooks().map((h) => h.json.data.documentTitle)).toEqual(["First"]);
+    expect(t.events.subscriptionCount()).toBe(0);
+    await bot.client.close();
+    await a.client.close();
+  });
+});
+
+it.each(["revoked", "disabled", "expired"])("stops a pending OAuth batch when access is %s", async (change) => {
+  const { t, a, finish } = await pendingBatch("brain.changed");
+  if (change === "revoked") await t.oauth.revoke(a.tokens.clientId, a.tokens.refresh_token);
+  if (change === "disabled") t.sql.run("UPDATE users SET disabled = 1");
+  if (change === "expired") t.advance(8 * 86_400_000);
+  await finish(204);
+  expect(t.hooks()).toHaveLength(1);
+  expect(t.events.subscriptionCount()).toBe(0);
+  await a.client.close();
+});
+
+it.each(["scope", "resource"])("requires an OAuth read grant for this service after changing %s", async (change) => {
+  const t = setup();
+  const a = await agent(t);
+  const { reference } = (await a.call("create_brain", { project: "P" })).body;
+  await a.rpc("events/subscribe", subscribeParams(reference));
+  await t.events.deliver();
+  // Neither a grant without read access nor one for a different service can continue delivery.
+  if (change === "scope") {
+    await signIn(t.fetch, "Same client", "brain:write", { clientId: a.tokens.clientId, redirect: "http://127.0.0.1:9999/callback" });
+  } else {
+    await signIn(t.fetch, "Same client", "brain:read", { clientId: a.tokens.clientId, redirect: "http://127.0.0.1:9999/callback" });
+    t.sql.run("UPDATE oauth_tokens SET resource = ? WHERE client_id = ?", "https://other.example/mcp", a.tokens.clientId);
+  }
+  await t.oauth.revoke(a.tokens.clientId, a.tokens.access_token);
+  t.store.createDocument({ userId: t.store.findUserByEmail(OWNER.email)!.id, clientId: "writer" }, reference, { title: "Doc", markdown: "x" });
+  await t.events.deliver();
+  expect(t.hooks()).toHaveLength(0);
+  expect(t.events.subscriptionCount()).toBe(0);
   await a.client.close();
 });
 

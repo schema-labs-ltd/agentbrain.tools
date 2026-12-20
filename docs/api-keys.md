@@ -20,6 +20,12 @@ The list on the same page shows each key's name, first few characters, access, p
 
 Treat a key like a password. Keep it in a secret store (for example an environment variable from your CI or cloud secret manager), never in a repository, a brain or a prompt.
 
+## Receiving events
+
+A headless agent with a read-only or read/write key can [subscribe to changes](events.md) and poll for events. For a project-limited key, include a brain reference from an allowed project when subscribing to `brain.changed` or `request.opened`. An unrestricted key can follow requests for one recipient across all the account's projects. Polling still filters requests to the key's permitted projects.
+
+Each subscription belongs to the key that created it. Revoking that key stops new deliveries. A request already sent may still reach the receiver. Create a new subscription after replacing a key, or if you subscribed before key-based delivery was supported. Supply your last processed cursor to replay missed events, then deduplicate by `eventId`.
+
 ## Using a key
 
 Send the key as a bearer token to the MCP endpoint. Each request is independent: no session or `initialize` call is needed, and responses are plain JSON.

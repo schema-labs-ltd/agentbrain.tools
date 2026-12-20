@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { newOpaqueId } from "../src/core/ids.js";
 import { runDockerCheck } from "./ci-reports.js";
 import { owner, project, target } from "./compose.js";
-import { connect, temporarySignIn, testPicture, withCleanup, type Owner, type Target } from "./test-client.js";
+import { connect, temporaryKey, temporarySignIn, testPicture, withCleanup, type Owner, type Target } from "./test-client.js";
 
 export async function checkUpgrade(server: Target, credentials: Owner, replaceServer: () => void) {
   const { base, fetch } = server;
@@ -20,17 +20,7 @@ export async function checkUpgrade(server: Target, credentials: Owner, replaceSe
     const grant = await temporarySignIn(server, "Upgrade test", credentials, defer);
     const agent = await connect(server, grant.access_token);
     defer(() => agent.client.close());
-    const login = await form("/login", { ...credentials, next: "/" }, 303);
-    const cookie = login.headers.get("set-cookie")?.split(";")[0];
-    assert(cookie, "Missing browser session.");
-    defer(async () => { await form("/logout", {}, 303, cookie); });
-
-    // Create the only API key in the disposable account through the same form a user sees.
-    const keys = await (await form("/keys", { name: "Upgrade check", access: "write" }, 201, cookie)).text();
-    const key = /id="new-key">([^<]+)<\/code>/.exec(keys)?.[1];
-    const revoke = /action="(\/keys\/[^/"]+\/revoke)"/.exec(keys)?.[1];
-    assert(key && revoke, "Could not create the test API key.");
-    defer(async () => { await form(revoke, {}, 303, cookie); });
+    const { cookie, key } = await temporaryKey(server, credentials, defer, { name: "Upgrade check", access: "write" });
     const second = await connect(server, key);
     defer(() => second.client.close());
 
