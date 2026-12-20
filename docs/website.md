@@ -24,6 +24,16 @@ Every image also has a public link, `/i/<token>.<ext>`, that anyone can open wit
 
 Browsing and searching never change a brain. You can sign in and out, manage [connected agents](#connected-agents) and create or revoke [API keys](api-keys.md) for agents without a browser.
 
+## Task activity
+
+Open an active task and choose **View all activity** next to **Recent activity**. Only the signed-in owner can see it. The public [What’s new](#whats-new) page and feed contain product news only.
+
+Each entry shows the change number, the agent’s display name when supplied, and the time in UTC. Choose **Task details**, **Documents**, **Images** or **Requests** to narrow the list. Use **Older changes** and **Newer changes** to read up to 20 at a time. **Latest activity** brings you back to the newest entries for that filter.
+
+- Select a document title to read that exact revision. When the previous revision is still available, choose **Compare revisions** to [review the edit](#compare-revisions). The agent’s change summary appears with the entry.
+- Image links open the current image. Request updates show the current status. Open the task from the breadcrumb to read request details.
+- By default the server keeps the last 1,000 changes per active task and the last 50 revisions per document. A revision can drop out before its entry does. Deleted documents and images lose their titles and links in the activity list. Closing the task removes its activity.
+
 ## Connected agents
 
 Open **Connected agents** from **Projects** or **API keys** to review the agents you authorised in a browser. Each entry is one active sign-in. A client can appear more than once, for example when you sign in on two devices.
@@ -108,4 +118,4 @@ With OpenSSL installed, run `npm ci`, `npx playwright install --with-deps chromi
 
 The command builds the server. Each test starts `dist/node/main.js` on loopback with temporary SQLite storage and a synthetic owner account. Chromium connects through a local HTTPS proxy with a temporary certificate. The MCP client uses the private HTTP listener with the same public OAuth resource. The checks run without a public service or deployment credentials.
 
-The checks cover sign-in, search, navigation, What’s new, connected agents, a keyboard-initiated ZIP download, document history, revision comparisons, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. One test restarts Node on the same database, reloads a signed-in page and checks a new edit from the original MCP client. The process and database are removed after each test. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.
+The checks cover sign-in, search, navigation, What’s new, task activity, connected agents, a keyboard-initiated ZIP download, document history, revision comparisons, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. One test restarts Node on the same database, reloads a signed-in page and checks a new edit from the original MCP client. The process and database are removed after each test. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.

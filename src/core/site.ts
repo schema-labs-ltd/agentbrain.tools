@@ -7,7 +7,7 @@ import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisio
 import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
 import { NEWS_FEED } from "./rss.js";
 import { SCOPES, type ConnectionList } from "./oauth.js";
-import type { ActivityItem, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo } from "./store.js";
+import type { ActivityHistory, ActivityItem, ActivityQuery, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo } from "./store.js";
 
 /** HTML for the read-only website. No JavaScript: everything is server-rendered. */
 
@@ -227,15 +227,22 @@ function crumbs(parts: { href?: string; label: string }[]): string {
     .join("<span aria-hidden=\"true\">/</span>")}</nav>`;
 }
 
-const NEWS_STYLE = `
-.news-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:16px; margin:16px 0 28px; scroll-margin-top:120px; }
-.news-head h1 { margin:0; font-size:32px; letter-spacing:-.035em; }
-.news-title { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; }
-.news-title a { font-size:14px; text-underline-offset:3px; padding:6px 0; }
+const FILTER_STYLE = `
 .filters { display:flex; flex-wrap:wrap; gap:4px; padding:4px; background:var(--soft); border:1px solid var(--line); border-radius:12px; }
 .filters a { flex:auto; text-align:center; font-size:14px; font-weight:600; padding:7px 14px; border-radius:8px; text-decoration:none; color:var(--muted); }
 .filters a:hover { color:var(--fg); background:var(--card); }
 .filters a[aria-current] { color:var(--accent-fg); background:var(--accent); }
+@media (max-width:560px) {
+  .filters { width:100%; }
+  .filters a { padding:7px 6px; font-size:13px; }
+}
+`;
+
+const NEWS_STYLE = FILTER_STYLE + `
+.news-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:16px; margin:16px 0 28px; scroll-margin-top:120px; }
+.news-head h1 { margin:0; font-size:32px; letter-spacing:-.035em; }
+.news-title { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; }
+.news-title a { font-size:14px; text-underline-offset:3px; padding:6px 0; }
 .edition { display:grid; grid-template-columns:165px minmax(0,1fr); gap:24px; margin-bottom:28px; align-items:start; }
 .edition h2 { position:sticky; top:80px; margin:0; padding-top:20px; font-size:16px; font-weight:600; line-height:1.45; }
 .edition h2 span { display:block; color:var(--muted); font-weight:400; font-size:14px; }
@@ -264,8 +271,6 @@ const NEWS_STYLE = `
 @media (max-width:560px) {
   .news-head { margin:6px 0 22px; }
   .news-head h1 { font-size:27px; }
-  .filters { width:100%; }
-  .filters a { padding:7px 6px; font-size:13px; }
   .note { padding:16px; }
   .note h3 { font-size:17px; }
   .note p { margin-top:6px; }
@@ -436,7 +441,7 @@ export function projectPage(user: SiteUser, project: ProjectOverview, brains: Br
 }
 
 const EVENT_LABELS: Record<string, string> = {
-  "brain.created": "Created the brain",
+  "brain.created": "Created the task",
   "brain.updated": "Updated the task details",
   "document.created": "Created",
   "document.updated": "Updated",
@@ -494,6 +499,81 @@ export function closedBrainPage(user: SiteUser, brain: BrainSummary & { closedAt
   );
 }
 
+function activityTitle(base: string, e: ActivityItem): string {
+  const label = esc(EVENT_LABELS[e.type] ?? e.type);
+  if (e.documentId && e.revision && e.type !== "document.deleted") {
+    if (!e.documentTitle) return `${label} a document · Revision ${e.revision} is no longer available`;
+    const url = `${base}/documents/${e.documentId}?revision=${e.revision}`;
+    return `${label} <a href="${esc(url)}"><bdi>${esc(e.documentTitle)}</bdi> (revision ${e.revision})</a>`;
+  }
+  if (e.imageId && e.imageTitle) {
+    return `${label} <a href="${esc(`${base}/images/${e.imageId}`)}"><bdi>${esc(e.imageTitle)}</bdi></a>`;
+  }
+  if (e.requestTitle) {
+    const status = e.requestStatus ? ` (now ${esc(STATUS_LABELS[e.requestStatus] ?? e.requestStatus)})` : "";
+    const recipient = e.type === "request.created" && e.requestTo ? ` of ${esc(e.requestTo)}` : status;
+    return `${label} “${esc(e.requestTitle)}”${recipient}`;
+  }
+  return label;
+}
+
+const ACTIVITY_STYLE = FILTER_STYLE + `
+.timeline { padding:0; list-style:none; background:var(--card); border:1px solid var(--line); border-radius:12px; }
+.timeline li { padding:16px 20px; scroll-margin-top:120px; }
+.timeline li + li { border-top:1px solid var(--line); }
+.timeline .meta { margin:0 0 4px; font-size:13px; gap:2px 12px; align-items:baseline; }
+.timeline .meta bdi { color:var(--fg); font-weight:600; }
+.timeline .meta span { margin-left:auto; font-variant-numeric:tabular-nums; }
+.timeline p { margin:4px 0 0; color:var(--muted); font-size:15px; }
+.timeline a { font-weight:600; text-underline-offset:3px; }
+.timeline .compare { display:inline-block; margin-top:6px; font-size:14px; }
+@media (max-width:480px) {
+  .filters { display:grid; grid-template-columns:1fr 1fr; }
+  .filters a:first-child { grid-column:1 / -1; }
+  .timeline li { padding:12px 14px; }
+  .timeline .meta bdi { flex-basis:100%; }
+}
+`;
+
+export function activityPage(user: SiteUser, brain: BrainSummary, history: ActivityHistory, query: ActivityQuery): string {
+  const base = brainPath(brain.reference);
+  const path = base + "/activity";
+  const { items, older, newer, pruned, limit } = history;
+  const filters = { "": "All", brain: "Task details", document: "Documents", image: "Images", request: "Requests" };
+  const tabs = Object.entries(filters).map(([key, label]) => {
+    const href = key ? path + "?type=" + key : path;
+    return `<a href="${esc(href)}"${key === (query.type ?? "") ? ' aria-current="page"' : ""}>${label}</a>`;
+  }).join("");
+  const rows = items.map((e) => {
+    const compare = e.comparable && e.documentId && e.revision && e.documentTitle
+      ? `<a class="compare" href="${esc(`${base}/documents/${e.documentId}/compare?from=${e.revision - 1}&to=${e.revision}`)}"
+aria-label="Compare revisions ${e.revision - 1} and ${e.revision} of ${esc(e.documentTitle)}">Compare revisions</a>` : "";
+    return `<li id="change-${e.seq}">
+<div class="meta"><bdi>${esc(e.clientName ?? "Unnamed client")}</bdi>${when(e.at)}<span>#${e.seq}</span></div>
+<div>${activityTitle(base, e)}</div>${e.summary ? `<p dir="auto">${esc(e.summary)}</p>` : ""}${compare}</li>`;
+  }).join("");
+  const link = (label: string, cursor?: string) => {
+    const search = [query.type && "type=" + query.type, cursor].filter(Boolean).join("&");
+    return `<a href="${esc(search ? path + "?" + search : path)}">${label}</a>`;
+  };
+  const pages = [
+    (query.before || query.after) && link("Latest activity"),
+    newer && link("Newer changes", "after=" + items[0]!.seq),
+    older && link("Older changes", "before=" + items.at(-1)!.seq),
+  ].filter(Boolean).join("");
+  return page(
+    `Task activity · ${brainTitle(brain)}`,
+    `${crumbs([{ href: "/", label: "Projects" }, { href: `/projects/${brain.project.token}`, label: brain.project.name }, { href: base, label: brainTitle(brain) }, { label: "Activity" }])}
+<h1>Task activity</h1>
+<p class="lead">This task keeps up to ${limit.toLocaleString("en-GB")} ${limit === 1 ? "change" : "changes"}, newest first.${pruned ? " Older activity has been removed." : ""}</p>
+<nav class="filters" aria-label="Activity type">${tabs}</nav>
+${rows ? `<ol class="timeline" reversed>${rows}</ol>` : '<p class="empty">No matching changes on this page.</p>'}
+${pages ? `<nav class="pages" aria-label="Activity pages">${pages}</nav>` : ""}`,
+    user,
+    { styles: ACTIVITY_STYLE },
+  );
+}
+
 export function brainPage(user: SiteUser, brain: BrainIndex, activity: ActivityItem[], requests: RequestDetail[] = []): string {
   const base = brainPath(brain.reference);
   const docs = brain.documents.length
@@ -518,18 +598,7 @@ export function brainPage(user: SiteUser, brain: BrainIndex, activity: ActivityI
     : "";
   const events = activity.length
     ? `<ul class="activity">${activity
-        .map((e) => {
-          const label = EVENT_LABELS[e.type] ?? e.type;
-          const doc =
-            e.documentId && e.documentTitle
-              ? ` <a href="${esc(`${base}/documents/${e.documentId}`)}">${esc(e.documentTitle)}</a>${e.revision ? ` (revision ${e.revision})` : ""}`
-              : e.imageId && e.imageTitle
-                ? ` <a href="${esc(`${base}/images/${e.imageId}`)}">${esc(e.imageTitle)}</a>`
-                : e.requestTitle
-                  ? ` “${esc(e.requestTitle)}”${e.type === "request.created" && e.requestTo ? ` of ${esc(e.requestTo)}` : e.requestStatus ? ` (now ${esc(STATUS_LABELS[e.requestStatus] ?? e.requestStatus)})` : ""}`
-                  : "";
-          return `<li><span>${esc(label)}${doc}</span><span class="who">${esc(e.clientName ?? "Unnamed client")}</span>${when(e.at)}</li>`;
-        })
+        .map((e) => `<li><span>${activityTitle(base, e)}</span><bdi class="who">${esc(e.clientName ?? "Unnamed client")}</bdi>${when(e.at)}</li>`)
         .join("")}</ul>`
     : `<p class="empty">No activity yet.</p>`;
   return page(
@@ -548,7 +617,7 @@ ${brain.description ? `<p class="lead">${esc(brain.description)}</p>` : ""}
 ${requestsSection(requests, `${base}/images`)}
 <h2 class="section">Documents</h2>${docs}
 ${images ? `<h2 class="section">Images</h2>${images}` : ""}
-<h2 class="section">Recent activity</h2>${events}`,
+<div class="compare-link"><h2 class="section">Recent activity</h2><a class="btn" href="${esc(base)}/activity">View all activity</a></div>${events}`,
     user,
   );
 }

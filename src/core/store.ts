@@ -1220,35 +1220,64 @@ export class BrainStore {
     return { ...this.summary(row), closedAt: row.closed_at ? iso(row.closed_at) : null };
   }
 
-  /** The latest events of an active brain, newest first, with document titles where the document still exists. */
+  /** The compact task view and full history use the same saved revision links. */
   recentActivity(userId: string, reference: string, limit = 20): ActivityItem[] {
     const brain = this.loadActiveBrain(userId, reference);
-    return this.sql
-      .all<{ seq: number; type: string; document_id: string | null; revision: number | null; actor: string; created_at: number; title: string | null; deleted: number | null; request_status: string | null; request_to: string | null }>(
-        `SELECT e.seq, e.type, e.document_id, e.revision, e.actor, e.created_at,
-           CASE WHEN e.type LIKE 'image.%' THEN i.title WHEN e.type LIKE 'request.%' THEN rq.title ELSE d.title END AS title,
-           CASE WHEN e.type LIKE 'image.%' THEN i.deleted WHEN e.type LIKE 'request.%' THEN 0 ELSE d.deleted END AS deleted,
-           rq.status AS request_status, rq.to_name AS request_to
-         FROM events e
-         LEFT JOIN documents d ON d.brain_id = e.brain_id AND d.id = e.document_id
-         LEFT JOIN images i ON i.brain_id = e.brain_id AND i.id = e.document_id
-         LEFT JOIN requests rq ON rq.brain_id = e.brain_id AND rq.id = e.document_id
-         WHERE e.brain_id = ? ORDER BY e.seq DESC LIMIT ?`,
-        brain.id,
-        Math.min(Math.max(limit, 1), 100),
-      )
-      .map((r) => ({
-        seq: r.seq,
-        type: r.type,
-        documentId: r.type.startsWith("image.") || r.type.startsWith("request.") ? null : r.document_id,
-        documentTitle: r.type.startsWith("image.") || r.type.startsWith("request.") || r.deleted ? null : r.title,
-        ...(r.type.startsWith("request.") ? { requestId: r.document_id, requestTitle: r.title, requestTo: r.request_to, requestStatus: r.request_status } : {}),
-        imageId: r.type.startsWith("image.") ? r.document_id : null,
-        imageTitle: r.type.startsWith("image.") && !r.deleted ? r.title : null,
-        revision: r.revision,
-        ...parseActor(r.actor),
-        at: iso(r.created_at),
-      }));
+    return this.activityRows(brain.id, {}, Math.min(Math.max(limit, 1), 100));
+  }
+
+  activityHistory(userId: string, reference: string, query: ActivityQuery): ActivityHistory {
+    const brain = this.loadActiveBrain(userId, reference);
+    const items = this.activityRows(brain.id, query, 20);
+    // Use the sequence boundaries, even if a filter leaves gaps or an agent changes the task between pages.
+    const pattern = query.type ? query.type + ".*" : "*";
+    const bounds = one<{ older: number; newer: number; pruned: number }>(this.sql,
+      `SELECT
+         EXISTS (SELECT 1 FROM events WHERE brain_id = ? AND seq < ? AND type GLOB ?) AS older,
+         EXISTS (SELECT 1 FROM events WHERE brain_id = ? AND seq > ? AND type GLOB ?) AS newer,
+         NOT EXISTS (SELECT 1 FROM events WHERE brain_id = ? AND seq = 1) AS pruned`,
+      brain.id, items.at(-1)?.seq ?? null, pattern, brain.id, items[0]?.seq ?? null, pattern, brain.id,
+    )!;
+    return { items, older: !!bounds.older, newer: !!bounds.newer, pruned: !!bounds.pruned, limit: this.limits.eventsPerBrain };
+  }
+
+  private activityRows(brainId: string, query: ActivityQuery, limit: number): ActivityItem[] {
+    // For "Newer" take the closest later changes, then put them back in newest-first order.
+    const { before, after, type } = query;
+    const rows = this.sql.all<{
+      seq: number; type: string; document_id: string | null; revision: number | null; actor: string; created_at: number;
+      title: string | null; summary: string | null; comparable: number; image_title: string | null;
+      request_title: string | null; request_status: string | null; request_to: string | null;
+    }>(
+      `SELECT e.seq, e.type, e.document_id, e.revision, e.actor, e.created_at, r.title, r.summary,
+         EXISTS (SELECT 1 FROM revisions p WHERE p.brain_id = r.brain_id AND p.document_id = r.document_id
+           AND p.revision = r.revision - 1) AS comparable,
+         i.title AS image_title, rq.title AS request_title, rq.status AS request_status, rq.to_name AS request_to
+       FROM events e
+       LEFT JOIN revisions r ON e.type GLOB 'document.*' AND r.brain_id = e.brain_id
+         AND r.document_id = e.document_id AND r.revision = e.revision
+       LEFT JOIN images i ON e.type GLOB 'image.*' AND i.brain_id = e.brain_id AND i.id = e.document_id AND i.deleted = 0
+       LEFT JOIN requests rq ON e.type GLOB 'request.*' AND rq.brain_id = e.brain_id AND rq.id = e.document_id
+       WHERE e.brain_id = ? AND e.type GLOB ? AND e.seq ${before ? "<" : ">"} ?
+       ORDER BY e.seq ${after ? "ASC" : "DESC"} LIMIT ?`,
+      brainId, type ? type + ".*" : "*", before ?? after ?? 0, limit,
+    );
+    if (after) rows.reverse();
+    return rows.map((r) => ({
+      seq: r.seq,
+      type: r.type,
+      ...subjectOf(r.type, r.document_id),
+      documentTitle: r.title,
+      summary: r.summary,
+      comparable: !!r.comparable,
+      requestTitle: r.request_title,
+      requestTo: r.request_to,
+      requestStatus: r.request_status,
+      imageTitle: r.image_title,
+      revision: r.revision,
+      clientName: parseActor(r.actor).clientName,
+      at: iso(r.created_at),
+    }));
   }
 
   // ---------------------------------------------------------------- internals
@@ -1723,11 +1752,27 @@ export interface BrainListing extends BrainSummary {
   bytes: number;
 }
 
+export interface ActivityQuery {
+  type?: "brain" | "document" | "image" | "request";
+  before?: number;
+  after?: number;
+}
+
+export interface ActivityHistory {
+  items: ActivityItem[];
+  older: boolean;
+  newer: boolean;
+  pruned: boolean;
+  limit: number;
+}
+
 export interface ActivityItem {
   seq: number;
   type: string;
   documentId: string | null;
   documentTitle: string | null;
+  summary: string | null;
+  comparable: boolean;
   imageId: string | null;
   imageTitle: string | null;
   requestId?: string | null;
@@ -1735,7 +1780,6 @@ export interface ActivityItem {
   requestTo?: string | null;
   requestStatus?: string | null;
   revision: number | null;
-  client: string;
   clientName: string | null;
   at: string;
 }
