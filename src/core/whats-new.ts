@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "temporary-record-cleanup",
+    type: "improved",
+    title: "Faster cleanup on busy servers",
+    text: "Agent Brain can find expired image links, sign-in records and webhook subscriptions without checking every row. If you host your own server, allow extra time and disk space for the first start after upgrading.",
+  },
+  {
+    date: "2026-12-20",
     id: "refresh-selected-documents",
     type: "improved",
     title: "Refresh documents without downloading unchanged text",

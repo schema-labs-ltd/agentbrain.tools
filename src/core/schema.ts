@@ -317,6 +317,16 @@ const MIGRATIONS: string[][] = [
     `CREATE INDEX web_sessions_expiry ON web_sessions (expires_at)`,
     `CREATE INDEX web_sessions_active ON web_sessions (user_id, expires_at)`,
   ],
+  [
+    // Most cleanup passes remove nothing. Find the expired range directly
+    // and keep key revocation within the account that issued the links.
+    `CREATE INDEX image_links_expiry ON image_links (expires_at)`,
+    `CREATE INDEX image_links_user ON image_links (user_id)`,
+    `CREATE INDEX oauth_requests_expiry ON oauth_requests (expires_at)`,
+    `CREATE INDEX oauth_codes_expiry ON oauth_codes (expires_at)`,
+    `CREATE INDEX event_subscriptions_expiry ON event_subscriptions (expires_at)`,
+    `CREATE INDEX web_login_failures_window ON web_login_failures (window_start)`,
+  ],
 ];
 
 export function migrate(sql: Sql): void {
