@@ -776,6 +776,49 @@ test("keeps unbroken project, task and document names inside the page", async ({
   await checkPage(page);
 });
 
+test("search within one task or project, refine and widen with the keyboard", async ({ page, site }, info) => {
+  const project = "Tides & currents";
+  const phrase = "drift + tide";
+  const create = async (name: string, title: string, document: string) => {
+    const { reference } = (await site.call("create_brain", { project: name, title })).body;
+    await site.call("create_document", { reference, title: document, markdown: "Measured " + phrase });
+  };
+  await create(project, "Northern coast", "Headland notes");
+  await create(project, "Southern coast", "Inlet notes");
+  await create("Offshore survey", "Deep water", "Buoy notes");
+  await page.goto(site.base + "/login");
+  await signIn(page);
+  await page.getByRole("link", { name: /Tides & currents/ }).press("Enter");
+  const local = page.getByRole("searchbox", { name: "Search this project" });
+  await local.fill("Northern");
+  await local.press("Enter");
+  await expect(page.getByRole("listitem")).toHaveCount(1);
+  await page.getByRole("link", { name: /Northern coast Task/ }).press("Enter");
+  await page.getByRole("link", { name: "Search this task" }).press("Enter");
+  const field = page.getByRole("searchbox", { name: "Search this task" });
+  await field.fill("mistyped");
+  await field.press("Enter");
+  await expect(page.getByText(/No matches/)).toBeVisible();
+  await field.fill(phrase);
+  await field.press("Enter");
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toContainText("Northern coast");
+  await expect(page.getByRole("listitem")).toHaveCount(1);
+  await expect(page.locator("mark")).toHaveText(phrase);
+  await checkPage(page);
+  await page.screenshot({ path: info.outputPath("task-search.png"), fullPage: true });
+  await page.getByRole("link", { name: "Search this project" }).press("Enter");
+  await expect(local).toHaveValue(phrase);
+  await expect(page.getByRole("listitem")).toHaveCount(2);
+  await expect(page.getByText("Buoy notes")).toHaveCount(0);
+  await checkPage(page);
+  await page.getByRole("link", { name: "Search all projects" }).press("Enter");
+  await expect(page.getByRole("searchbox")).toHaveValue(phrase);
+  await expect(page.getByRole("listitem")).toHaveCount(3);
+  await page.getByRole("link", { name: /Buoy notes Document/ }).press("Enter");
+  await expect(page.getByRole("article")).toHaveText("Measured " + phrase);
+  await checkPage(page);
+});
+
 test("search by phrase and reference from the keyboard", async ({ page, site }, info) => {
   const { reference } = (await site.call("create_brain", {
     project: "Coastal survey", title: "Spring tides", description: "Check the tidal range before the next survey.",

@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "search-one-project-or-task",
+    type: "new",
+    title: "Search one project or task",
+    text: "Use the search box in a project or choose Search this task beside Documents. If you need to look further, search the whole project or all your projects with the same phrase.",
+  },
+  {
+    date: "2026-12-20",
     id: "grant-less-access",
     type: "new",
     title: "Choose how much access to give an agent",

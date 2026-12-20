@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { setLogSink } from "../src/core/log.js";
 import { BASE, OWNER, testInstance } from "./helpers.js";
 
@@ -19,6 +19,97 @@ async function fixture() {
 }
 
 describe("website search", () => {
+  it("searches a project or one task and widens deliberately with the same phrase", async () => {
+    const { get, store, actor, reference, token, path } = await fixture();
+    const sibling = store.createBrain(actor, { project: token, title: "Second survey" });
+    const outside = store.createBrain(actor, { project: "Separate", title: "Unrelated" });
+    const phrase = "A&B + 50%";
+    for (const [ref, title] of [[reference, "Inside"], [sibling.reference, "Nearby"], [outside.reference, "Elsewhere"]] as const) {
+      store.createDocument(actor, ref, { title, markdown: phrase });
+    }
+    const q = encodeURIComponent(phrase);
+    const index = store.getIndex(actor.userId, reference);
+    const list = vi.spyOn(store, "projectWithBrains");
+    const read = vi.spyOn(store, "getIndex");
+    const inProject = await (await get("/search?q=" + q + "&project=" + token)).text();
+    expect(inProject).toContain("Inside");
+    expect(inProject).toContain("Nearby");
+    expect(inProject).not.toContain("Elsewhere");
+    expect(inProject).toContain(`name="project" value="${token}"`);
+    expect(inProject).toContain(`href="/search?q=${q}">Search all projects`);
+    const inTask = await (await get("/search?reference=" + reference + "&q=" + q)).text();
+    expect(inTask).toContain("Inside");
+    expect(inTask).not.toMatch(/Nearby|Elsewhere/);
+    expect(inTask).toContain(`name="reference" value="${reference}"`);
+    expect(inTask).toContain(`href="/search?q=${q}&amp;project=${token}">Search this project`);
+    expect(inTask).toContain(`href="${path}"`);
+    expect(inTask).toContain(`href="/projects/${token}"`);
+    expect(read).not.toHaveBeenCalled();
+    expect(list).not.toHaveBeenCalled();
+    expect(store.getIndex(actor.userId, reference)).toEqual(index);
+    expect(await (await get("/projects/" + token)).text()).toContain(`name="project" value="${token}"`);
+    expect(await (await get(path)).text()).toContain(`href="/search?reference=${encodeURIComponent(reference)}"`);
+  });
+
+  it("keeps local pages full, canonicalises references and drops removed matches", async () => {
+    const { get, store, actor, token, reference } = await fixture();
+    const sibling = store.createBrain(actor, { project: token, title: "Nearby test" });
+    const other = store.createBrain(actor, { project: "Other project", title: "Different test" });
+    for (let n = 0; n < 21; n++) store.createDocument(actor, reference, { title: "Measurement " + n, markdown: "sample" });
+    const last = store.createDocument(actor, reference, { title: "Removable", markdown: "sample" });
+    store.createDocument(actor, sibling.reference, { title: "Sibling", markdown: "sample" });
+    store.createDocument(actor, other.reference, { title: "Outside", markdown: "sample" });
+    const legacy = "agentBrain:" + reference.split(".")[1];
+    store.deleteDocument(actor, reference, { id: last.document.id, baseRevision: 1 });
+    const view = async (scope: string, term: string) => (await get("/search?" + scope + "&q=" + encodeURIComponent(term))).text();
+    for (const [scope, retained, remaining] of [
+      ["reference=" + legacy, "reference=" + encodeURIComponent(reference), 1],
+      ["project=" + token, "project=" + token, 2],
+    ] as const) {
+      const first = await view(scope, "sample");
+      const next = /href="([^"]+)">Next</.exec(first)![1]!;
+      expect(next).toContain(retained);
+      const second = await (await get(next.replaceAll("&amp;", "&"))).text();
+      expect(first.match(/\/documents\//g)).toHaveLength(20);
+      expect(second.match(/\/documents\//g)).toHaveLength(remaining);
+      expect(second).toContain(retained + '">Previous');
+      expect(first + second).not.toMatch(/Outside|Removable/);
+      expect(await view(scope, other.reference)).toContain("No matches");
+      expect(await view(scope, legacy)).not.toContain("No matches");
+    }
+    expect(await view("reference=" + reference, sibling.reference)).toContain("No matches");
+    store.closeBrain(actor, reference, false);
+    const closed = await get("/search?reference=" + reference + "&q=sample");
+    expect(closed.status).toBe(410);
+    expect(closed.headers.get("cache-control")).toBe("no-store");
+    expect(await closed.text()).not.toMatch(/Measurement|Sibling|Outside/);
+    expect(await view("project=" + token, "sample")).not.toContain("Measurement");
+  });
+
+  it("rejects empty, repeated, mixed, foreign or missing locations without searching the account", async () => {
+    const { get, fetch, actor, store, project, token, reference } = await fixture();
+    const foreign = store.createBrain({ ...actor, userId: store.upsertUser("elsewhere@example.test", "unused") }, {
+      project: "Foreign name", title: "Private contents",
+    });
+    const search = vi.spyOn(store, "search");
+    for (const [scope, status] of [
+      ["project=", 400], ["reference=+", 400], ["project=" + token + "&project=" + token, 400],
+      ["project=" + token + "&q=", 400],
+      ["reference=" + reference + "&reference=", 400], ["reference=" + reference + "&project=" + token, 400],
+      ["project=" + project, 404], ["reference=not-a-reference", 404], ["project=" + "0".repeat(26), 404],
+      ["project=" + foreign.project.token, 403], ["reference=" + foreign.reference, 403],
+      ["reference=" + foreign.project.token + "." + reference.split(".")[1], 404],
+    ] as const) {
+      const res = await get("/search?q=tides&" + scope);
+      expect(res.status, scope).toBe(status);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.has("etag")).toBe(false);
+      expect(await res.text()).not.toMatch(/Spring tides|Foreign name|Private contents/);
+    }
+    expect(search).not.toHaveBeenCalled();
+    expect((await fetch(BASE + "/search?reference=" + reference + "&q=private")).headers.get("location")).toBe("/login?next=%2Fsearch");
+  });
+
   it("links to matching projects, tasks and the current document, with context around a literal match", async () => {
     const { actor, store, reference, search, get, path, token } = await fixture();
     const { document } = store.createDocument(actor, reference, {
@@ -140,10 +231,11 @@ describe("website search", () => {
     const previous = setLogSink((e) => logs.push(e));
     try {
       const t = testInstance({}, { accessLog: true });
-      const res = await t.fetch(BASE + "/search?q=personal-phrase");
+      const res = await t.fetch(BASE + "/search?q=personal-phrase&project=private-location");
       expect(res.status).toBe(303);
       expect(res.headers.get("location")).toBe("/login?next=%2Fsearch");
       expect(JSON.stringify(logs)).not.toContain("personal-phrase");
+      expect(JSON.stringify(logs)).not.toContain("private-location");
     } finally {
       setLogSink(previous);
     }
