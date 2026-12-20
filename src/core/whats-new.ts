@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "project-name-lookup",
+    type: "improved",
+    title: "Find a project from part of its name",
+    text: "Ask your agent to find a project by name, even if it has no open tasks. Agents can use list_projects to search the names they have access to and read the results a page at a time.",
+  },
+  {
+    date: "2026-12-20",
     id: "related-document-edits",
     type: "new",
     title: "Keep related documents in step",

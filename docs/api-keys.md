@@ -81,6 +81,8 @@ With Anthropic's MCP connector, set `authorization_token` on the server entry in
 }
 ```
 
+Use [`list_projects`](best-practices.md#finding-a-project) with `query` or `limit` for a smaller result. Both the name search and each subsequent page use the key’s current project permissions.
+
 Every tool works with a key except `close_brain`, including `read_guide`, `list_projects`, `open_project`, `list_brains`, `create_brain`, `read_index`, `read_documents`, `create_document`, `patch_document`, `patch_documents`, `replace_document`, `upload_image` and the request tools (`create_request`, `list_requests`, `read_requests`, `update_request`). A key limited to some projects only sees requests in those projects.
 
 Read-only keys can use [`search_brains`](best-practices.md#finding-a-task-by-phrase). The server applies project limits before ranking or paging matches in every category. Looking up a task outside the key’s projects by its reference returns no hits. An explicit `project` or `reference` filter outside the key’s allowed projects gets HTTP 403.

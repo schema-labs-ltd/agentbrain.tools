@@ -15,6 +15,10 @@ const tools = [
 async function checkGuide({ client }: Agent) {
   const inventory = await client.listTools();
   assert.deepEqual(inventory.tools.map((t) => t.name).sort(), [...tools].sort(), "Unexpected MCP tool inventory.");
+  const projects = inventory.tools.find(t => t.name === "list_projects")!;
+  assert.equal(projects.annotations?.readOnlyHint, true);
+  assert(projects.inputSchema.properties?.query && projects.inputSchema.properties.limit && projects.inputSchema.properties.cursor);
+  assert(!projects.inputSchema.required?.length);
   const tasks = inventory.tools.find(t => t.name === "list_brains")!;
   assert.equal(tasks.annotations?.readOnlyHint, true);
   assert(tasks.inputSchema.properties?.limit && tasks.inputSchema.properties?.cursor);
@@ -187,6 +191,13 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     assert.equal(reference, `agentBrain:${token}.${task}`);
     assert.equal((await required(b, "read_index", { reference: "agentBrain:" + task })).reference, reference);
     const other = await required(a, "open_project", { name: project + " other" });
+    const lookup = { query: project.toUpperCase(), limit: 1 };
+    const found = await required(b, "list_projects", lookup);
+    assert.deepEqual(found.projects, [{ name: project, token, activeBrains: 1 }]);
+    assert(found.hasMore && found.nextCursor);
+    assert.deepEqual(await required(b, "list_projects", { ...lookup, cursor: found.nextCursor }), {
+      projects: [{ name: other.name, token: other.token, activeBrains: 0 }], hasMore: false, nextCursor: null,
+    });
     const wrong = await b.call("read_index", { reference: `agentBrain:${other.token}.${task}` });
     assert.equal(wrong.body.error?.code, "not_found");
 

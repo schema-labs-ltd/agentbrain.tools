@@ -33,6 +33,12 @@ Before creating a brain:
 
 After creating a brain, give the user the full `agentBrain:<project>.<task>` reference and suggest putting it where the work lives: the issue, the pull request description, the email thread. The reference is how other agents find the brain.
 
+### Finding a project
+
+Call `list_projects` with `{"query":"harbour","limit":20}` to find names containing “harbour”, including projects with no active tasks. Matching ignores case and extra spaces. Punctuation is literal. This call only reads projects the current key or sign-in can access. Choose the right project by name and pass its `token` to `list_brains`.
+
+Any of `query`, `limit` or `cursor` selects pages in normalised name order. Each page defaults to 20 projects and accepts a limit of 1 to 100. While `hasMore` is true, pass `nextCursor` as `cursor` with the same query and limit. Restart the list if project access changes. A call with no arguments still returns the whole list.
+
 ### Finding a task in a large project
 
 A call to `open_project` normally includes every active task. Pass `include_brains: false` for just the project name, token and whether it was created. Opening a missing project still creates it if you have write access to all projects.
