@@ -23,12 +23,14 @@ npm run build
 npm run dev         # local server on :8787; set OWNER_EMAIL and OWNER_PASSWORD (12+ characters)
 npm run canary      # anonymous checks against AGENTBRAIN_URL
 npm run smoke       # writes to AGENTBRAIN_URL; see docs/self-hosting.md
+docker build -t agentbrain:ci .
+npm run test:docker # Compose checks on 127.0.0.1:8787 with a disposable volume
 ```
 
 CI runs these checks on every PR:
 
 - **test:** typecheck, test and build.
-- **docker:** builds the image, checks `/healthz` and runs the anonymous checks and smoke test against the container.
+- **docker:** builds the image and checks its size, Compose configuration, `HEALTHCHECK`, `/healthz`, anonymous endpoints, smoke test, storage, restart and graceful shutdown.
 - **terraform:** `fmt` and `validate`, then plans production and refuses deletes or replacements.
 
 ## A merge is a production deploy

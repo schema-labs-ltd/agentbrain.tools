@@ -26,6 +26,8 @@ curl http://localhost:8787/healthz
 
 Data lives in the `agentbrain-data` volume (`/data/agentbrain.db`), so restarts and image upgrades keep brains and OAuth state. To upgrade, pull or rebuild the image and run `docker compose up -d` again; schema migrations run on start.
 
+Compose passes the limits above and `ACCESS_LOG` from `.env` to the server. Set `ACCESS_LOG=off` to disable request logging. Blank limits keep their defaults. Run `docker compose up -d` after changing settings so Compose recreates the container with the new values. The server checks the owner password before listening and exits if it is too short.
+
 Remote agents need HTTPS. Put the container behind a reverse proxy that terminates TLS (Caddy, Traefik or nginx), have it set `X-Real-IP` to the client address, and set `PUBLIC_URL` to that address.
 
 **Backups:** copy `/data/agentbrain.db` while the container is stopped, or use `sqlite3 agentbrain.db ".backup backup.db"`. A closed brain's content is deleted from the live database immediately but remains in older backups until they expire, so keep backup retention short.
@@ -43,6 +45,10 @@ Run `AGENTBRAIN_URL=https://brain.example.com npm run canary` to check a running
 The check reads the health and version, OAuth discovery documents, plain-text home page and sign-in page. It checks that `GET /mcp` advertises POST and that an anonymous POST receives the right authentication challenge. It never follows redirects, sends credentials or calls a tool. Each request has a ten-second timeout. A failure reports the route and exits non-zero.
 
 CI runs this check against the Docker image. Deploy runs it against https://agentbrain.tools after every rollout, even without an API key.
+
+### Testing the image locally
+
+With Docker Compose 2.24.4 or newer and port 8787 free, run `npm ci`, `docker build -t agentbrain:ci .` and `npm run test:docker`. This uses a separate Compose project, test credentials and a temporary volume. It checks configuration, the image's health check, the anonymous and write tests, document limits and data after a restart and a container replacement. The image budget is 350 MiB as reported by `docker image inspect`, allowing for base image updates. The test removes its volume when it finishes.
 
 ### Testing writes
 
