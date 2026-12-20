@@ -200,6 +200,9 @@ type RequestRow = {
 };
 
 type RequestListRow = Omit<RequestRow, "details" | "user_id" | "to_key">;
+type RequestSummaryRow = Omit<RequestListRow, "brain_id" | "feed_seq">;
+const REQUEST_SUMMARY_COLUMNS = `r.id, r.to_name, r.title, r.deliver_to, r.status, r.result, r.revision,
+  r.created_at, r.created_by, r.updated_at, r.updated_by`;
 
 export interface AgentRequestQuery {
   status?: RequestStatus | "all";
@@ -249,6 +252,8 @@ type DocRow = {
   updated_at: number;
   updated_by: string;
 };
+
+type DocSummaryRow = Pick<DocRow, "id" | "title" | "description" | "revision" | "bytes" | "updated_at">;
 
 export interface RevisionInfo {
   revision: number;
@@ -946,8 +951,7 @@ export class BrainStore {
       params.push(before);
     }
     const rows = this.sql.all<RequestListRow & { project_id: string; brain_title: string | null }>(
-      `SELECT r.id, r.brain_id, r.to_name, r.title, r.deliver_to, r.status, r.result, r.revision, r.feed_seq,
-              r.created_at, r.created_by, r.updated_at, r.updated_by, b.project_id, b.title AS brain_title
+      `SELECT ${REQUEST_SUMMARY_COLUMNS}, r.brain_id, r.feed_seq, b.project_id, b.title AS brain_title
        FROM requests r JOIN brains b ON b.id = r.brain_id
        WHERE ${where.join(" AND ")}
        ORDER BY r.feed_seq DESC LIMIT ?`,
@@ -1589,7 +1593,7 @@ export class BrainStore {
     return { request: this.requestDetail(brain, row), cursor: String(seq) };
   }
 
-  private requestSummary(r: RequestListRow, reference: string, brainTitle: string | null): RequestSummary {
+  private requestSummary(r: RequestSummaryRow, reference: string, brainTitle: string | null): RequestSummary {
     return {
       id: r.id,
       reference,
@@ -1613,7 +1617,11 @@ export class BrainStore {
 
   private activeRequests(brain: BrainRow): RequestSummary[] {
     return this.sql
-      .all<RequestRow>(`SELECT * FROM requests WHERE brain_id = ? AND status IN ('open', 'accepted') ORDER BY created_at, rowid`, brain.id)
+      .all<RequestSummaryRow>(
+        `SELECT ${REQUEST_SUMMARY_COLUMNS} FROM requests r
+         WHERE r.brain_id = ? AND r.status IN ('open', 'accepted') ORDER BY r.created_at, r.rowid`,
+        brain.id,
+      )
       .map((r) => this.requestSummary(r, formatReference(brain.project_id, brain.id), brain.title));
   }
 
@@ -1786,22 +1794,23 @@ export class BrainStore {
   }
 
   private index(row: BrainRow): BrainIndex {
-    const docs = this.sql.all<DocRow>(
-      `SELECT * FROM documents WHERE brain_id = ? AND deleted = 0 ORDER BY created_at, rowid`,
+    const docs = this.sql.all<DocSummaryRow>(
+      `SELECT id, title, description, revision, bytes, updated_at
+       FROM documents WHERE brain_id = ? AND deleted = 0 ORDER BY created_at, rowid`,
       row.id,
     );
-    const usage = this.usage(row.id);
-    const images = this.imageUsage(row.id);
+    const images = this.liveImages(row.id);
     return {
       ...this.summary(row),
       cursor: String(row.last_seq),
       documents: docs.map(docSummary),
-      images: this.liveImages(row.id).map((r) => this.imageSummary(r)),
+      images: images.map((r) => this.imageSummary(r)),
       requests: this.activeRequests(row),
       usage: {
-        ...usage,
-        images: images.images,
-        imageBytes: images.bytes,
+        documents: docs.length,
+        bytes: docs.reduce((sum, doc) => sum + doc.bytes, 0),
+        images: images.length,
+        imageBytes: images.reduce((sum, image) => sum + image.bytes, 0),
         limits: {
           documentBytes: this.limits.documentBytes,
           brainDocuments: this.limits.brainDocuments,
@@ -1967,7 +1976,7 @@ function toImageSummary(r: ImageRow, url: string): ImageSummary {
   };
 }
 
-function docSummary(d: DocRow): DocumentSummary {
+function docSummary(d: DocSummaryRow): DocumentSummary {
   return { id: d.id, title: d.title, description: d.description, revision: d.revision, bytes: d.bytes, updatedAt: iso(d.updated_at) };
 }
 
