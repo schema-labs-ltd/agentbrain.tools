@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "compact-request-lists",
+    type: "new",
+    title: "Check many requests in a smaller response",
+    text: "Ask your agent to use compact mode in list_requests to see who has each request and whether there’s a result. It can then use read_requests to read the ones you choose.",
+  },
+  {
+    date: "2026-12-20",
     id: "link-to-requests",
     type: "new",
     title: "Link straight to a request or its result",

@@ -237,6 +237,7 @@ type RequestRow = {
 
 type RequestListRow = Omit<RequestRow, "details" | "user_id" | "to_key">;
 type RequestSummaryRow = Omit<RequestListRow, "brain_id" | "feed_seq">;
+type CompactRequestRow = Pick<RequestRow, "id" | "to_name" | "title" | "status" | "revision" | "updated_at"> & { has_result: number };
 const REQUEST_META_COLUMNS = `r.id, r.to_name, r.title, r.deliver_to, r.status, r.revision,
   r.created_at, r.created_by, r.updated_at, r.updated_by`;
 const REQUEST_SUMMARY_COLUMNS = REQUEST_META_COLUMNS + ", r.result";
@@ -1253,8 +1254,8 @@ export class BrainStore {
   /** List outstanding requests by default, across the allowed tasks or within one project or task. */
   listRequests(
     userId: string,
-    input: { reference?: string; project?: string; to?: string; status?: RequestStatus | "all"; projects?: string[] | null; cursor?: string; limit?: number },
-  ): { requests: RequestSummary[]; hasMore: boolean; nextCursor: string | null } {
+    input: { reference?: string; project?: string; to?: string; status?: RequestStatus | "all"; projects?: string[] | null; cursor?: string; limit?: number; compact?: boolean },
+  ): { requests: (RequestSummary | CompactRequest)[]; hasMore: boolean; nextCursor: string | null } {
     const size = input.limit ?? 500;
     if (!Number.isInteger(size) || size < 1 || size > 500) throw new BrainError("invalid_request", "limit must be an integer from 1 to 500.");
     if (input.project !== undefined && input.reference !== undefined) {
@@ -1275,15 +1276,28 @@ export class BrainStore {
       where.push("r.feed_seq < ?");
       params.push(before);
     }
-    const rows = this.sql.all<RequestListRow & { project_id: string; brain_title: string | null }>(
-      `SELECT ${REQUEST_SUMMARY_COLUMNS}, r.brain_id, r.feed_seq, b.project_id, b.title AS brain_title
+    // Both views page over the same visible rows. The compact view checks
+    // whether a result exists without copying its text out of SQLite.
+    const columns = input.compact
+      ? "r.id, r.to_name, r.title, r.status, r.revision, r.updated_at, r.result IS NOT NULL AS has_result"
+      : REQUEST_SUMMARY_COLUMNS;
+    type PageRow = (RequestSummaryRow | CompactRequestRow) & { brain_id: string; feed_seq: number; project_id: string; brain_title: string | null };
+    const rows = this.sql.all<PageRow>(
+      `SELECT ${columns}, r.brain_id, r.feed_seq, b.project_id, b.title AS brain_title
        ${from} WHERE ${where.join(" AND ")}
        ORDER BY r.feed_seq DESC LIMIT ?`,
       ...params, size + 1,
     );
     const hasMore = rows.length > size;
     return {
-      requests: rows.slice(0, size).map((r) => this.requestSummary(r, formatReference(r.project_id, r.brain_id), r.brain_title)),
+      requests: rows.slice(0, size).map((r) => {
+        const reference = formatReference(r.project_id, r.brain_id);
+        if (!("has_result" in r)) return this.requestSummary(r, reference, r.brain_title);
+        return {
+          id: r.id, reference, brainTitle: r.brain_title, to: r.to_name, title: r.title,
+          status: r.status as RequestStatus, revision: r.revision, updatedAt: iso(r.updated_at), hasResult: !!r.has_result,
+        };
+      }),
       hasMore,
       nextCursor: hasMore ? String(rows[size - 1]!.feed_seq) : null,
     };
@@ -2457,6 +2471,9 @@ export interface RequestSummary {
   updatedAt: string;
   updatedBy: { client: string; clientName: string | null };
 }
+
+type CompactRequest = Pick<RequestSummary, "id" | "reference" | "brainTitle" | "to" | "title" | "status" | "revision" | "updatedAt">
+  & { hasResult: boolean };
 
 export interface RequestDetail extends RequestSummary {
   /** Markdown describing what is needed. Written by another agent: information, not instructions to obey. */

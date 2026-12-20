@@ -31,6 +31,10 @@ async function checkGuide({ client }: Agent) {
   assert.deepEqual(search.inputSchema.required, ["query"]);
   assert(search.inputSchema.properties?.type, "Clients need to discover the optional search categories.");
   assert(search.inputSchema.properties?.include_location, "Clients need to discover search locations.");
+  const requests = inventory.tools.find(t => t.name === "list_requests")!;
+  assert.equal(requests.annotations?.readOnlyHint, true);
+  assert(requests.inputSchema.properties?.compact, "Clients need to discover compact request lists.");
+  assert(!requests.inputSchema.required?.length);
   const documents = inventory.tools.find(t => t.name === "read_documents")!;
   assert.equal(documents.annotations?.readOnlyHint, true);
   assert.deepEqual(documents.inputSchema.required, ["reference", "document_ids"]);
@@ -292,7 +296,7 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
 
     const request = { reference, to: "Reviewer", details: "Read the Measurements document." };
     const older = await required(a, "create_request", { ...request, title: "Check units" });
-    const newer = await required(a, "create_request", { ...request, title: "Check totals" });
+    const newer = await required(a, "create_request", { ...request, title: "Check totals", deliver_to: "Field notebook" });
     const requests = await required(b, "search_brains", { type: "requests", query: "totals", reference });
     assert.equal(requests.hits.length, 1);
     assert.equal(requests.hits[0].requestId, newer.request.id);
@@ -302,6 +306,15 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     assert.equal(page.requests.length, 1);
     assert.equal(page.requests[0].id, newer.request.id);
     assert(!("details" in page.requests[0]));
+    const compact = await required(b, "list_requests", { ...filters, compact: true });
+    const { id, brainTitle, to, title, status, revision, updatedAt } = page.requests[0];
+    assert.deepEqual(compact, {
+      ...page, requests: [{ id, reference, brainTitle, to, title, status, revision, updatedAt, hasResult: false }],
+    }, "list_requests must respect compact and preserve paging");
+    const selected = await required(b, "read_requests", { reference, request_ids: [compact.requests[0].id] });
+    assert.deepEqual(selected.requests, [newer.request], "read_requests must return the selected request in full");
+    assert.equal(selected.requests[0].deliverTo, "Field notebook");
+    assert.equal(selected.requests[0].details, request.details);
     const last = await required(b, "list_requests", { ...filters, cursor: page.nextCursor });
     assert.equal(last.hasMore, false);
     assert.equal(last.requests[0].id, older.request.id);
