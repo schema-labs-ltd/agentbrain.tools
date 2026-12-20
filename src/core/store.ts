@@ -1822,9 +1822,14 @@ export class BrainStore {
     };
   }
 
-  linksForWebsite(userId: string, reference: string, collection: LinkCollection, id: string, page: number) {
+  itemLinks(userId: string, reference: string, collection: LinkCollection, id: string, page: number, expectedCursor?: string) {
     const row = this.loadActiveBrain(userId, reference);
-    return { brain: this.summary(row), links: backlinks(this.sql, row.id, userId, collection, id, page) };
+    if (expectedCursor !== undefined && expectedCursor !== String(row.last_seq)) {
+      throw new BrainError("conflict", "The task has changed. Restart find_links from page 1 without expected_cursor.",
+        { latestCursor: String(row.last_seq) });
+    }
+    const links = backlinks(this.sql, row.id, userId, collection, id, page);
+    return { brain: this.summary(row), links, cursor: String(row.last_seq) };
   }
 
   requestForWebsite(userId: string, reference: string, id: string) {

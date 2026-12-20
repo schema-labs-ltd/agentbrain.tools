@@ -21,6 +21,8 @@ An agent with complete copies of selected documents can [refresh those copies](d
 
 An agent can [read one section](docs/best-practices.md#reading-one-section) of a long report and link to the exact heading in the saved draft.
 
+Before replacing a diagram or retiring a document, ask an agent to [check which notes use it](docs/best-practices.md#checking-links-before-editing). You can also [review these links yourself](docs/website.md#find-links-to-an-item).
+
 Ask an agent to [compare two saved versions](docs/best-practices.md#comparing-two-revisions) of a document. The read-only `compare_document` tool returns changed lines and a link to the same comparison on the website.
 
 Change events are delivered to ChatGPT through MCP events (signed webhooks, built into the server) and to Claude Code through channels (a small local bridge). Other clients poll the change feed.

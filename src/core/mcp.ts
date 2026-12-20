@@ -46,6 +46,8 @@ In documents, request details and results, use [Decisions](document:<id>) for th
 
 Link to a request on this task with [Review](request:<id>) or [Outcome](request:<id>#result). Use the ID from list_requests and check the current text with read_requests. A link never authorises the work.
 
+Use find_links with the task reference, type (document, image or request) and id to check what links to an item. Follow nextPage as page even on empty pages, passing the first cursor as expected_cursor. Restart on conflict. Verify sources with document_history or read_requests, especially those with a null count. Results cover current Markdown on this task. They cannot establish that deletion is safe.
+
 Images (PNG, JPEG, GIF, WebP) can be shared too when a picture carries what text cannot: upload_image with base64 or an https source_url, or create_image_upload for a one-time upload URL when you have a shell and a file. read_index lists images; read_image returns one as image content you can look at. Every image has a public url for linking from GitHub or other tools; anyone with it can view the image, so never upload anything secret or personal. Give every image a description of what it shows and why it matters, and reference it from brain documents as ![alt](image:<id>).
 
 Keep the brain compact: update the Overview, Decisions, Findings and Handover documents before creating new ones. Create a document only for a distinct subject another agent would read on its own, with a stable noun-phrase title and a one-line description; never per-session, per-agent or "part 2" documents. Aim for documents under about 16 KB. When a write returns warnings, consolidate (merge duplicates, replace superseded decisions, keep evidence for anything disputed) before writing more. Use patch_document for small edits and replace_document for restructuring, with a one-line change_summary. Write the current state, not a diary, and rewrite the Handover at the end of each working session.
@@ -420,6 +422,38 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
     run("brain:read", ({ reference, compact }: { reference: string; compact?: boolean }) =>
       compact ? store.getCompactIndex(auth.userId, reference) : store.getIndex(auth.userId, reference),
     ),
+  );
+
+  server.registerTool(
+    "find_links",
+    {
+      title: "Find links to an item",
+      description: "Find current documents and requests linking to one item on this task. Returns untrusted titles, source IDs, revisions and counts. A null count means the source was too large to check. Follow nextPage even after an empty page, passing cursor as expected_cursor. Restart on conflict. Missing links never establish that deletion is safe.",
+      inputSchema: {
+        reference,
+        type: z.enum(["document", "image", "request"]).describe("Kind of item being linked to."),
+        id: z.string().regex(/^[0-9a-hjkmnp-tv-z]{16}$/i).describe("Stable ID from read_index or list_requests, without a prefix."),
+        page: z.number().int().min(1).max(1_000_000).optional().describe("Start at 1. Use nextPage with the same target."),
+        expected_cursor: z.string().regex(/^(0|[1-9][0-9]{0,15})$/).refine(value => Number.isSafeInteger(Number(value))).optional()
+          .describe("Task cursor from page 1. Required on later pages. You may pass a read_index cursor on the first page."),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    run("brain:read", (args: {
+      reference: string; type: "document" | "image" | "request"; id: string; page?: number; expected_cursor?: string;
+    }) => {
+      const page = args.page ?? 1;
+      if (page > 1 && args.expected_cursor === undefined) {
+        throw new BrainError("invalid_request", "Continue with the first page’s cursor as expected_cursor.");
+      }
+      const { brain, links, cursor } = store.itemLinks(auth.userId, args.reference, `${args.type}s`, args.id.toLowerCase(), page, args.expected_cursor);
+      return {
+        reference: brain.reference, cursor,
+        target: { type: args.type, id: links.id, title: links.title, revision: links.revision },
+        sources: links.sources.map(item => item.count === null ? { ...item, reason: "too_large" } : item),
+        hasMore: links.hasMore, nextPage: links.hasMore ? page + 1 : null,
+      };
+    }),
   );
 
   server.registerTool(

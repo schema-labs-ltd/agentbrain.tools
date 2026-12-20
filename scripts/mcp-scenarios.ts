@@ -6,7 +6,7 @@ import { connect, temporarySignIn, withCleanup, type Owner, type Target } from "
 type Agent = Awaited<ReturnType<typeof connect>>;
 
 const tools = [
-  "read_guide", "open_project", "list_projects", "list_brains", "search_brains", "create_brain", "read_index", "update_brain",
+  "read_guide", "open_project", "list_projects", "list_brains", "search_brains", "find_links", "create_brain", "read_index", "update_brain",
   "read_documents", "create_document", "replace_document", "patch_document", "patch_documents", "rename_document", "delete_document",
   "document_history", "document_outline", "compare_document", "restore_document", "list_activity", "get_changes", "upload_image", "create_image_upload", "read_image", "update_image", "rotate_image_url", "delete_image",
   "create_request", "list_requests", "read_requests", "update_request", "close_brain",
@@ -56,6 +56,10 @@ async function checkGuide({ client }: Agent) {
   assert.equal(outline.annotations?.readOnlyHint, true);
   assert.deepEqual(outline.inputSchema.required, ["reference", "document_id", "revision"]);
   assert(outline.inputSchema.properties?.page);
+  const links = inventory.tools.find(t => t.name === "find_links")!;
+  assert.equal(links.annotations?.readOnlyHint, true);
+  assert.deepEqual(links.inputSchema.required, ["reference", "type", "id"]);
+  assert(links.inputSchema.properties?.page && links.inputSchema.properties.expected_cursor);
   const compare = inventory.tools.find(t => t.name === "compare_document")!;
   assert.equal(compare.annotations?.readOnlyHint, true);
   assert.deepEqual(compare.inputSchema.required, ["reference", "document_id", "from_revision", "to_revision"]);
@@ -330,9 +334,18 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
       assert.equal(response.status, status, "rotate_image_url must replace the public link");
     }
 
-    const request = { reference, to: "Reviewer", details: "Read the Measurements document." };
+    const request = { reference, to: "Reviewer", details: `Read [Measurements](document:${document_id}).` };
     const older = await required(a, "create_request", { ...request, title: "Check units" });
     const newer = await required(a, "create_request", { ...request, title: "Check totals", deliver_to: "Field notebook" });
+    const incoming = await required(b, "find_links", { reference, type: "document", id: document_id, expected_cursor: newer.cursor });
+    assert.equal(incoming.cursor, newer.cursor);
+    assert.equal(incoming.hasMore, false);
+    assert.deepEqual(incoming.sources.map((s: { id: string }) => s.id).sort(), [older.request.id, newer.request.id].sort());
+    for (const source of incoming.sources) {
+      assert.equal(source.field, "details");
+      assert.equal(source.count, 1);
+      assert(!("details" in source));
+    }
     const requests = await required(b, "search_brains", { type: "requests", query: "totals", reference });
     assert.equal(requests.hits.length, 1);
     assert.equal(requests.hits[0].requestId, newer.request.id);

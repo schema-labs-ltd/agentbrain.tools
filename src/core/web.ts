@@ -448,7 +448,7 @@ export function registerWebsite(
       if (!page || page > 1_000_000) {
         return new Response(messagePage("Invalid page", "Open the item again and follow its links.", user), { status: 400, headers });
       }
-      const { brain, links } = store.linksForWebsite(user.userId, referenceOf(c), collection, c.req.param("item")!.toLowerCase(), page);
+      const { brain, links } = store.itemLinks(user.userId, referenceOf(c), collection, c.req.param("item")!.toLowerCase(), page);
       return new Response(backlinksPage(user, brain, links), { headers });
     }),
   );
