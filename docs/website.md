@@ -49,8 +49,9 @@ Use **Previous** and **Next** above or below the list. The range shows where you
 
 ## Recent activity
 
-Choose **Recent activity** on **Projects** to see what your agents have changed across all your active tasks. The page shows up to 20 changes at a time, newest first. Each entry links to the project and task and shows the agent’s name when available and the time in UTC.
+Choose **Recent activity** on **Projects** to see what your agents have changed across all your active tasks. To focus on a single project, open it and choose **Project activity** beside **Tasks**. Both views show up to 20 changes at a time, newest first. Each entry links to its task and shows the agent’s name when available and the time in UTC. The account view also links to each project.
 
+- Use the project link above the timeline to return to its tasks. **Activity across all projects** keeps the selected type and starts again at the newest changes across your account.
 - Choose **Task details**, **Documents**, **Images** or **Requests** to narrow the list. Older and newer pages keep your filter. Select **Latest activity** on a later page to catch up.
 - Open a document link to see the saved revision. Choose **Compare revisions** to see what changed from the previous version. An image or request link takes you to its current details.
 - Each task has its own [activity limit](#task-activity). If a revision is no longer available, the timeline leaves out its title, summary and links. Closing a task removes it from the timeline.

@@ -547,7 +547,7 @@ ${end < total ? `<a rel="next" href="${href(status, number + 1)}">Next</a>` : ""
     `${crumbs([{ href: "/", label: "Projects" }, { label: project.name }])}<h1>${esc(project.name)}</h1>
 <div class="meta"><span>${plural(project.activeBrains, "active task")}</span>${project.closedBrains ? `<span>${project.closedBrains} closed</span>` : ""}<span>Created ${when(project.createdAt)}</span></div>
 ${searchForm("", { project })}
-<h2 class="section">Tasks</h2>
+<div class="compare-link"><h2 class="section">Tasks</h2><a class="btn" href="${esc(path)}/activity">Project activity</a></div>
 <nav class="filters" aria-label="Task status">${tabs}</nav>
 ${pages}${items}${pages}`,
     user,
@@ -730,8 +730,8 @@ const ACTIVITY_STYLE = FILTER_STYLE + `
 
 type TimelineItem = ActivityItem | AccountActivity["items"][number];
 
-function timeline(history: ActivityHistory | AccountActivity, query: ActivityQuery | AccountActivityQuery, task = ""): string {
-  const path = task + "/activity";
+function timeline(history: ActivityHistory | AccountActivity, query: ActivityQuery | AccountActivityQuery, parent = ""): string {
+  const path = parent + "/activity";
   const { items, older, newer } = history;
   const position = (e: TimelineItem) => "cursor" in e ? e.cursor : e.seq;
   const filters = { "": "All", brain: "Task details", document: "Documents", image: "Images", request: "Requests" };
@@ -740,15 +740,16 @@ function timeline(history: ActivityHistory | AccountActivity, query: ActivityQue
     return `<a href="${esc(href)}"${key === (query.type ?? "") ? ' aria-current="page"' : ""}>${label}</a>`;
   }).join("");
   const rows = items.map((e: TimelineItem) => {
-    const base = "reference" in e ? brainPath(e.reference) : task;
+    const base = "reference" in e ? brainPath(e.reference) : parent;
+    const project = "reference" in e && !parent
+      ? `<a href="/projects/${esc(e.projectToken)}"><bdi>${esc(e.projectName)}</bdi></a> / ` : "";
     const trail = "reference" in e
-      ? `<div class="trail"><a href="/projects/${esc(e.projectToken)}"><bdi>${esc(e.projectName)}</bdi></a> /
-<a href="${esc(base)}"><bdi>${esc(brainTitle({ title: e.brainTitle }))}</bdi></a></div>` : "";
+      ? `<div class="trail">${project}<a href="${esc(base)}"><bdi>${esc(brainTitle({ title: e.brainTitle }))}</bdi></a></div>` : "";
     const compare = e.comparable && e.documentId && e.revision && e.documentTitle
       ? `<a class="compare" href="${esc(`${base}/documents/${e.documentId}/compare?from=${e.revision - 1}&to=${e.revision}`)}"
 aria-label="Compare revisions ${e.revision - 1} and ${e.revision} of ${esc(e.documentTitle)}">Compare revisions</a>` : "";
     return `<li id="change-${esc(String(position(e)))}">${trail}
-<div class="meta"><bdi>${esc(e.clientName ?? "Unnamed client")}</bdi>${when(e.at)}${task ? `<span>#${e.seq}</span>` : ""}</div>
+<div class="meta"><bdi>${esc(e.clientName ?? "Unnamed client")}</bdi>${when(e.at)}${"reference" in e ? "" : `<span>#${e.seq}</span>`}</div>
 <div>${activityTitle(base, e)}</div>${e.summary ? `<p dir="auto">${esc(e.summary)}</p>` : ""}${compare}</li>`;
   }).join("");
   const link = (label: string, cursor?: string) => {
@@ -765,13 +766,20 @@ ${rows ? `<ol class="timeline" reversed>${rows}</ol>` : '<p class="empty">No mat
 ${pages ? `<nav class="pages" aria-label="Activity pages">${pages}</nav>` : ""}`;
 }
 
-export function accountActivityPage(user: SiteUser, history: AccountActivity, query: AccountActivityQuery): string {
+export function accountActivityPage(
+  user: SiteUser, history: AccountActivity, query: AccountActivityQuery, project?: BrainSummary["project"],
+): string {
+  const path = project ? "/projects/" + project.token : "";
+  const title = project ? "Project activity" : "Recent activity";
+  const trail = project ? [{ href: path, label: project.name }] : [];
+  const all = "/activity" + (query.type ? "?type=" + query.type : "");
   return page(
-    "Recent activity",
-    `${crumbs([{ href: "/", label: "Projects" }, { label: "Recent activity" }])}
-<h1>Recent activity</h1>
-<p class="lead">Changes to your active tasks across all projects, newest first. Each task keeps a limited history.</p>
-${timeline(history, query)}`,
+    project ? title + " · " + project.name : title,
+    `${crumbs([{ href: "/", label: "Projects" }, ...trail, { label: title }])}
+<h1>${title}</h1>
+<p class="lead">Changes to ${project ? "active tasks in this project" : "your active tasks across all projects"}, newest first. Each task keeps a limited history.</p>
+${project ? `<nav class="account-links widen" aria-label="Widen activity"><a href="${esc(all)}">Activity across all projects</a></nav>` : ""}
+${timeline(history, query, path)}`,
     user,
     { styles: ACTIVITY_STYLE },
   );

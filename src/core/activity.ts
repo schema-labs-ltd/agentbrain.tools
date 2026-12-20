@@ -51,21 +51,37 @@ export function taskActivityRows(sql: Sql, brainId: string, query: ActivityQuery
   return after ? rows.reverse() : rows;
 }
 
-// Merge ordered ranges of events_activity. The actor narrows the index lookup.
+// Small projects can read their own history directly. For larger ones, take
+// ordered ranges of events_activity, as for the whole account.
+type ProjectScope = { id: string; byTask: boolean };
+function projectScope(sql: Sql, userId: string, id: string): ProjectScope {
+  // Stop the probe after 1,001 keys even for a project with millions of
+  // changes. CROSS JOIN keeps the indexed lookup on each task's events.
+  const more = sql.all(
+    `SELECT 1 FROM brains b CROSS JOIN events e ON e.brain_id = b.id
+     WHERE b.user_id = ? AND b.project_id = ? AND b.status = 'active' LIMIT 1 OFFSET 1000`,
+    userId, id,
+  );
+  return { id, byTask: more.length === 0 };
+}
+
 // Only the owner of both the active task and its project may see the result.
-function accountWindow(sql: Sql, userId: string, query: AccountActivityQuery, limit: number): AccountRow[] {
+function accountWindow(sql: Sql, userId: string, query: AccountActivityQuery, limit: number, project?: ProjectScope): AccountRow[] {
   const { before, after, type } = query;
   const cursor = before ?? after;
   const direction = after ? "ASC" : "DESC";
   const types = type ? [type] : ACTIVITY_TYPES;
   const range = `SELECT e.created_at, e.brain_id, e.seq, b.title AS brain_title, b.project_id, p.name AS project_name
-    FROM events e
-    JOIN brains b ON b.id = e.brain_id AND b.user_id = ? AND b.status = 'active'
+    FROM brains b ${project?.byTask ? "CROSS " : ""}JOIN events e ON e.brain_id = b.id
     JOIN projects p ON p.id = b.project_id AND p.user_id = b.user_id
-    WHERE json_valid(e.actor) AND json_extract(e.actor, '$.user') = ?
-      AND substr(e.type, 1, instr(e.type, '.') - 1) = ?
+    WHERE b.user_id = ? AND b.status = 'active' ${project ? "AND b.project_id = ?" : ""}
+      AND json_valid(e.actor) AND json_extract(e.actor, '$.user') = ?
+      AND ${project?.byTask ? "e.type GLOB ?" : "substr(e.type, 1, instr(e.type, '.') - 1) = ?"}
       ${cursor ? `AND (e.created_at, e.brain_id, e.seq) ${after ? ">" : "<"} (?, ?, ?)` : ""}`;
-  const params = types.flatMap(kind => [userId, userId, kind, ...(cursor ? [cursor.created_at, cursor.brain_id, cursor.seq] : [])]);
+  const params = types.flatMap(kind => [
+    userId, ...(project ? [project.id] : []), userId, project?.byTask ? kind + ".*" : kind,
+    ...(cursor ? [cursor.created_at, cursor.brain_id, cursor.seq] : []),
+  ]);
   // Read revision and item metadata only for the selected page.
   return sql.all<AccountRow>(
     `WITH selected AS MATERIALIZED (
@@ -80,18 +96,19 @@ function accountWindow(sql: Sql, userId: string, query: AccountActivityQuery, li
   );
 }
 
-export function accountActivityRows(sql: Sql, userId: string, query: AccountActivityQuery) {
-  const rows = accountWindow(sql, userId, query, 21);
+export function accountActivityRows(sql: Sql, userId: string, query: AccountActivityQuery, projectId?: string) {
+  const project = projectId === undefined ? undefined : projectScope(sql, userId, projectId);
+  const rows = accountWindow(sql, userId, query, 21, project);
   let older = false, newer = false;
   if (query.after) {
     // The closest newer events are displayed newest first, with the extra row at the top.
     newer = rows.length > 20;
     if (newer) rows.shift();
-    older = !!rows.length && accountWindow(sql, userId, { type: query.type, before: rows.at(-1) }, 1).length > 0;
+    older = !!rows.length && accountWindow(sql, userId, { type: query.type, before: rows.at(-1) }, 1, project).length > 0;
   } else {
     older = rows.length > 20;
     if (older) rows.pop();
-    newer = !!query.before && !!rows.length && accountWindow(sql, userId, { type: query.type, after: rows[0] }, 1).length > 0;
+    newer = !!query.before && !!rows.length && accountWindow(sql, userId, { type: query.type, after: rows[0] }, 1, project).length > 0;
   }
   return { rows, older, newer };
 }
