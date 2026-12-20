@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { strFromU8, unzipSync } from "fflate";
 import { testPicture } from "../scripts/test-client.js";
 import { checkArchiveSize } from "../src/core/store.js";
-import { renderDocument, renderMarkdown, safeHref } from "../src/core/markdown.js";
+import { documentReference, renderDocument, renderMarkdown, safeHref } from "../src/core/markdown.js";
 import { hashPassword } from "../src/core/crypto.js";
 import { CLERK_SIGNIN_URL } from "../src/core/clerkui.js";
 import { setLogSink, type LogEntry } from "../src/core/log.js";
@@ -325,6 +325,73 @@ describe("website", () => {
     expect(await (await view(reference)).text()).toContain("This task was closed");
   });
 
+  it("links documents from a handover, a request and its result without fetching targets or changing the source", async () => {
+    const t = testInstance({ LIMIT_REVISIONS_PER_DOCUMENT: "3" });
+    const { actor, brain: { reference }, docId: id } = await seed(t);
+    const task = pathOf(reference);
+    const current = task + "/documents/" + id;
+    const latest = `[Latest](document:${id})`;
+    const pinned = `[Agreed](document:${id}?revision=2)`;
+    const markdown = latest + "\n\n" + pinned;
+    const handover = t.store.createDocument(actor, reference, { title: "Handover", markdown }).document.id;
+    const request = t.store.createRequest(actor, reference, { title: "Review", to: "Editor", details: latest }).request;
+    t.store.updateRequest(actor, reference, { id: request.id, baseRevision: 1, status: "done", result: pinned });
+    t.store.renameDocument(actor, reference, { id, baseRevision: 2, title: "Project overview" });
+    t.store.replaceDocument(actor, reference, { id, baseRevision: 3, markdown: "New evidence" });
+    const before = t.store.getIndex(actor.userId, reference);
+    const cookie = await session(t);
+    const get = (path: string) => t.fetch(BASE + path, { headers: { cookie } });
+    const source = task + "/documents/" + handover;
+    for (const path of [source, task, task + "/requests/" + request.id]) {
+      const reads = vi.spyOn(t.sql, "all");
+      const html = await (await get(path)).text();
+      const rows = reads.mock.results.flatMap(r => r.type === "return" ? r.value : []);
+      reads.mockRestore();
+      expect(html).toContain(`<a href="${current}">Latest</a>`);
+      expect(html).toContain(`<a href="${current}?revision=2">Agreed</a>`);
+      expect(JSON.stringify(rows)).not.toMatch(/New evidence|Second \*\*version/);
+    }
+    const download = await t.fetch(BASE + source + "/download?revision=1", { method: "POST", headers: { cookie, origin: BASE } });
+    expect(await download.text()).toBe(markdown);
+    const old = await (await get(current + "?revision=2")).text();
+    expect(old).toContain("Second **version**");
+    expect(old).toContain(`[Project overview](document:${id})`);
+    expect(old).toContain(`[Overview, revision 2](document:${id}?revision=2)`);
+    expect(await (await get(current)).text()).toContain("New evidence");
+    expect(t.store.getIndex(actor.userId, reference)).toEqual(before);
+    t.store.replaceDocument(actor, reference, { id, baseRevision: 4, markdown: "Final" });
+    expect((await get(current + "?revision=2")).status).toBe(404);
+    t.store.deleteDocument(actor, reference, { id, baseRevision: 5 });
+    expect((await get(current)).status).toBe(404);
+    t.store.closeBrain(actor, reference, false);
+    const closed = await (await get(source)).text();
+    expect(closed).toContain("This task was closed");
+    expect(closed).not.toContain(pinned);
+  });
+
+  it("keeps document references inside the current task and requires its owner's sign-in", async () => {
+    const t = testInstance();
+    const { actor, brain: { reference } } = await seed(t);
+    const userId = t.store.upsertUser("other@example.test", "unused");
+    const cookie = await session(t);
+    for (const author of [actor, { ...actor, userId }]) {
+      const other = t.store.createBrain(author, { project: "Other" });
+      const id = t.store.createDocument(author, other.reference, { title: "Original", markdown: "Other notes" }).document.id;
+      const doc = t.store.createDocument(actor, reference, { title: "Review", markdown: `[Notes](document:${id})` }).document;
+      const get = (path: string) => t.fetch(BASE + path, { headers: { cookie } });
+      const local = pathOf(reference) + "/documents/";
+      const remote = pathOf(other.reference) + "/documents/" + id;
+      const html = await (await get(local + doc.id)).text();
+      expect(html).toContain(`<a href="${local}${id}">Notes</a>`);
+      expect(html).not.toContain(remote);
+      expect((await get(local + id)).status).toBe(404);
+      expect((await get(remote)).status).toBe(author === actor ? 200 : 403);
+      const anon = await t.fetch(BASE + local + doc.id, { redirect: "manual" });
+      expect(anon.status).toBe(303);
+      expect(anon.headers.get("location")).toMatch(/^\/login/);
+    }
+  });
+
   it("reads just the selected Markdown body when opening an earlier document revision", async () => {
     const t = testInstance();
     const { actor, brain: { reference }, docId: id } = await seed(t);
@@ -474,7 +541,7 @@ describe("website", () => {
     const removedImage = t.store.createImage(actor, reference, { title: "Deleted image", data: tiny }).image;
     t.store.deleteImage(actor, reference, { id: removedImage.id, baseRevision: 1 });
     t.store.createImage(actor, reference, { title, data: tiny });
-    const body = `### Notes 🎋\r\n\r\n![view](image:${picture.id})\n`;
+    const body = `### Notes 🎋\r\n\r\n![view](image:${picture.id})\n[Overview](document:${docId})\n`;
     t.store.createDocument(actor, reference, { title, markdown: body });
     t.store.createDocument(actor, reference, { title, markdown: "Different" });
     const gone = t.store.createDocument(actor, reference, { title: "Deleted document", markdown: "Gone" });
@@ -517,6 +584,7 @@ describe("website", () => {
     expect(read(meta.requests[0].resultPath)).toBe("Looks good ✓");
     expect(read(meta.requests[1].path)).toBe("");
     const index = read("index.txt");
+    for (const doc of meta.documents) expect(index).toContain(`${doc.path}   document:${doc.id}   `);
     expect(index).toContain(`image:${picture.id}`);
     expect(index).toContain(meta.requests[0].resultPath);
     expect(index).not.toContain("\u202e");
@@ -1479,6 +1547,50 @@ describe("website caching", () => {
 });
 
 describe("markdown", () => {
+  it("resolves document links only inside task Markdown, including saved sections and reference definitions", () => {
+    const options = { documentBase: "/brains/p/b/documents" };
+    const id = "01abcdefghjkmnpq";
+    const doc = options.documentBase + "/" + id;
+    const target = "document:" + id;
+    expect(safeHref(target)).toBeNull();
+    expect(renderMarkdown(`[Notes](${target})`)).toBe("<p>Notes</p>\n");
+    const text = [
+      `[**Decisions**](${target.toUpperCase()} "Open")`, `[Route](${target}#h-route-2)`,
+      "[Draft][proof]", `[proof]: ${target}?revision=4#h-%E5%86%AC`,
+      "`[Code](" + target + ")`", `![Diagram](${target})`,
+    ].join("\n\n");
+    for (const html of [renderMarkdown(text, options), renderDocument(text, options).html]) {
+      expect(html).toContain(`<a href="${doc}" title="Open"><strong>Decisions</strong></a>`);
+      expect(html).toContain(`<a href="${doc}#h-route-2">Route</a>`);
+      expect(html).toContain(`<a href="${doc}?revision=4#h-冬">Draft</a>`);
+      expect(html).toContain(`<code>[Code](${target})</code>`);
+      expect(html.match(/<a /g)).toHaveLength(3);
+      expect(html).not.toContain("<img");
+    }
+    for (const invalid of [
+      "", id.slice(1), id + "1", "a".repeat(15) + "u", id + "/other", id + "?revision=0", id + "?revision=01",
+      id + "?revision=-1", id + "?revision=9007199254740992", id + "?revision=1&revision=2", id + "?other=1",
+      id + "#h-%GG", id + "#h-", id + "#h-%2F", id + "#elsewhere", id + "#h-plan?revision=1",
+    ]) {
+      expect(renderMarkdown(`[Read](document:${invalid})`, options), invalid).toBe("<p>Read</p>\n");
+    }
+  });
+
+  it("keeps a generated document label on one line with formatting and links as ordinary text", () => {
+    const id = "0123456789abcdef";
+    for (const title of ["[Notes](document:0123456789abcdef)", "~~[s](t)~~", "[]()[]"]) {
+      const link = documentReference(id, title);
+      expect(renderMarkdown(link, { documentBase: "/d" })).toBe(`<p><a href="/d/${id}">${title}</a></p>\n`);
+    }
+    const text = documentReference(id, "Survey ](https://example.test)\n[**2**] `x` ~~z~~ <draft> &amp; 🌱 \\");
+    expect(text).not.toContain("\n");
+    const html = renderMarkdown(text, { documentBase: "/documents" });
+    expect(html.match(/<a /g)).toHaveLength(1);
+    expect(html).toContain(`href="/documents/${id}"`);
+    expect(html).not.toMatch(/<strong>|<del>|<code>|<draft>/);
+    expect(html).toContain("[**2**] `x` ~~z~~ &lt;draft&gt; &amp;amp; 🌱 \\");
+  });
+
   it("escapes raw HTML and unsafe URLs", () => {
     const out = renderMarkdown(
       [

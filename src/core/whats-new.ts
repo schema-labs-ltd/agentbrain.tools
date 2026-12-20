@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "related-document-links",
+    type: "new",
+    title: "Link a handover to the decision behind it",
+    text: "Open Link to this document to copy a Markdown link for another document or request on the same task. Choose the latest version or cite the exact draft you reviewed while it’s still in the history.",
+  },
+  {
+    date: "2026-12-20",
     id: "project-name-lookup",
     type: "improved",
     title: "Find a project from part of its name",

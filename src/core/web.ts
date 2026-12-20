@@ -10,7 +10,7 @@ import { sha256Hex, verifyPassword } from "./crypto.js";
 import { extensionFor, imageHeaders } from "./images.js";
 import { BrainError } from "./errors.js";
 import { parseReference } from "./ids.js";
-import { renderDocument } from "./markdown.js";
+import { renderDocument, taskMarkdown } from "./markdown.js";
 import { SERVER_VERSION } from "./mcp.js";
 import type { OAuthService } from "./oauth.js";
 import { COMPARISON_BYTES, compareLines } from "./revisions.js";
@@ -489,8 +489,8 @@ export function registerWebsite(
       if (brain.status !== "active") return html(closedBrainPage(user, brain));
       if (!document) return html(messagePage("Not found", "That document does not exist or was deleted.", user), 404);
       if (values.length && !revision) return html(messagePage("Invalid revision", "Choose one revision number from the document history.", user), 400);
-      const imageBase = `/brains/${c.req.param("project")}/${c.req.param("brain")}/images`;
-      return html(documentPage(user, { brain, ...document, ...renderDocument(document.markdown, { imageBase }) }));
+      const options = taskMarkdown(`/brains/${c.req.param("project")}/${c.req.param("brain")}`);
+      return html(documentPage(user, { brain, ...document, ...renderDocument(document.markdown, options) }));
     }),
   );
 

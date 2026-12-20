@@ -104,6 +104,55 @@ test.describe("Project tasks without JavaScript", () => {
 test.describe("Document navigation without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 
+  test("copies document links and follows the latest text or a saved section by keyboard", async ({ page, site }, info) => {
+    const { call, base } = site;
+    const { reference } = (await call("create_brain", { project: "Expedition", title: "Tide survey" })).body;
+    const title = 'Landings [A] & <B> *north* 🌊';
+    const { document } = (await call("create_document", {
+      reference, title, markdown: "## Departure\n\nHigh tide at 11:15.",
+    })).body;
+    const doc = { reference, document_id: document.id };
+    await call("rename_document", { ...doc, title: "Harbour plan", base_revision: 1 });
+    await call("replace_document", { ...doc, markdown: "Meet at 12:30.", base_revision: 2 });
+    const docs = base + "/brains/" + reference.slice("agentBrain:".length).replace(".", "/") + "/documents/";
+    const url = docs + document.id;
+    await page.goto(url);
+    await signIn(page);
+    await page.getByRole("link", { name: "Revision 1", exact: true }).press("Enter");
+    await page.getByText("Link to this document", { exact: true }).press("Enter");
+    const copy = async (name: string) => {
+      const field = page.getByRole("textbox", { name, exact: true });
+      await page.keyboard.press("Tab");
+      await expect(field).toBeFocused();
+      await expect(field).not.toBeEditable();
+      await field.press("ControlOrMeta+a");
+      const value = await field.evaluate((e: HTMLTextAreaElement) => e.value.slice(e.selectionStart, e.selectionEnd));
+      expect(value).toBe(await field.inputValue());
+      return value;
+    };
+    const latest = await copy("Latest version");
+    const pinned = await copy("Revision 1 only");
+    expect(latest).toBe(`[Harbour plan](document:${document.id})`);
+    expect(pinned).toContain(`](document:${document.id}?revision=1)`);
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("document-links.png"), fullPage: true });
+    const { document: summary, cursor } = (await call("create_document", {
+      reference, title: "Handover", markdown: latest + "\n\n" + pinned.replace(/\)$/, "#h-departure)"),
+    })).body;
+    await page.goto(docs + summary.id);
+    const article = page.getByRole("article");
+    await article.getByRole("link", { name: "Harbour plan", exact: true }).press("Enter");
+    await expect(page).toHaveURL(url);
+    await expect(article).toHaveText("Meet at 12:30.");
+    await page.goBack();
+    await article.getByRole("link", { name: title + ", revision 1", exact: true }).press("Enter");
+    await expect(page).toHaveURL(url + "?revision=1#h-departure");
+    await expect(page.locator("#h-departure")).toBeFocused();
+    await expect(article).toContainText("High tide at 11:15.");
+    await checkPage(page);
+    expect((await call("read_index", { reference })).body.cursor).toBe(cursor);
+  });
+
   test("follows section links within a saved revision by keyboard", async ({ page, site }, info) => {
     const { reference } = (await site.call("create_brain", { project: "Expedition", title: "Fieldwork" })).body;
     const markdown = [

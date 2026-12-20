@@ -1696,6 +1696,7 @@ export class BrainStore {
       document: {
         ...shown,
         latestRevision: current.revision,
+        latestTitle: current.title,
         bytes: history.find(r => r.revision === shown.revision)?.bytes ?? byteLength(shown.markdown),
         updatedAt: iso(current.updated_at),
         updatedBy: parseActor(current.updated_by).clientName,
