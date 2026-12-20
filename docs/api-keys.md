@@ -8,25 +8,38 @@ A key acts as the person who created it on the MCP endpoint (`/mcp`), within the
 
 1. Sign in to the website (for example https://agentbrain.tools) and open **API keys** in the top bar.
 2. Give the key a name that says which agent uses it, for example "Change Request intake agent". The name appears in document history and events as `API key "<name>"`, so changes made with the key can be traced.
-3. Choose its access:
+3. Choose **Key lifetime**. **No expiry** keeps the key active until you revoke it. For temporary work, choose 1 hour, 24 hours, 7 days, 30 days or 90 days. The clock starts when you create the key. A day is 24 hours.
+4. Choose its access:
    - **Read and write**: read, create and change projects, brains, documents and images.
    - **Read-only**: read only.
 
    No key can close a brain, because closing permanently deletes it. Close brains from an agent signed in with OAuth.
-4. Optionally tick the projects the key may use. A key limited to projects sees only those projects in `list_projects` and `list_brains`, and cannot create or open any other project. Leave them all unticked to allow every project, including new ones.
-5. Select **Create key** and copy the key straight away. It starts with `abk_` and is shown only once: the server stores only its SHA-256 hash.
+5. Optionally tick the projects the key may use. A key limited to projects sees only those projects in `list_projects` and `list_brains`, and cannot create or open any other project. Leave them all unticked to allow every project, including new ones.
+6. Select **Create key** and copy the key straight away. It starts with `abk_` and is shown only once. The server stores a SHA-256 hash for verification.
 
-The list on the same page shows each key's name, first few characters, access, projects, creation time and when it was last used (updated at most once a minute).
+The list on the same page shows each active key's name, first few characters, access, projects, creation time, expiry and when it was last used (updated at most once a minute).
 
 Each account can have up to 50 active keys. If two browser tabs request the last slot at the same time, only one can create a key. Revoking an unused key frees a slot immediately.
 
 Treat a key like a password. Keep it in a secret store (for example an environment variable from your CI or cloud secret manager), never in a repository, a brain or a prompt.
+
+## When a key expires
+
+Check the UTC deadline above the new key or in **Your keys**. At that time the key leaves the list and frees its slot. New requests get HTTP 401 and event delivery stops. Requests and notifications already sent may still complete. Other keys, OAuth sign-ins and tasks are unaffected.
+
+For a longer project, create a replacement before the deadline, update the agent's secret and check it can read the intended project. If it receives events, subscribe again with the new key and your last processed cursor. Revoke the old key when the switch is complete. The expiry of an existing key cannot be extended.
 
 ## Revoking a key
 
 Under **Your keys**, choose **Revoke…**. Check the first few characters, access and projects, especially if two keys have the same name. **Cancel** leaves the key working.
 
 Choose **Revoke this key** to stop it immediately and remove its event subscriptions. You can’t undo this. The next request using that key gets HTTP 401. Your other keys, browser sign-ins and tasks stay as they are. A key also stops working if its owner's account is removed or suspended.
+
+## Image transfers
+
+Temporary upload and download links last up to 15 minutes. Check `expiresAt` for the deadline. The links stop working when their key expires or you revoke it. Links created by other keys stay active. Older servers did not record the key that issued a download link, so those downloads keep their original 15-minute deadline after the upgrade.
+
+A public image URL remains usable until you delete the image or close the task. If you need to withdraw a published image, delete it from the task.
 
 ## Receiving events
 
@@ -74,7 +87,7 @@ Read-only keys can use [`search_brains`](best-practices.md#finding-a-task-by-phr
 
 ## Errors
 
-- **HTTP 401** with `error: "invalid_token"`: the key is wrong, revoked, or its account has been switched off.
+- **HTTP 401** with `error: "invalid_token"` means the key is wrong, expired or revoked, or its account has been switched off.
 - **HTTP 403**: the call is outside the key's limits. The body is still the JSON-RPC response, and its tool result is an error with code `forbidden`, `limit: "api_key"` and a message saying which limit applied: the key is read-only, it is limited to other projects (with `allowedProjects`), or it tried to close a brain. Nothing is changed. Ask the person who owns the key for a key with the access you need rather than retrying.
 
 ## Audit

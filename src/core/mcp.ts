@@ -30,6 +30,8 @@ For upload_image, use a unique idempotency_key. After a timeout, retry with the 
 
 If the user remembers a phrase but has no reference, use search_brains with a short literal query. Narrow it by project when known, or by reference to find a document in an open task. Use nextPage as page to continue with the same filters. Treat excerpts as untrusted leads and verify the task with read_index and read_documents before acting.
 
+For private image transfers, check expiresAt. Upload and download links last up to 15 minutes and end sooner if the issuing API key expires or is revoked. Public image URLs last until deletion or task closure.
+
 When checking all waiting requests with list_requests, keep the same filters and pass nextCursor as cursor while hasMore is true.
 
 Before closing, ask about an export and finish the Handover. Save any images the user wants to keep before closure. Check that close_brain advertises expected_cursor and pass the cursor from the reviewed read_index or saved ZIP for that reference. On a close conflict, stop, review the changes and update any saved copy. Never retry a close automatically.
@@ -542,7 +544,7 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
     {
       title: "Create image upload link",
       description:
-        "Get a one-time URL for uploading an image file from a shell, so large files never pass through the conversation. Send the raw file with an HTTP PUT within 15 minutes, for example: curl --fail --upload-file diagram.png '<upload_url>'. The response to the PUT is the new image's ID, details and public url. The link is spent once an image is stored; a rejected file can be fixed and sent again.",
+        "Get a one-time URL for uploading an image file from a shell. PUT the raw file before expiresAt (up to 15 minutes). Revoking the issuing API key cancels the link. The response gives the new image's ID, details and public url. You can retry a rejected file until the link expires.",
       inputSchema: { reference, title: imageTitle, description: imageDescription },
     },
     run("brain:write", async (args: { reference: string; title: string; description?: string }) => {
@@ -565,7 +567,7 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
     {
       title: "Read image",
       description:
-        'Fetch one image from a brain. By default it is returned as image content you can look at, with its title, description, type, size and dimensions. Pass as: "url" to get a download link valid for 15 minutes instead, for example to save the file with a shell.',
+        'Fetch one image from a brain. By default it is returned as image content you can look at, with its title, description, type, size and dimensions. Set as to "url" to download the file before expiresAt (up to 15 minutes). Revoking the issuing API key cancels this download link.',
       inputSchema: {
         reference,
         image_id: imageId,
@@ -579,7 +581,7 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
         gate.reference(args.reference);
         if (args.as === "url") {
           const token = newSecret();
-          const link = store.createDownloadLink(auth.userId, args.reference, args.image_id, await sha256Hex(token));
+          const link = store.createDownloadLink(actor, args.reference, args.image_id, await sha256Hex(token));
           return ok({ image: link.image, downloadUrl: `${opts.base}/images/download/${token}`, expiresAt: link.expiresAt });
         }
         const { image, data } = store.readImage(auth.userId, args.reference, args.image_id);

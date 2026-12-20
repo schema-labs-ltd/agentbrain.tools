@@ -70,6 +70,8 @@ curl http://localhost:8787/healthz
 
 Data lives in the `agentbrain-data` volume (`/data/agentbrain.db`), so restarts and image upgrades keep brains and OAuth state. To upgrade, pull or rebuild the image and run `docker compose up -d` again; schema migrations run on start.
 
+Existing API keys keep their original lifetime. The [temporary key](api-keys.md#when-a-key-expires) migration adds an optional expiry. A server version from before that change cannot authenticate temporary keys, even if it still lists them. Upgrade again to use one that is still valid. The original deadline stays in effect.
+
 Compose passes the limits above and `ACCESS_LOG` from `.env` to the server. Set `ACCESS_LOG=off` to disable request logging. Blank limits keep their defaults. Run `docker compose up -d` after changing settings so Compose recreates the container with the new values. The server checks the owner password before listening and exits if it is too short.
 
 Remote agents need HTTPS. Put the container behind a reverse proxy that terminates TLS (Caddy, Traefik or nginx), have it set `X-Real-IP` to the client address, and set `PUBLIC_URL` to that address.

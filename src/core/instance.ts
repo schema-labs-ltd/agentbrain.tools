@@ -113,7 +113,7 @@ export function createInstance(
   }));
   const sessions = new WebSessionService(sql, now);
   const apiKeys = new ApiKeyService(sql, now);
-  const events = new EventService(sql, store, { accounts, apiKeys, base }, deps.fetch, now, deps.events);
+  const events = new EventService(sql, store, { accounts, base }, deps.fetch, now, deps.events);
   const app = createApp({ publicUrl: config.PUBLIC_URL, store, oauth, events, sessions, ready, afterMcpRequest: deps.afterMcpRequest, fetch: deps.fetch, accounts, apiKeys, accessLog: deps.accessLog });
   return { app, ready, store, oauth, events, accounts, apiKeys };
 }

@@ -269,6 +269,10 @@ const MIGRATIONS: string[][] = [
       value INTEGER NOT NULL
     )`,
   ],
+  [
+    // Keys created before this release have no automatic expiry.
+    `ALTER TABLE api_keys ADD COLUMN expires_at INTEGER`,
+  ],
 ];
 
 export function migrate(sql: Sql): void {

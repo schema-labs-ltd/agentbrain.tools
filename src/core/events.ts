@@ -1,6 +1,6 @@
 import { McpError } from "@modelcontextprotocol/sdk/types.js";
 import type { AccountService } from "./accounts.js";
-import { API_KEY_CLIENT_PREFIX, type ApiKeyService } from "./apikeys.js";
+import { API_KEY_CLIENT_PREFIX, keyAccess } from "./apikeys.js";
 import { sha256Hex, timingSafeEqual } from "./crypto.js";
 import { BrainError } from "./errors.js";
 import { formatReference, newOpaqueId } from "./ids.js";
@@ -249,7 +249,7 @@ export class EventService {
   constructor(
     private readonly sql: Sql,
     private readonly store: BrainStore,
-    private readonly access: { accounts: AccountService; apiKeys: ApiKeyService; base: string },
+    private readonly access: { accounts: AccountService; base: string },
     private readonly fetchFn: FetchFn = (input, init) => fetch(input, init),
     private readonly now: () => number = Date.now,
     options: EventOptions = {},
@@ -304,11 +304,14 @@ export class EventService {
       // Delivery and other renewals can finish during validation. Read the current state together,
       // keeping the original start position for events created while verifying a new subscription.
       const feed = this.feedFor(principal, name, args);
+      let keyDeadline: number | null = null;
       if (principal.clientId.startsWith(API_KEY_CLIENT_PREFIX)) {
         const keyId = principal.clientId.slice(API_KEY_CLIENT_PREFIX.length);
-        if (!this.access.apiKeys.permitsWebhook(principal.userId, keyId, feed.brainId ?? "")) {
+        const key = keyAccess(this.sql, principal.userId, keyId, feed.brainId ?? "", this.now());
+        if (!key) {
           throw eventError(EVENT_ERRORS.Forbidden, "This API key can no longer subscribe to changes.");
         }
+        keyDeadline = key.expiresAt;
       }
       const existing = this.checkCapacity(principal.userId, id);
       let deliveredSeq = Math.min(existing?.delivered_seq ?? start, feed.last);
@@ -318,7 +321,8 @@ export class EventService {
 
       const ttl = typeof params.ttlMs === "number" && params.ttlMs > 0 ? Math.min(Math.max(params.ttlMs, 60_000), this.opts.maxTtlMs) : params.ttlMs === null ? this.opts.maxTtlMs : this.opts.defaultTtlMs;
       const now = this.now();
-      const expiresAt = now + ttl;
+      const expiresAt = Math.min(now + ttl, keyDeadline ?? Infinity);
+      if (expiresAt <= now) throw eventError(EVENT_ERRORS.Forbidden, "This API key has expired.");
       // Rotation: when a refresh brings a new secret, sign with both until the next refresh.
       const previous = existing ? (JSON.parse(existing.secrets) as string[]) : [];
       const secrets = previous[0] && previous[0] !== secret ? [secret as string, previous[0]] : [secret as string];
@@ -798,6 +802,8 @@ export class EventService {
   }
 
   private checkCapacity(userId: string, id: string): SubRow | undefined {
+    // Expired subscriptions can still be present between delivery runs.
+    this.sql.run("DELETE FROM event_subscriptions WHERE user_id = ? AND expires_at <= ?", userId, this.now());
     const existing = one<SubRow>(this.sql, `SELECT * FROM event_subscriptions WHERE id = ?`, id);
     if (existing) return existing;
     const count = one<{ n: number }>(this.sql, `SELECT COUNT(*) AS n FROM event_subscriptions WHERE user_id = ?`, userId)!.n;
@@ -843,7 +849,7 @@ export class EventService {
     const now = this.now();
     if (sub.expires_at <= now) return false;
     if (sub.client_id.startsWith(API_KEY_CLIENT_PREFIX)) {
-      return this.access.apiKeys.permitsWebhook(sub.user_id, sub.client_id.slice(API_KEY_CLIENT_PREFIX.length), sub.brain_id);
+      return !!keyAccess(this.sql, sub.user_id, sub.client_id.slice(API_KEY_CLIENT_PREFIX.length), sub.brain_id, now);
     }
     return hasReadGrant(this.sql, sub.user_id, sub.client_id, this.access.base, now);
   }

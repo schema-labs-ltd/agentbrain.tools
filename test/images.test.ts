@@ -178,6 +178,80 @@ describe("image store", () => {
   });
 });
 
+describe("API key image links", () => {
+  async function fixture() {
+    let clock = Date.parse("2026-06-01T12:00:00Z");
+    const t = testInstance({}, { now: () => clock });
+    await t.ready();
+    const userId = t.store.findUserByEmail(OWNER.email)!.id;
+    const actor = { userId, clientId: "fixture" };
+    const { reference, project } = t.store.createBrain(actor, { project: "Sketches" });
+    const { image } = t.store.createImage(actor, reference, { title: "Pixel", data: PNG_1X1 });
+    if ("deleted" in image) throw new Error("Expected a live image for the transfer checks.");
+    const links = async (lifetime?: string) => {
+      const { key, summary } = await t.apiKeys.create(userId, { name: "Artist", access: "write", projects: [project.token], lifetime });
+      const { client, call } = await connect(t.fetch, key);
+      const download = await call("read_image", { reference, image_id: image.id, as: "url" });
+      const upload = await call("create_image_upload", { reference, title: "Draft" });
+      await client.close();
+      return { download: download.body, upload: upload.body, id: summary.id };
+    };
+    const put = (url: string) => t.fetch(url, { method: "PUT", body: PNG_1X1 });
+    return { ...t, userId, image, reference, links, put, advance: (ms: number) => (clock += ms) };
+  }
+
+  it("caps both links at the remaining key lifetime and checks the cutoff at upload", async () => {
+    const t = await fixture();
+    const { key } = await t.apiKeys.create(t.userId, { name: "Temporary", access: "write", lifetime: "1h" });
+    const { call, client } = await connect(t.fetch, key);
+    t.advance(3_599_000);
+    const reference = t.reference;
+    const upload = (await call("create_image_upload", { reference, title: "Draft" })).body;
+    const download = (await call("read_image", { reference, image_id: t.image.id, as: "url" })).body;
+    expect(download.expiresAt).toBe("2026-06-01T13:00:00.000Z");
+    expect(upload.expiresAt).toBe(download.expiresAt);
+    expect((await t.fetch(download.downloadUrl)).status).toBe(200);
+    t.advance(1000);
+    expect((await t.fetch(download.downloadUrl)).status).toBe(404);
+    expect((await t.put(upload.uploadUrl)).status).toBe(404);
+    expect(t.store.getIndex(t.userId, reference).images).toEqual([t.image]);
+    expect((await t.fetch(t.image.url)).status).toBe(200);
+    await client.close();
+  });
+
+  it("retires private links for just the revoked key and refuses a late creation", async () => {
+    const t = await fixture();
+    const ended = await t.links("1h");
+    const other = await t.links();
+    expect(ended.upload.expiresAt).toBe("2026-06-01T12:15:00.000Z");
+    expect(t.apiKeys.revoke(t.userId, ended.id)).toBe(true);
+    expect((await t.put(ended.upload.uploadUrl)).status).toBe(404);
+    expect((await t.fetch(ended.download.downloadUrl)).status).toBe(404);
+    const actor = { userId: t.userId, clientId: "apikey:" + ended.id };
+    expect(code(() => t.store.createUploadLink(actor, t.reference, "late", { title: "Late" }))).toBe("forbidden");
+    expect(code(() => t.store.createDownloadLink(actor, t.reference, t.image.id, "later"))).toBe("forbidden");
+    expect((await t.fetch(t.image.url)).status).toBe(200);
+    expect((await t.fetch(other.download.downloadUrl)).status).toBe(200);
+    expect((await t.put(other.upload.uploadUrl)).status).toBe(201);
+    expect((await t.put(other.upload.uploadUrl)).status).toBe(404);
+  });
+
+  it("preserves the scope of a read-only key while allowing image downloads", async () => {
+    const t = await fixture();
+    const token = t.store.getIndex(t.userId, t.reference).project.token;
+    const { summary } = await t.apiKeys.create(t.userId, { name: "Viewer", access: "read", projects: [token] });
+    const actor = { userId: t.userId, clientId: "apikey:" + summary.id };
+    expect(code(() => t.store.createUploadLink(actor, t.reference, "upload", { title: "Test" }))).toBe("forbidden");
+    t.store.createDownloadLink(actor, t.reference, t.image.id, "download");
+    expect(t.store.downloadWithLink("download").image).toEqual(t.image);
+    const owner = { userId: t.userId, clientId: "fixture" };
+    const other = t.store.createBrain(owner, { project: "Private" }).reference;
+    const image = t.store.createImage(owner, other, { title: "Hidden", data: PNG_1X1 }).image;
+    expect(code(() => t.store.createDownloadLink(actor, other, image.id, "hidden"))).toBe("forbidden");
+    expect(t.sql.all("SELECT kind FROM image_links")).toEqual([{ kind: "download" }]);
+  });
+});
+
 describe("images over MCP and HTTP", () => {
   async function agent(fetchDeps?: Parameters<typeof testInstance>[1]) {
     const t = testInstance({}, fetchDeps);

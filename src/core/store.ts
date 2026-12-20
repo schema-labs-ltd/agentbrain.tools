@@ -1,3 +1,4 @@
+import { API_KEY_CLIENT_PREFIX, keyAccess } from "./apikeys.js";
 import { BrainError } from "./errors.js";
 import { formatReference, newDocumentId, newOpaqueId, parseReference, type ParsedReference } from "./ids.js";
 import { detectImage, extensionFor, IMAGE_TYPES } from "./images.js";
@@ -728,7 +729,7 @@ export class BrainStore {
       const usage = this.imageUsage(brain.id);
       this.checkImageLimits(usage, 0, true);
       this.purgeLinks();
-      const expires = this.now() + IMAGE_LINK_TTL_MS;
+      const expires = this.transferExpiry(actor, brain.id, "upload");
       this.sql.run(
         `INSERT INTO image_links (token_hash, kind, user_id, brain_id, image_id, title, description, actor, expires_at) VALUES (?, 'upload', ?, ?, NULL, ?, ?, ?, ?)`,
         tokenHash,
@@ -761,19 +762,20 @@ export class BrainStore {
   }
 
   /** Record a download link for an existing image. Usable until it expires. */
-  createDownloadLink(userId: string, reference: string, id: string, tokenHash: string): { expiresAt: string; image: ImageSummary } {
+  createDownloadLink(actor: Actor, reference: string, id: string, tokenHash: string): { expiresAt: string; image: ImageSummary } {
     return this.sql.transaction(() => {
-      const brain = this.loadActiveBrain(userId, reference);
+      const brain = this.loadActiveBrain(actor.userId, reference);
       const row = this.findImage(brain.id, id);
       if (!row) throw new BrainError("not_found", `Image ${id} does not exist in this brain (it may have been deleted).`);
       this.purgeLinks();
-      const expires = this.now() + IMAGE_LINK_TTL_MS;
+      const expires = this.transferExpiry(actor, brain.id, "download");
       this.sql.run(
-        `INSERT INTO image_links (token_hash, kind, user_id, brain_id, image_id, title, description, actor, expires_at) VALUES (?, 'download', ?, ?, ?, NULL, NULL, '{}', ?)`,
+        `INSERT INTO image_links (token_hash, kind, user_id, brain_id, image_id, title, description, actor, expires_at) VALUES (?, 'download', ?, ?, ?, NULL, NULL, ?, ?)`,
         tokenHash,
-        userId,
+        actor.userId,
         brain.id,
         row.id,
+        actor.clientId.startsWith(API_KEY_CLIENT_PREFIX) ? JSON.stringify({ client: actor.clientId }) : "{}",
         expires,
       );
       return { expiresAt: iso(expires), image: this.imageSummary(row) };
@@ -1785,6 +1787,16 @@ export class BrainStore {
       warnings.push(`Brain holds ${usage.bytes} of ${limits.brainImageBytes} image bytes. Delete or compress images before adding more.`);
     }
     return warnings;
+  }
+
+  private transferExpiry(actor: Actor, brainId: string, kind: "upload" | "download"): number {
+    const now = this.now();
+    const expiry = now + IMAGE_LINK_TTL_MS;
+    if (!actor.clientId.startsWith(API_KEY_CLIENT_PREFIX)) return expiry;
+    // The key can expire or be revoked during token generation. Recheck inside the insert transaction.
+    const key = keyAccess(this.sql, actor.userId, actor.clientId.slice(API_KEY_CLIENT_PREFIX.length), brainId, now);
+    if (!key || (kind === "upload" && key.access !== "write")) throw new BrainError("forbidden", "This API key cannot issue that image link.");
+    return Math.min(expiry, key.expiresAt ?? Infinity);
   }
 
   private liveLink(tokenHash: string, kind: "upload" | "download"): { user_id: string; brain_id: string; image_id: string | null; title: string | null; description: string | null; actor: string } {

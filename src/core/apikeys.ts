@@ -6,12 +6,26 @@ import { one, type Sql } from "./sql.js";
 
 /** Every API key starts with this, so the MCP endpoint can tell keys from OAuth access tokens. */
 export const API_KEY_PREFIX = "abk_";
-/** Only this client identifier, never the bearer key, is persisted for webhook delivery. */
+/** Only this client identifier, never the bearer key, is used to attribute links and subscriptions. */
 export const API_KEY_CLIENT_PREFIX = "apikey:";
 export const MAX_KEYS_PER_USER = 50;
 const MAX_NAME_LENGTH = 100;
 /** last_used_at is written at most this often per key, to keep reads cheap. */
 const LAST_USED_RESOLUTION_MS = 60 * 1000;
+const LIVE_KEY = "revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)";
+
+export const KEY_LIFETIMES = [
+  { value: "never", label: "No expiry", hours: null },
+  { value: "1h", label: "1 hour", hours: 1 },
+  { value: "24h", label: "24 hours", hours: 24 },
+  { value: "7d", label: "7 days", hours: 7 * 24 },
+  { value: "30d", label: "30 days", hours: 30 * 24 },
+  { value: "90d", label: "90 days", hours: 90 * 24 },
+] as const;
+
+// Older servers look up the bare digest. A rollback must never give a temporary
+// credential permanent access. Keep its SHA-256 digest in a separate namespace.
+const TIMED_HASH_PREFIX = "timed:";
 
 export type KeyAccess = "read" | "write";
 
@@ -30,6 +44,7 @@ export interface ApiKeySummary {
   projects: { token: string; name: string }[] | null;
   createdAt: string;
   lastUsedAt: string | null;
+  expiresAt: string | null;
 }
 
 /** What a verified key may do. */
@@ -40,6 +55,7 @@ export interface ApiKeyPrincipal {
   access: KeyAccess;
   scopes: Scope[];
   projects: string[] | null;
+  expiresAt: number | null;
 }
 
 type KeyRow = {
@@ -52,10 +68,25 @@ type KeyRow = {
   created_at: number;
   last_used_at: number | null;
   revoked_at: number | null;
+  expires_at: number | null;
 };
 
+/** Recheck a key's grant when issuing a transfer link or delivering an event. */
+export function keyAccess(sql: Sql, userId: string, id: string, brainId: string, now: number) {
+  const row = one<{ access: KeyAccess; projects: string | null; project_id: string | null; expires_at: number | null }>(
+    sql,
+    `SELECT k.access, k.projects, k.expires_at, b.project_id FROM api_keys k
+     LEFT JOIN brains b ON b.id = ? AND b.user_id = k.user_id
+     WHERE k.id = ? AND k.user_id = ? AND ${LIVE_KEY}`,
+    brainId, id, userId, now,
+  );
+  if (!row || !ACCESS_SCOPES[row.access]?.includes("brain:read")) return undefined;
+  if (row.projects !== null && (!row.project_id || !(JSON.parse(row.projects) as string[]).includes(row.project_id))) return undefined;
+  return { access: row.access, expiresAt: row.expires_at };
+}
+
 /**
- * Long-lived API keys for agents that cannot complete an OAuth sign-in, such as
+ * API keys for agents that cannot complete an OAuth sign-in, such as
  * a server calling the Claude API with a static Authorization header. Only a
  * SHA-256 hash of each key is stored; the key itself is shown once, at creation.
  */
@@ -65,12 +96,14 @@ export class ApiKeyService {
     private readonly now: () => number = Date.now,
   ) {}
 
-  async create(userId: string, input: { name: string; access: KeyAccess; projects?: string[] }): Promise<{ key: string; summary: ApiKeySummary }> {
+  async create(userId: string, input: { name: string; access: KeyAccess; projects?: string[]; lifetime?: string }): Promise<{ key: string; summary: ApiKeySummary }> {
     const name = input.name.trim().replace(/\s+/g, " ");
     if (!name) throw new BrainError("invalid_request", "Give the key a name, for example the agent that will use it.");
     if (name.length > MAX_NAME_LENGTH) throw new BrainError("invalid_request", `Key names are limited to ${MAX_NAME_LENGTH} characters.`);
     const { access } = input;
     if (access !== "read" && access !== "write") throw new BrainError("invalid_request", "Choose read-only or read and write access.");
+    const lifetime = KEY_LIFETIMES.find((item) => item.value === (input.lifetime ?? "never"));
+    if (!lifetime) throw new BrainError("invalid_request", "Choose a valid key lifetime.");
     const projects = input.projects?.length ? [...new Set(input.projects)] : null;
     if (projects) {
       for (const token of projects) {
@@ -81,20 +114,25 @@ export class ApiKeyService {
     }
     const key = API_KEY_PREFIX + newSecret();
     const id = newOpaqueId();
+    const digest = await sha256Hex(key);
+    const now = this.now();
+    const expiresAt = lifetime.hours === null ? null : now + lifetime.hours * 3_600_000;
     // Check capacity in the insert itself. Other callers can take the last slot during hashing.
     const inserted = this.sql.run(
-      `INSERT INTO api_keys (id, user_id, name, key_hash, hint, access, projects, created_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?, ?
-       WHERE (SELECT COUNT(*) FROM api_keys WHERE user_id = ? AND revoked_at IS NULL) < ?`,
+      `INSERT INTO api_keys (id, user_id, name, key_hash, hint, access, projects, created_at, expires_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE (SELECT COUNT(*) FROM api_keys WHERE user_id = ? AND ${LIVE_KEY}) < ?`,
       id,
       userId,
       name,
-      await sha256Hex(key),
+      expiresAt === null ? digest : TIMED_HASH_PREFIX + digest,
       key.slice(0, API_KEY_PREFIX.length + 6),
       access,
       projects ? JSON.stringify(projects) : null,
-      this.now(),
+      now,
+      expiresAt,
       userId,
+      now,
       MAX_KEYS_PER_USER,
     );
     if (!inserted) throw new BrainError("limit_exceeded", `You can have up to ${MAX_KEYS_PER_USER} keys. Revoke one you no longer use first.`);
@@ -107,7 +145,7 @@ export class ApiKeyService {
       this.sql.all<{ id: string; name: string }>(`SELECT id, name FROM projects WHERE user_id = ?`, userId).map((p) => [p.id, p.name]),
     );
     return this.sql
-      .all<KeyRow>(`SELECT * FROM api_keys WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC`, userId)
+      .all<KeyRow>(`SELECT * FROM api_keys WHERE user_id = ? AND ${LIVE_KEY} ORDER BY created_at DESC`, userId, this.now())
       .map((r) => ({
         id: r.id,
         name: r.name,
@@ -115,6 +153,7 @@ export class ApiKeyService {
         access: r.access,
         projects: r.projects ? (JSON.parse(r.projects) as string[]).map((token) => ({ token, name: names.get(token) ?? "(deleted project)" })) : null,
         createdAt: new Date(r.created_at).toISOString(),
+        expiresAt: r.expires_at === null ? null : new Date(r.expires_at).toISOString(),
         lastUsedAt: r.last_used_at ? new Date(r.last_used_at).toISOString() : null,
       }));
   }
@@ -122,34 +161,27 @@ export class ApiKeyService {
   /** Revoke one of the user's keys. It stops working on the next request. Returns false if there was nothing to revoke. */
   revoke(userId: string, id: string): boolean {
     return this.sql.transaction(() => {
-      const changed = this.sql.run("UPDATE api_keys SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
-        this.now(), id, userId);
+      const now = this.now();
+      const changed = this.sql.run(`UPDATE api_keys SET revoked_at = ? WHERE id = ? AND user_id = ? AND ${LIVE_KEY}`,
+        now, id, userId, now);
       if (!changed) return false;
-      this.sql.run("DELETE FROM event_subscriptions WHERE user_id = ? AND client_id = ?", userId, API_KEY_CLIENT_PREFIX + id);
+      const client = API_KEY_CLIENT_PREFIX + id;
+      this.sql.run("DELETE FROM event_subscriptions WHERE user_id = ? AND client_id = ?", userId, client);
+      this.sql.run(`DELETE FROM image_links WHERE user_id = ? AND json_extract(actor, '$.client') = ?`, userId, client);
       return true;
     });
-  }
-
-  /** Recheck a background delivery from the key ID without presenting or recording a bearer key. */
-  permitsWebhook(userId: string, id: string, brainId: string): boolean {
-    const row = one<{ access: KeyAccess; projects: string | null; project_id: string | null }>(
-      this.sql,
-      `SELECT k.access, k.projects, b.project_id FROM api_keys k
-       LEFT JOIN brains b ON b.id = ? AND b.user_id = k.user_id
-       WHERE k.id = ? AND k.user_id = ? AND k.revoked_at IS NULL`,
-      brainId, id, userId,
-    );
-    if (!row || !ACCESS_SCOPES[row.access]?.includes("brain:read")) return false;
-    if (row.projects === null) return true;
-    return !!row.project_id && (JSON.parse(row.projects) as string[]).includes(row.project_id);
   }
 
   /** Check a presented key on every request, and record when it was last used. */
   async verify(key: string): Promise<ApiKeyPrincipal | undefined> {
     if (!key.startsWith(API_KEY_PREFIX) || key.length > 200) return undefined;
-    const row = one<KeyRow>(this.sql, `SELECT * FROM api_keys WHERE key_hash = ?`, await sha256Hex(key));
-    if (!row || row.revoked_at !== null) return undefined;
+    const digest = await sha256Hex(key);
     const now = this.now();
+    const row = one<KeyRow>(this.sql,
+      `SELECT * FROM api_keys WHERE revoked_at IS NULL
+       AND ((key_hash = ? AND expires_at IS NULL) OR (key_hash = ? AND expires_at > ?))`,
+      digest, TIMED_HASH_PREFIX + digest, now);
+    if (!row) return undefined;
     if (!row.last_used_at || row.last_used_at + LAST_USED_RESOLUTION_MS <= now) {
       this.sql.run(`UPDATE api_keys SET last_used_at = ? WHERE id = ?`, now, row.id);
     }
@@ -160,6 +192,7 @@ export class ApiKeyService {
       access: row.access,
       scopes: [...ACCESS_SCOPES[row.access]],
       projects: row.projects ? (JSON.parse(row.projects) as string[]) : null,
+      expiresAt: row.expires_at,
     };
   }
 }
