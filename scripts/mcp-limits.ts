@@ -25,17 +25,22 @@ async function checkBody(server: Target, token: string, size: number, stream: bo
       controller.close();
     },
   }) : bytes;
+  const earlyRejection = !stream && size > BODY_BYTES;
   const init: RequestInit & { duplex: "half" } = {
     method: "POST", body, duplex: "half",
     headers: {
       "content-type": "application/json", accept: "application/json, text/event-stream", authorization: "Bearer " + token,
       ...(stream ? {} : { "content-length": String(size) }),
+      // The server can reject a declared size before reading any bytes. Forcing
+      // the socket closed can surface EPIPE instead of that response in fetch.
+      ...(earlyRejection ? { connection: "keep-alive" } : {}),
     },
   };
   const response = await server.fetch(server.base + "/mcp", init);
   const expected = size > BODY_BYTES ? 413 : 200;
   assert.equal(response.status, expected, `${size} bytes, ${stream ? "streamed" : "declared"}`);
   if (expected === 200) assert.deepEqual(await response.json(), { jsonrpc: "2.0", result: {}, id: 1 });
+  else if (earlyRejection) assert.deepEqual(await response.json(), { error: "payload_too_large" });
   else await response.body?.cancel();
 }
 
