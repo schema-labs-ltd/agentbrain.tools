@@ -12,6 +12,7 @@ export function selectChecks(paths: string[]) {
     ["Dockerfile", ".dockerignore", ".env.example", "compose.yaml", "scripts/compose.ts", "scripts/ci-reports.ts", "test/ci-reports.test.ts"].includes(p),
   );
   const client = paths.includes("scripts/test-client.ts");
+  const railway = paths.some((p) => p.startsWith(".railway/") || p === "test/railway.test.ts");
   return {
     docs: all || paths.some((p) =>
       p.endsWith(".md") || p.startsWith("docs/") || p.startsWith("src/node/") || p.startsWith("src/channel/") ||
@@ -22,7 +23,7 @@ export function selectChecks(paths: string[]) {
       p.startsWith("plugins/") || p.startsWith(".claude-plugin/") || p.startsWith(".agents/plugins/") || p.startsWith("scripts/claude-cli/") ||
       ["src/core/guide.ts", "src/core/mcp.ts", "scripts/sync-guide.ts", "scripts/plugin-version.ts", "test/plugin-version.test.ts", "test/plugins.test.ts"].includes(p),
     ),
-    upgrade: all || server || docker || client || paths.includes("scripts/upgrade.ts") || paths.includes("test/upgrade.test.ts"),
+    upgrade: all || server || docker || client || railway || paths.includes("scripts/upgrade.ts") || paths.includes("test/upgrade.test.ts"),
     channel: all || server || docker || client || paths.some((p) => p.startsWith("src/channel/") || p === "scripts/channel-stdio.ts"),
     events: all || server || docker || client || paths.some((p) =>
       ["scripts/docker-events.ts", "scripts/events-receiver.mjs", "scripts/docker-check.ts", "test/node-events.test.ts", "test/events.test.ts"].includes(p),

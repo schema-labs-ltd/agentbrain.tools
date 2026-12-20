@@ -166,7 +166,7 @@ The launch goal is a short setup flow: choose a deployment option, configure the
 
 **Docker:** provide a versioned image and a minimal Compose setup, with persistent storage outside the container, documented environment variables, health checks and an upgrade path. A restart or image replacement must not discard brains or OAuth state.
 
-**Railway:** aim for a deploy template using the same server image or application, with durable database or volume configuration, generated secrets and a documented public endpoint. Avoid relying on ephemeral container files for documents, events or export state.
+**Railway:** the [self-hosting template](docs/railway.md) configures one service using the same Dockerfile and a persistent SQLite volume. It uses Railway's public domain and shared owner settings. The SDK configuration and container are tested offline. A live Railway deployment still needs operator verification.
 
 **AWS:** the reference deployment (built 2026-12-09, [#30](https://github.com/schema-labs-ltd/agentbrain.tools/issues/30)): the same Docker image on one EC2 instance behind Caddy, the database on an encrypted EBS volume with daily snapshots, secrets in SSM Parameter Store, all defined in Terraform under `infra/` and deployed from `main` by GitHub Actions. Keep the core behaviour and MCP contract consistent across targets.
 
@@ -196,7 +196,7 @@ Add close without export, close with export, deletion cleanup and clear export e
 
 ## Phase 4 Validate every deployment target
 
-Add the Railway template. Run the same acceptance suite against Docker, Railway and AWS, including durable data surviving restart and upgrade. Test the global agent rule in each initial client against each target, and publish the setup guide.
+The [Railway template and setup guide](docs/railway.md) are available for testing. Check a real installation, including durable data surviving restart and upgrade. Test the global agent rule in each initial client against each target.
 
 These phases describe the build sequence, not delivery dates or a commitment to a particular technology stack.
 
