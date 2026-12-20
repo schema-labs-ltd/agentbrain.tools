@@ -1,0 +1,152 @@
+/** Write scenarios for an isolated server configured with LIMIT_DOCUMENT_BYTES=1000. */
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { connect, temporarySignIn, withCleanup, type Owner, type Target } from "./test-client.js";
+
+type Agent = Awaited<ReturnType<typeof connect>>;
+
+const tools = [
+  "read_guide", "open_project", "list_projects", "list_brains", "create_brain", "read_index", "update_brain",
+  "read_documents", "create_document", "replace_document", "patch_document", "rename_document", "delete_document",
+  "document_history", "get_changes", "upload_image", "create_image_upload", "read_image", "update_image", "delete_image",
+  "create_request", "list_requests", "read_requests", "update_request", "close_brain",
+];
+
+async function checkGuide({ client }: Agent) {
+  const inventory = await client.listTools();
+  assert.deepEqual(inventory.tools.map((t) => t.name).sort(), [...tools].sort(), "Unexpected MCP tool inventory.");
+  assert((await client.listPrompts()).prompts.some((p) => p.name === "agent-brain"));
+  assert((await client.listResources()).resources.some((r) => r.uri === "agentbrain://guide"));
+
+  const path = new URL("../plugins/agentbrain/skills/agent-brain/SKILL.md", import.meta.url);
+  const skill = readFileSync(path, "utf8").replace(/^---\n[\s\S]*?\n---\n+/, "");
+  const tool = await client.callTool({ name: "read_guide", arguments: {} });
+  const first = (tool.content as { type: string; text?: string }[])[0];
+  assert(first?.type === "text" && first.text === skill, "The guide tool differs from the packaged skill.");
+  const prompt = (await client.getPrompt({ name: "agent-brain" })).messages[0]?.content;
+  assert(prompt?.type === "text" && prompt.text.endsWith(skill), "The guide prompt differs from the packaged skill.");
+  const resource = (await client.readResource({ uri: "agentbrain://guide" })).contents[0];
+  assert(resource && "text" in resource && resource.text === skill, "The guide resource differs from the packaged skill.");
+}
+
+async function required(agent: Agent, name: string, args: Record<string, unknown>) {
+  const result = await agent.call(name, args);
+  assert(!result.isError, `${name} failed: ${result.body.error?.code}`);
+  return result.body;
+}
+
+async function raceEdits(a: Agent, b: Agent, reference: string, document_id: string, cursor: string) {
+  const doc = { reference, document_id };
+  // Wait for all attempts, even on transport failure, before cleanup can close the brain.
+  const writes = await Promise.allSettled(Array.from({ length: 10 }, async (_, index) => {
+    const agent = index % 2 === 0 ? a : b;
+    const markdown = "Measurement " + index;
+    const result = await agent.call("replace_document", { ...doc, base_revision: 1, markdown });
+    return { ...result, markdown, agent };
+  }));
+  const results = writes.map((attempt) => {
+    if (attempt.status === "rejected") throw attempt.reason;
+    return attempt.value;
+  });
+  const winners = results.filter((r) => !r.isError);
+  const conflicts = results.filter((r) => r.isError && r.body.error?.code === "conflict");
+  assert.equal(winners.length, 1, "Exactly one replacement should commit.");
+  assert.equal(conflicts.length, 9);
+  assert(conflicts.every((r) => r.body.error.current.revision === 2));
+  const winner = winners[0]!;
+  assert.equal(winner.body.document.revision, 2);
+  const other = winner.agent === a ? b : a;
+  const merged = winner.markdown + "\nChecked";
+  const patch = await required(other, "patch_document", {
+    ...doc, base_revision: 2, edits: [{ find: winner.markdown, replace: merged }],
+  });
+  assert.equal(patch.document.revision, 3);
+  const history = await required(a, "document_history", doc);
+  assert.deepEqual(history.revisions.map((r: { revision: number }) => r.revision), [3, 2, 1]);
+  assert.equal((await required(b, "document_history", { ...doc, revision: 2 })).markdown, winner.markdown);
+  const changes = await required(a, "get_changes", { reference, cursor });
+  assert.deepEqual(changes.events.map((e: { type: string; revision: number }) => [e.type, e.revision]),
+    [["document.updated", 2], ["document.updated", 3]]);
+  assert.equal(changes.hasMore, false);
+  const args = { reference, document_ids: [document_id] };
+  for (const agent of [a, b]) assert.equal((await required(agent, "read_documents", args)).documents[0].markdown, merged);
+  return merged;
+}
+
+export async function checkMcpScenarios(server: Target, owner: Owner) {
+  for (const method of ["GET", "DELETE"]) {
+    const response = await server.fetch(server.base + "/mcp", { method });
+    assert.equal(response.status, 405);
+    assert.equal(response.headers.get("allow"), "POST");
+    await response.body?.cancel();
+  }
+
+  await withCleanup(async (defer) => {
+    async function agent(name: string) {
+      const grant = await temporarySignIn(server, name, owner, defer);
+      const connection = await connect(server, grant.access_token, name);
+      defer(() => connection.client.close());
+      return connection;
+    }
+    const a = await agent("MCP writer A");
+    const b = await agent("MCP writer B");
+    await checkGuide(a);
+
+    const project = `MCP checks ${process.env.GITHUB_RUN_ID ?? "local"}-${crypto.randomUUID()}`;
+    const create = { project, title: "Survey", idempotency_key: crypto.randomUUID() };
+    const active = new Set<string>();
+    async function createBrain(input: Record<string, unknown>) {
+      const brain = await required(a, "create_brain", input);
+      const ref = brain.reference;
+      assert(ref);
+      if (!active.has(ref)) {
+        active.add(ref);
+        defer(async () => {
+          if (!active.has(ref)) return;
+          const cleanup = await required(a, "close_brain", { reference: ref, export: true });
+          assert.equal(cleanup.export?.reference, ref);
+        });
+      }
+      return brain;
+    }
+    const brain = await createBrain(create);
+    const { reference, project: { token } } = brain;
+    assert.deepEqual(await createBrain(create), { ...brain, replayed: true });
+    const reopened = await required(b, "open_project", { name: "  " + project.toUpperCase() + "  " });
+    assert.equal(reopened.token, token);
+    assert.equal(reopened.brains.length, 1);
+    assert.match(reference, /^agentBrain:[a-z0-9]{26}\.[a-z0-9]{26}$/);
+    const task = reference.split(".")[1];
+    assert.equal(reference, `agentBrain:${token}.${task}`);
+    assert.equal((await required(b, "read_index", { reference: "agentBrain:" + task })).reference, reference);
+    const other = await required(a, "open_project", { name: project + " other" });
+    const wrong = await b.call("read_index", { reference: `agentBrain:${other.token}.${task}` });
+    assert.equal(wrong.body.error?.code, "not_found");
+
+    const input = { reference, title: "Measurements", markdown: "x".repeat(800), idempotency_key: crypto.randomUUID() };
+    const created = await required(a, "create_document", input);
+    assert(created.warnings.some((warning: string) => warning.includes("800 of 1000")));
+    assert.deepEqual(await required(a, "create_document", input), { ...created, replayed: true });
+    const document_id = created.document.id;
+    const tooLarge = await b.call("replace_document", { reference, document_id, base_revision: 1, markdown: "x".repeat(1001) });
+    assert.equal(tooLarge.body.error?.code, "limit_exceeded");
+    const before = await required(b, "read_index", { reference });
+    assert.equal(before.cursor, created.cursor);
+    assert.deepEqual(before.documents, [created.document]);
+    const merged = await raceEdits(a, b, reference, document_id, created.cursor);
+
+    const result = await required(b, "close_brain", { reference, export: true });
+    active.delete(reference);
+    assert.equal(result.export.reference, reference);
+    assert.equal(result.export.documents.length, 1);
+    assert.equal(result.export.documents[0].markdown, merged);
+    assert.equal((await a.call("read_index", { reference })).body.error?.code, "brain_closed");
+
+    // Exercise deliberate closure without an export only on a fresh, empty task.
+    const empty = await createBrain({ project, title: "Empty" });
+    const discard = await required(a, "close_brain", { reference: empty.reference, export: false });
+    active.delete(empty.reference);
+    assert.equal(discard.export, null);
+    assert.equal((await b.call("read_index", { reference: empty.reference })).body.error?.code, "brain_closed");
+  });
+}

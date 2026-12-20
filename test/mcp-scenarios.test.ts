@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+import { checkMcpScenarios } from "../scripts/mcp-scenarios.js";
+import { BASE, OWNER, testInstance } from "./helpers.js";
+
+describe("MCP scenarios", () => {
+  it("checks the guide, references, concurrent writes, limits and closure", async () => {
+    const { fetch, sql } = testInstance({ LIMIT_DOCUMENT_BYTES: "1000" });
+    await checkMcpScenarios({ base: BASE, fetch }, OWNER);
+    expect(sql.all("SELECT status FROM brains")).toEqual([{ status: "closed" }, { status: "closed" }]);
+    expect(sql.all("SELECT kind FROM oauth_tokens WHERE revoked = 0")).toEqual([]);
+  });
+
+  it.each(["tools/list", "resources/read", "patch_document"])("detects a broken %s and cleans up its grants and work", async (fault) => {
+    const t = testInstance({ LIMIT_DOCUMENT_BYTES: "1000" });
+    let injected = false;
+    const check = checkMcpScenarios({
+      base: BASE,
+      async fetch(input, init) {
+        const request = new Request(input, init);
+        if (injected || request.url !== BASE + "/mcp" || request.method !== "POST") return t.fetch(request);
+        const rpc = await request.clone().json();
+        const response = await t.fetch(request);
+        if (!response.ok || (rpc.method !== fault && rpc.params?.name !== fault)) return response;
+        const data = await response.json();
+        injected = true;
+        if (fault === "tools/list") data.result.tools.pop();
+        if (fault === "resources/read") data.result.contents[0].text += "Unpublished changes";
+        if (fault === "patch_document") data.result = { isError: true, content: [{ type: "text", text: '{"error":{"code":"conflict"}}' }] };
+        return Response.json(data);
+      },
+    }, OWNER);
+    await expect(check).rejects.toThrow(/tool inventory|guide resource|patch_document/);
+    expect(injected).toBe(true);
+    if (fault === "patch_document") expect(t.sql.all("SELECT status FROM brains")).toEqual([{ status: "closed" }]);
+    expect(t.sql.all("SELECT id FROM brains WHERE status = 'active'")).toEqual([]);
+    expect(t.sql.all("SELECT kind FROM oauth_tokens WHERE revoked = 0")).toEqual([]);
+  });
+});
