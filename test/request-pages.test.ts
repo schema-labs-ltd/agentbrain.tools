@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BASE, OWNER, connect, testInstance } from "./helpers.js";
 
 async function setup() {
@@ -39,6 +39,70 @@ function cards(html: string) {
 }
 
 describe("agent requests on the website", () => {
+  it("keeps the project through filters, both directions of paging, empty states and reset links", async () => {
+    const t = await setup();
+    const get = await website(t);
+    const first = t.brain("Coast & river");
+    const other = t.brain("Unrelated");
+    const last = t.brain("Coast & river");
+    const path = "/projects/" + first.project.token + "/requests";
+    const to = "Jo & Lee";
+    const waiting = t.request(first.reference, "Waiting", to);
+    t.request(other.reference, "Ignore", to);
+    const newest = Array.from({ length: 20 }, (_, i) => t.request(last.reference, "Site " + i, to).id).reverse();
+    t.request(other.reference, "Skip", to);
+    const filtered = t.request(first.reference, "Filter", "Reviewer");
+    const url = path + "?status=open&to=Jo+%26+Lee";
+    const find = (html: string, label: string) =>
+      new RegExp('href="([^"]+)">' + label).exec(html)![1]!.replaceAll("&amp;", "&");
+    const page = await get(url);
+    expect(cards(page)).toEqual(newest);
+    expect(page).toContain("Coast &amp; river");
+    expect(page).not.toMatch(/Unrelated|Ignore|Skip|Private Waiting/);
+    expect(page).toContain('action="' + path + '"');
+    expect(find(page, "Reset filters")).toBe(path);
+    expect(find(page, "Requests across all projects")).toBe("/requests?status=open&to=Jo+%26+Lee");
+    const next = find(page, "Older requests");
+    expect(next).toBe(url + "&before=3");
+    const older = await get(next);
+    expect(cards(older)).toEqual([waiting.id]);
+    expect(find(older, "Newest requests")).toBe(url);
+    const back = find(older, "Newer requests");
+    expect(back).toBe(url + "&after=1");
+    expect(cards(await get(back))).toEqual(newest);
+    t.store.closeBrain(t.actor, last.reference, false);
+    expect(await get(next)).not.toContain("Newer requests");
+    expect(cards(await get(path))).toEqual([filtered.id, waiting.id]);
+    t.store.updateRequest(t.actor, first.reference, { id: waiting.id, baseRevision: 1, status: "done" });
+    expect(await get(next)).toContain("No requests left on this page");
+    expect(cards(await get(path + "?status=done"))).toEqual([waiting.id]);
+    t.store.closeBrain(t.actor, first.reference, false);
+    expect(await get(path)).toContain("No outstanding requests.");
+    expect(find(await get(path + "?before=0", 400), "Start again")).toBe(path);
+  });
+
+  it("drops private filters on sign-in and denies missing and foreign project pages", async () => {
+    const t = await setup();
+    const first = t.brain("Mine");
+    const other = { ...t.actor, userId: t.store.upsertUser("other@example.test", "unused") };
+    const outside = t.store.createBrain(other, { project: "Hidden project" });
+    t.store.createRequest(other, outside.reference, { title: "Hidden task", to: "Tide team" });
+    const path = "/projects/" + first.project.token + "/requests";
+    const res = await t.fetch(BASE + path + "?to=Secret&status=accepted&before=20", { redirect: "manual" });
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/login?next=" + encodeURIComponent(path));
+    const login = await t.fetch(BASE + "/login", {
+      method: "POST", headers: { origin: BASE }, body: new URLSearchParams({ ...OWNER, next: path }), redirect: "manual",
+    });
+    expect(login.headers.get("location")).toBe(path);
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    for (const [token, status] of [[outside.project.token, 403], ["unknown", 404]] as const) {
+      const denied = await t.fetch(BASE + "/projects/" + token + "/requests?to=Secret", { headers: { cookie } });
+      expect(denied.status).toBe(status);
+      expect(await denied.text()).not.toMatch(/Hidden project|Hidden task|Secret|Tide team/);
+    }
+  });
+
   it("shows the signed-in owner's current assignments with no details, results or delivery links", async () => {
     const t = await setup();
     const get = await website(t);
@@ -152,6 +216,63 @@ describe("agent requests on the website", () => {
 });
 
 describe("request pages", () => {
+  it("uses task keys for a small project and the ordered feed for a large one", async () => {
+    const { actor: { userId }, store, sql, brain, request } = await setup();
+    const first = brain("Charts");
+    const second = brain("Charts");
+    const token = first.project.token;
+    const { id } = request(first.reference, "North");
+    const check = (expected: RegExp) => {
+      const reads = vi.spyOn(sql, "all");
+      const page = store.agentRequests(userId, {}, token);
+      const agent = store.listRequests(userId, { projects: [token], limit: 20 });
+      const queries = reads.mock.calls.slice();
+      reads.mockRestore();
+      expect(queries).toHaveLength(4);
+      for (const [i, [q, ...args]] of queries.entries()) {
+        const plan = sql.all<{ detail: string }>("EXPLAIN QUERY PLAN " + q, ...args).map(row => row.detail).join("\n");
+        expect(plan).toMatch(i % 2 ? expected : /SEARCH r USING COVERING INDEX .*brain_id=/);
+      }
+      expect(page.items.map(x => x.id)).toEqual(agent.requests.map(x => x.id));
+      return page;
+    };
+    const byTask = /SEARCH r USING INDEX .*\(brain_id=/;
+    expect(check(byTask).items.map(r => r.id)).toEqual([id]);
+    for (let i = 1; i < 1000; i++) request(i % 2 ? first.reference : second.reference, "Site " + i);
+    expect(check(byTask).items).toHaveLength(20);
+    const newest = request(second.reference, "Newest");
+    expect(check(/SEARCH r USING INDEX requests_feed/).items[0]?.id).toBe(newest.id);
+  });
+
+  it("accepts one project by name or token and intersects it with read-only access before paging", async () => {
+    const t = await setup();
+    const first = t.brain("Coast survey");
+    const last = t.brain("Coast survey");
+    const other = t.brain("Other");
+    const waiting = t.request(first.reference, "Check");
+    const newer = t.request(last.reference, "Measure");
+    t.request(other.reference, "Unrelated");
+    t.request(last.reference, "For someone else", "Assistant");
+    const all = await t.reader();
+    const restricted = await t.reader([first.project.token]);
+    const args = { project: " COAST  survey ", to: "reader", limit: 1 };
+    const page = (await all.call("list_requests", args)).body;
+    expect(page).toMatchObject({ requests: [{ id: newer.id }], hasMore: true, nextCursor: expect.any(String) });
+    expect((await restricted.call("list_requests", { ...args, project: first.project.token })).body).toEqual(page);
+    const next = (await restricted.call("list_requests", { ...args, cursor: page.nextCursor })).body;
+    expect(next).toMatchObject({ requests: [{ id: waiting.id }], hasMore: false, nextCursor: null });
+    for (const project of ["Other", other.project.token]) {
+      await expect(restricted.call("list_requests", { project })).rejects.toMatchObject({ code: 403 });
+      expect(t.store.listRequests(t.actor.userId, { project, projects: [first.project.token] }).requests).toEqual([]);
+    }
+    for (const input of [{ project: " " }, { project: "unknown" }, { ...args, reference: first.reference }]) {
+      expect((await all.client.callTool({ name: "list_requests", arguments: input })).isError).toBe(true);
+    }
+    expect(t.store.listProjects(t.actor.userId)).toHaveLength(2);
+    await all.client.close();
+    await restricted.client.close();
+  });
+
   it("filters before the 500-row limit, including for a project-limited key", async () => {
     const t = await setup();
     const allowed = t.brain("Allowed");

@@ -734,6 +734,43 @@ test("opens an earlier edit and a comparison from private task activity", async 
 
 test.describe("Request activity without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
+  test("checks outstanding requests in a project and widens the same filters", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const a = (await call("create_brain", { project: "Coastal survey", title: "Harbour wall" })).body;
+    const b = (await call("create_brain", { project: "Coastal survey", title: "Tide tables" })).body;
+    const other = (await call("create_brain", { project: "Archives", title: "Records" })).body;
+    const create = (reference: string, title: string, to = "Survey team") => call("create_request", { reference, title, to });
+    await create(a.reference, "Photograph the north wall");
+    await create(b.reference, "Check next week’s readings");
+    await create(b.reference, "Print tide charts", "Office");
+    await create(other.reference, "Check old logbooks");
+    const project = base + "/projects/" + a.project.token;
+    await page.goto(project);
+    await signIn(page);
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("project-links.png"), fullPage: true });
+    await page.getByRole("link", { name: "Project requests" }).press("Enter");
+    await expect(page).toHaveURL(project + "/requests");
+    const list = page.locator(".request-list");
+    await expect(list.getByRole("link")).toHaveCount(3);
+    await page.getByRole("combobox", { name: "Status" }).selectOption("open");
+    await page.getByRole("textbox", { name: "Recipient" }).fill("Survey team");
+    await page.getByRole("button", { name: "Apply filters" }).press("Enter");
+    const query = "/requests?status=open&to=Survey+team";
+    await expect(page).toHaveURL(project + query);
+    await expect(list.getByRole("link")).toHaveCount(2);
+    await expect(list).not.toContainText("Print tide charts");
+    await expect(list).not.toContainText("Check old logbooks");
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("project-requests.png"), fullPage: true });
+    await page.getByRole("link", { name: "Requests across all projects" }).press("Enter");
+    await expect(page).toHaveURL(base + query);
+    await expect(list.getByRole("link")).toHaveCount(3);
+    await expect(list).toContainText("Check old logbooks");
+    await expect(list).not.toContainText("Print tide charts");
+    await checkPage(page);
+  });
+
   test("reads one request on a busy task and returns to its exact card", async ({ page, site }, info) => {
     const { base, call } = site;
     const { reference } = (await call("create_brain", { project: "Coastal survey", title: "Collect field notes" })).body;

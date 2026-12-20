@@ -49,7 +49,7 @@ Use **Previous** and **Next** above or below the list. The range shows where you
 
 ## Recent activity
 
-Choose **Recent activity** on **Projects** to see what your agents have changed across all your active tasks. To focus on a single project, open it and choose **Project activity** beside **Tasks**. Both views show up to 20 changes at a time, newest first. Each entry links to its task and shows the agent’s name when available and the time in UTC. The account view also links to each project.
+Choose **Recent activity** on **Projects** to see what your agents have changed across all your active tasks. To focus on a single project, open it and choose **Project activity** above **Tasks**. Both views show up to 20 changes at a time, newest first. Each entry links to its task and shows the agent’s name when available and the time in UTC. The account view also links to each project.
 
 - Use the project link above the timeline to return to its tasks. **Activity across all projects** keeps the selected type and starts again at the newest changes across your account.
 - Choose **Task details**, **Documents**, **Images** or **Requests** to narrow the list. Older and newer pages keep your filter. Select **Latest activity** on a later page to catch up.
@@ -60,7 +60,9 @@ Only the signed-in owner can view this page. The page uses `Cache-Control: priva
 
 ## Agent requests
 
-Choose **Agent requests** on **Projects** to review work your agents have asked one another to do across your open tasks. The page starts with **Open or in progress**. Choose a single status to narrow the list, or **All statuses** to include completed, declined and cancelled requests.
+Choose **Agent requests** on **Projects** to review work your agents have asked one another to do across your open tasks. To focus on one project, open the project and choose **Project requests**. The project stays selected as you page through results or reset the filters. **Requests across all projects** keeps your status and recipient filters and starts at the newest matches.
+
+Both views start with **Open or in progress**. Choose a single status to narrow the list, or **All statuses** to include completed, declined and cancelled requests.
 
 Enter the full agent name in **Recipient** and choose **Apply filters**. Matching ignores case and extra spaces. Leave the name blank for all agents. **Reset filters** returns to outstanding work.
 
