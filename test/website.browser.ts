@@ -165,6 +165,53 @@ test.describe("Images without JavaScript", () => {
 
 test.describe("API keys without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
+  test("keeps a temporary read-only key restricted when correcting the name", async ({ page, site }) => {
+    const { base, call } = site;
+    await call("create_brain", { project: "Orchard" });
+    await call("create_brain", { project: "Weather" });
+    await page.goto(base + "/keys");
+    await signIn(page);
+    const name = page.getByRole("textbox", { name: "Name" });
+    const lifetime = page.getByRole("combobox", { name: "Key lifetime" });
+    const reader = page.getByRole("radio", { name: "Read-only" });
+    const orchard = page.getByRole("checkbox", { name: "Orchard" });
+    const submit = page.getByRole("button", { name: "Create key" });
+    await name.fill("   ");
+    await lifetime.press("ArrowDown");
+    await reader.press("Space");
+    await orchard.press("Space");
+    await submit.press("Enter");
+    await expect(page.getByRole("alert")).toContainText("Give the key a name");
+    await expect(name).toHaveValue("   ");
+    await expect(lifetime).toHaveValue("1h");
+    await expect(reader).toBeChecked();
+    await expect(orchard).toBeChecked();
+    await expect(page.getByRole("checkbox", { name: "Weather" })).not.toBeChecked();
+    await checkPage(page);
+
+    // Submit the real form but keep the 201 response secret out of the page and reports.
+    let status = 0;
+    await page.route(base + "/keys", async route => {
+      const result = await route.fetch({ maxRedirects: 0 });
+      status = result.status();
+      await result.dispose();
+      await route.fulfill({ status: 303, headers: { location: base + "/keys" } });
+    }, { times: 1 });
+    await name.fill("Field survey");
+    await submit.press("Enter");
+    const row = page.getByRole("listitem").filter({ hasText: "Field survey" });
+    await expect(row).toContainText("Read-only");
+    await expect(row).toContainText("Only Orchard");
+    await expect(row).not.toContainText("Weather");
+    await expect(row).toContainText(/Expires .*UTC/);
+    expect(status).toBe(201);
+    await expect(page.locator("#new-key")).toHaveCount(0);
+    await expect(name).toHaveValue("");
+    await expect(lifetime).toHaveValue("never");
+    await expect(orchard).not.toBeChecked();
+    await checkPage(page);
+  });
+
   test("confirms revoking one API key from the keyboard", async ({ page, site }, info) => {
     const { base, call } = site;
     const { project, reference } = (await call("create_brain", { project: "Orchard survey", title: "Read the weather" })).body;

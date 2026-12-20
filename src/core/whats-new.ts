@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "keep-key-restrictions",
+    type: "fixed",
+    title: "Keep key restrictions when correcting a mistake",
+    text: "If you need to fix a key name, the form keeps your access level, lifetime and projects. If a project is unavailable, the form asks you to review the selection before it can grant access.",
+  },
+  {
+    date: "2026-12-20",
     id: "restore-document-revision",
     type: "new",
     title: "Ask your agent to restore an earlier document",

@@ -315,6 +315,75 @@ describe("API keys", () => {
     expect((await call(t, all!, "list_projects")).body.projects.map((p: { name: string }) => p.name)).toEqual(["Alpha", "Beta"]);
   });
 
+  it("keeps intended restrictions on an invalid name and resets only after success", async () => {
+    const t = testInstance();
+    const cookie = await session(t);
+    const userId = t.store.findUserByEmail(OWNER.email)!.id;
+    const first = t.store.openProject(userId, "First", true);
+    const second = t.store.openProject(userId, "Second", true);
+    const third = t.store.openProject(userId, "Third", true);
+    const fields = { access: "read", lifetime: "1h", projects: [first.token, second.token] };
+    const { res, html, key } = await createKey(t, cookie, { ...fields, name: "   " });
+    expect(res.status).toBe(400);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    expect(key).toBeUndefined();
+    expect(html).toContain('value="1h" selected');
+    expect(html).toContain('value="read" checked');
+    expect(html).not.toContain('value="write" checked');
+    for (const p of [first, second]) expect(html).toContain(`value="${p.token}" checked`);
+    expect(html).not.toContain(`value="${third.token}" checked`);
+    expect(t.apiKeys.list(userId)).toEqual([]);
+    const fixed = await createKey(t, cookie, { ...fields, name: "Trial" });
+    expect(fixed.res.status).toBe(201);
+    expect(fixed.html).toContain('value="write" checked');
+    expect(fixed.html).not.toContain('value="1h" selected');
+    expect(fixed.html).not.toContain(`value="${first.token}" checked`);
+    expect(t.apiKeys.list(userId)).toMatchObject([{ access: "read", expiresAt: expect.any(String), projects: [{ token: first.token }, { token: second.token }] }]);
+  });
+
+  it("escapes a retained key name and requires valid choices after ambiguous submissions", async () => {
+    const t = testInstance();
+    const cookie = await session(t);
+    const body = new URLSearchParams({ name: 'Weather "A" <B> & C', access: "read", lifetime: "1h" });
+    body.append("access", "write");
+    body.append("lifetime", "never");
+    const res = await t.fetch(BASE + "/keys", { method: "POST", headers: { origin: BASE, cookie }, body });
+    expect(res.status).toBe(400);
+    const html = await res.text();
+    expect(html).toContain('value="Weather &quot;A&quot; &lt;B&gt; &amp; C"');
+    expect(html).not.toContain('Weather "A" <B>');
+    expect(html).not.toMatch(/value="(?:write|read)" checked/);
+    expect(html).toContain('<option value="" selected>');
+    expect(html).toMatch(/<select [^>]*name="lifetime"[^>]*required/);
+    expect(html).toMatch(/<input [^>]*name="access"[^>]*required/);
+    expect(t.sql.all("SELECT id FROM api_keys")).toEqual([]);
+  });
+
+  it("does not turn an unavailable or blank project into access to every project on retry", async () => {
+    const t = testInstance();
+    const cookie = await session(t);
+    const userId = t.store.findUserByEmail(OWNER.email)!.id;
+    const other = t.store.upsertUser("other@example.org", "x");
+    const foreign = t.store.openProject(other, "Someone else's", true);
+    for (const token of [foreign.token, ""]) {
+      const { res, html } = await createKey(t, cookie, { access: "read", name: "Trial", projects: [token] });
+      expect(res.status).toBe(400);
+      expect(html).not.toContain(foreign.token);
+      expect(html).toContain('name="require_project" value="1"');
+      expect(html).not.toContain("Leave all unticked");
+    }
+    const body = new URLSearchParams({ name: "Trial", access: "read", require_project: "1" });
+    const post = () => t.fetch(BASE + "/keys", { method: "POST", headers: { origin: BASE, cookie }, body });
+    const retry = await post();
+    expect(retry.status).toBe(400);
+    expect(await retry.text()).toContain('name="require_project" value="1"');
+    expect(t.apiKeys.list(userId)).toEqual([]);
+    const { token } = t.store.openProject(userId, "Allowed", true);
+    body.append("projects", token);
+    expect((await post()).status).toBe(201);
+    expect(t.apiKeys.list(userId)).toMatchObject([{ access: "read", projects: [{ token }] }]);
+  });
+
   it("validates the form and blocks cross-site requests", async () => {
     const t = testInstance();
     const cookie = await session(t);
