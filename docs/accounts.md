@@ -12,6 +12,14 @@ Without Clerk settings, an instance has a single owner who signs in with `OWNER_
 - Using a project token or brain reference that belongs to another account gives a `forbidden` error that says so: an MCP tool error with code `forbidden`, or a 403 page on the website. Tokens and references that do not exist are still `not_found`.
 - With Clerk configured, password sign-in is off.
 
+## OAuth sessions
+
+An agent receives an access token and a refresh token together. The server saves both in one database transaction. A sign-in code is single-use, even if the exchange fails. Start a new sign-in to get another code.
+
+Refreshing rotates the refresh token. The server saves both replacements and retires the previous refresh token in one transaction. If the database rejects a write, the transaction rolls back and the old refresh token remains usable. If the client lost the response, the transaction may already have committed. In that case sign in again.
+
+Clients should coordinate refreshes so only one is in progress for a grant. Reusing a rotated token revokes that grant, including any replacements. Independent sign-ins keep working. Revoking either token at `/revoke` also ends the grant.
+
 ## Adding and removing people
 
 Sign-up is by invitation only (Clerk's restricted sign-up mode). In the [Clerk dashboard](https://dashboard.clerk.com), open the Agent Brain application, then **Users → Create user** or **Invite**. The person signs in at the instance's address with their email; their account starts empty.

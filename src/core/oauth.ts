@@ -92,6 +92,16 @@ export interface TokenResponse {
   scope: string;
 }
 
+type TokenPair = { access: string; refresh: string; accessHash: string; refreshHash: string };
+
+/** Finish asynchronous work before opening a synchronous SQLite transaction. */
+async function prepareTokenPair(): Promise<TokenPair> {
+  const access = newSecret();
+  const refresh = newSecret();
+  const [accessHash, refreshHash] = await Promise.all([sha256Hex(access), sha256Hex(refresh)]);
+  return { access, refresh, accessHash, refreshHash };
+}
+
 function isLoopback(host: string): boolean {
   return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
 }
@@ -491,13 +501,12 @@ export class OAuthService {
     resource: string | null,
   ): Promise<TokenResponse> {
     const codeHash = await sha256Hex(code);
+    // Claim the code once, even across database connections. It stays consumed if validation or saving the pair fails.
     const row = one<{ client_id: string; user_id: string; redirect_uri: string; code_challenge: string; scopes: string; resource: string | null; expires_at: number }>(
       this.sql,
-      `SELECT * FROM oauth_codes WHERE code_hash = ?`,
+      `DELETE FROM oauth_codes WHERE code_hash = ? RETURNING client_id, user_id, redirect_uri, code_challenge, scopes, resource, expires_at`,
       codeHash,
     );
-    // Codes are single use: delete before any further checks.
-    this.sql.run(`DELETE FROM oauth_codes WHERE code_hash = ?`, codeHash);
     if (!row || row.expires_at < this.now() || row.client_id !== clientId) {
       throw new OAuthError("invalid_grant", "The authorization code is invalid or has expired.");
     }
@@ -506,11 +515,19 @@ export class OAuthService {
       throw new OAuthError("invalid_grant", "PKCE verification failed.");
     }
     if (resource && row.resource && resource !== row.resource) throw new OAuthError("invalid_target", "resource does not match the authorization request.");
-    return this.issueTokens(row.client_id, row.user_id, row.scopes, resource ?? row.resource, newOpaqueId());
+    const pair = await prepareTokenPair();
+    return this.sql.transaction(() => this.saveTokens(pair, row.client_id, row.user_id, row.scopes, resource ?? row.resource, newOpaqueId()));
   }
 
   async refresh(clientId: string, refreshToken: string, scope: string | null, resource: string | null): Promise<TokenResponse> {
-    const hash = await sha256Hex(refreshToken);
+    const [hash, pair] = await Promise.all([sha256Hex(refreshToken), prepareTokenPair()]);
+    const tokens = this.sql.transaction(() => this.rotateTokens(pair, hash, clientId, scope, resource));
+    // Report reuse only after committing the family revocation. Throwing inside would undo it.
+    if (!tokens) throw new OAuthError("invalid_grant", "The refresh token has already been used.");
+    return tokens;
+  }
+
+  private rotateTokens(pair: TokenPair, hash: string, clientId: string, scope: string | null, resource: string | null): TokenResponse | undefined {
     const row = one<{ kind: string; family_id: string; client_id: string; user_id: string; scopes: string; resource: string | null; expires_at: number; revoked: number }>(
       this.sql,
       `SELECT * FROM oauth_tokens WHERE token_hash = ?`,
@@ -520,7 +537,7 @@ export class OAuthService {
     if (row.revoked) {
       // A rotated refresh token was replayed: revoke the whole family.
       this.sql.run(`UPDATE oauth_tokens SET revoked = 1 WHERE family_id = ?`, row.family_id);
-      throw new OAuthError("invalid_grant", "The refresh token has already been used.");
+      return undefined;
     }
     if (row.expires_at < this.now()) throw new OAuthError("invalid_grant", "The refresh token has expired.");
     let scopes = row.scopes;
@@ -532,23 +549,22 @@ export class OAuthService {
     }
     if (resource && row.resource && resource !== row.resource) throw new OAuthError("invalid_target", "resource does not match the original grant.");
     this.sql.run(`UPDATE oauth_tokens SET revoked = 1 WHERE token_hash = ?`, hash);
-    return this.issueTokens(row.client_id, row.user_id, scopes, resource ?? row.resource, row.family_id);
+    return this.saveTokens(pair, row.client_id, row.user_id, scopes, resource ?? row.resource, row.family_id);
   }
 
-  private async issueTokens(clientId: string, userId: string, scopes: string, resource: string | null, familyId: string): Promise<TokenResponse> {
-    const access = newSecret();
-    const refresh = newSecret();
+  /** Called in the transaction that issues or rotates the grant. */
+  private saveTokens(pair: TokenPair, clientId: string, userId: string, scopes: string, resource: string | null, familyId: string): TokenResponse {
     const now = this.now();
     this.sql.run(`DELETE FROM oauth_tokens WHERE expires_at < ?`, now);
     const insert = `INSERT INTO oauth_tokens (token_hash, kind, family_id, client_id, user_id, scopes, resource, expires_at, revoked)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`;
-    this.sql.run(insert, await sha256Hex(access), "access", familyId, clientId, userId, scopes, resource, now + ACCESS_TOKEN_TTL_MS);
-    this.sql.run(insert, await sha256Hex(refresh), "refresh", familyId, clientId, userId, scopes, resource, now + REFRESH_TOKEN_TTL_MS);
+    this.sql.run(insert, pair.accessHash, "access", familyId, clientId, userId, scopes, resource, now + ACCESS_TOKEN_TTL_MS);
+    this.sql.run(insert, pair.refreshHash, "refresh", familyId, clientId, userId, scopes, resource, now + REFRESH_TOKEN_TTL_MS);
     return {
-      access_token: access,
+      access_token: pair.access,
       token_type: "Bearer",
       expires_in: Math.floor(ACCESS_TOKEN_TTL_MS / 1000),
-      refresh_token: refresh,
+      refresh_token: pair.refresh,
       scope: scopes,
     };
   }
