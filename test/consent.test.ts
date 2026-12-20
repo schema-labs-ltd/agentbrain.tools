@@ -148,6 +148,8 @@ describe("project choice during OAuth sign-in", () => {
     expect((await call("list_brains")).body.brains).toMatchObject([{ reference }]);
     expect((await call("open_project", { name: "archive" })).body.brains).toMatchObject([{ reference }]);
     expect((await call("list_requests")).body.requests).toMatchObject([{ reference }]);
+    expect((await call("list_requests", { order: "oldest", limit: 1, compact: true })).body)
+      .toMatchObject({ requests: [{ reference, id: allowed.requests[0]!.id }], hasMore: false, nextCursor: null });
     const timeline = (await call("list_activity", { type: "document" })).body;
     expect(timeline).toMatchObject({ events: [{ reference, documentTitle: "Measured" }], hasMore: false, nextCursor: null });
     expect((await call("list_activity", { type: "document", project: project.token })).body).toEqual(timeline);
@@ -191,6 +193,7 @@ describe("project choice during OAuth sign-in", () => {
       ["create_request", { ...outside, title: "Review", to: "Editor" }],
       ["list_activity", { project: other.project.token }], ["list_activity", outside],
       ["list_requests", { project: other.project.token }], ["list_requests", outside], ["close_brain", { ...outside, export: true }],
+      ["list_requests", { order: "oldest", project: other.project.token }],
     ] as const) await expect(call(name, args), name).rejects.toMatchObject({ code: 403 });
     expect(store.getIndex(userId, other.reference)).toEqual(hidden);
     expect(store.getIndex(userId, reference)).toEqual(allowed);

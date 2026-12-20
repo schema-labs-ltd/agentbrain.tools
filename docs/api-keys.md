@@ -105,7 +105,7 @@ Read-only keys can use [`search_brains`](best-practices.md#finding-a-task-by-phr
 
 Use [`list_activity`](best-practices.md#reviewing-recent-changes) with a read or write key to browse recent changes. Every page applies the key’s project limits before selecting the newest events. Use a permitted `project` or task `reference` to narrow the view.
 
-`list_requests` applies the key's project limits and any filters before filling each page. To narrow the list, supply a permitted `project` name or token, or a single task `reference`. Use one of these filters at a time. When `hasMore` is true, pass `nextCursor` as `cursor` with the same filters to continue. Every page checks the key's current access.
+`list_requests` applies the key's project limits and any filters before filling each page. To narrow the list, supply a permitted `project` name or token, or a single task `reference`. Use one of these filters at a time. Requests start with the newest matches unless you set `order` to `"oldest"`. When `hasMore` is true, pass `nextCursor` as `cursor` with the same order and filters to continue. Start without a cursor to switch direction. Every page checks the key's current access.
 
 Set `compact` to `true` to get short rows with `hasResult` and skip result text, delivery destinations and authors. This works with a read key. Pass up to 50 selected IDs from one task as `request_ids` to `read_requests` with its `reference` to get the current details and results. Omitting `compact` or setting it to `false` keeps the usual list format.
 

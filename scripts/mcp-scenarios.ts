@@ -38,6 +38,7 @@ async function checkGuide({ client }: Agent) {
   const requests = inventory.tools.find(t => t.name === "list_requests")!;
   assert.equal(requests.annotations?.readOnlyHint, true);
   assert(requests.inputSchema.properties?.compact, "Clients need to discover compact request lists.");
+  assert(requests.inputSchema.properties?.order, "Clients need to discover the list_requests order.");
   assert(!requests.inputSchema.required?.length);
   const readRequests = inventory.tools.find(t => t.name === "read_requests")!;
   assert.equal(readRequests.annotations?.readOnlyHint, true);
@@ -385,6 +386,12 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     const last = await required(b, "list_requests", { ...filters, cursor: page.nextCursor });
     assert.equal(last.hasMore, false);
     assert.equal(last.requests[0].id, older.request.id);
+    const ascending = { ...filters, order: "oldest", compact: true };
+    const earliest = await required(b, "list_requests", ascending);
+    assert.equal(earliest.requests[0].id, older.request.id, "list_requests must start at the oldest matching request");
+    assert(earliest.hasMore && earliest.nextCursor, "list_requests must supply the next position in oldest-first order");
+    assert.deepEqual(await required(b, "list_requests", { ...ascending, cursor: earliest.nextCursor }),
+      { ...compact, hasMore: false, nextCursor: null }, "list_requests must continue toward newer requests");
     assert.deepEqual(await required(b, "list_requests", { project: token, to: "reviewer", limit: 1 }), page);
     assert.deepEqual(await required(b, "list_requests", { project: other.token }), { requests: [], hasMore: false, nextCursor: null });
 
