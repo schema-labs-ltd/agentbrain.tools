@@ -15,7 +15,7 @@ import { SERVER_VERSION } from "./mcp.js";
 import type { OAuthService } from "./oauth.js";
 import { COMPARISON_BYTES, compareLines } from "./revisions.js";
 import { NEWS_FEED, releaseFeed } from "./rss.js";
-import { SEARCH_MAX_LENGTH } from "./search.js";
+import { SEARCH_MAX_LENGTH, SEARCH_TYPES } from "./search.js";
 import {
   accountActivityPage,
   activityPage,
@@ -286,6 +286,9 @@ export function registerWebsite(
       const projects = params.getAll("project");
       const references = params.getAll("reference");
       const scopes = [...projects, ...references];
+      const types = params.getAll("type");
+      const type = types.length ? SEARCH_TYPES.find(value => value === types[0]) : "work";
+      if (!type || types.length > 1) return html(messagePage("Invalid search", "Choose one search category.", user), 400);
       if (scopes.length > 1 || scopes.some(s => !s.trim()) || params.getAll("q").length > 1) {
         return html(messagePage("Invalid search", "Choose one project or task and enter one search phrase.", user), 400);
       }
@@ -297,8 +300,8 @@ export function registerWebsite(
       const n = Number(params.get("page"));
       const page = Number.isSafeInteger(n) && n > 0 && n <= 1_000_000 ? n : 1;
       const tooLong = query.length > SEARCH_MAX_LENGTH;
-      const results = query && !tooLong ? store.search(user.userId, query, page, location) : undefined;
-      return html(searchPage(user, query, page, results, location), tooLong ? 400 : 200);
+      const results = query && !tooLong ? store.search(user.userId, query, page, location, type) : undefined;
+      return html(searchPage(user, { query, number: page, results, location, type }), tooLong ? 400 : 200);
     }),
   );
 

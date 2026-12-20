@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { testPicture } from "../scripts/test-client.js";
 import { setLogSink } from "../src/core/log.js";
 import { BASE, OWNER, testInstance } from "./helpers.js";
 
@@ -19,6 +20,103 @@ async function fixture() {
 }
 
 describe("website search", () => {
+  it("finds image metadata and current requests only when selected, with safe links and bounded excerpts", async () => {
+    const { actor, store, reference, path, get, sql } = await fixture();
+    const data = testPicture();
+    const image = store.createImage(actor, reference, {
+      title: "Shore <print>", description: "Coast 25%_east & north", data,
+    }).image;
+    const request = store.createRequest(actor, reference, {
+      title: "Review <print>", to: "Team & Editor", details: "Read the 25%_east field log", deliverTo: "private-destination",
+    }).request;
+    const result = "X".repeat(1000) + "🌿".repeat(65) + " \0Tide report <script> " + "Y".repeat(800);
+    store.updateRequest(actor, reference, { id: request.id, status: "done", baseRevision: 1, result });
+    const index = store.getIndex(actor.userId, reference);
+    const view = async (type: string, q: string) => (await get("/search?" + new URLSearchParams({ type, q }))).text();
+    const href = `href="${path}/images/${image.id}"`;
+    const anchor = `href="${path}#request-${request.id}"`;
+    const calls = vi.spyOn(sql, "all");
+    expect(await view("work", "25%_east")).toContain("No matches");
+    expect(calls.mock.calls.some(([s]) => /\b(?:images|requests|image_chunks)\b/i.test(s))).toBe(false);
+    calls.mockClear();
+    const photo = await view("images", "25%_EAST");
+    expect(photo).toContain(href);
+    expect(photo).not.toContain(anchor);
+    expect(photo).toContain("Shore &lt;print&gt;");
+    expect(photo).toContain("Coast <mark>25%_east</mark> &amp; north");
+    expect(calls.mock.calls.some(([s]) => /\b(?:documents|requests|image_chunks|image_links)\b/i.test(s))).toBe(false);
+    calls.mockClear();
+    const response = await view("requests", "tide report");
+    expect(response).toContain(anchor);
+    expect(response).toContain("<mark>Tide report</mark> &lt;script&gt;");
+    expect(response).toContain("Review &lt;print&gt;");
+    expect(response).toContain("Team &amp; Editor");
+    expect(response).toContain("done");
+    expect(response).not.toMatch(/private-destination|<script>|X{250}|Y{250}/);
+    expect(calls.mock.calls.some(([s]) => /\b(?:documents|images|image_chunks|deliver_to)\b/i.test(s))).toBe(false);
+    calls.mockRestore();
+    expect(await view("images", "SHORE")).toContain(href);
+    for (const q of ["review", "editor", "25%_east"]) expect(await view("requests", q)).toContain(anchor);
+    for (const q of ["25__east", "private-destination", "SHORE"]) expect(await view("requests", q)).not.toContain(anchor);
+    expect(store.getIndex(actor.userId, reference)).toEqual(index);
+    store.updateImage(actor, reference, { id: image.id, baseRevision: 1, title: "Updated caption" });
+    expect(await view("images", "shore")).not.toContain(href);
+    expect(await view("images", "updated caption")).toContain(href);
+    store.deleteImage(actor, reference, { id: image.id, baseRevision: 2 });
+    expect(await view("images", "updated caption")).not.toContain(href);
+    store.updateRequest(actor, reference, { id: request.id, baseRevision: 2, status: "open" });
+    expect(await view("requests", "tide report")).not.toContain(anchor);
+    store.closeBrain(actor, reference, false);
+    expect(await view("requests", "review")).not.toContain(anchor);
+  });
+
+  it("applies request and image scope before paging and keeps the category while widening", async () => {
+    const { store, get, actor, reference, token, path } = await fixture();
+    const near = store.createBrain(actor, { project: token, title: "Sibling" });
+    const far = store.createBrain(actor, { project: "Elsewhere", title: "Elsewhere" });
+    const other = { ...actor, userId: store.upsertUser("other@example.test", "unused") };
+    const foreign = store.createBrain(other, { project: "Separate", title: "Private task" });
+    const q = "Photo & drift";
+    for (const [author, ref, title] of [
+      [actor, near.reference, "Sibling"], [actor, far.reference, "Elsewhere"], [other, foreign.reference, "Private task"],
+    ] as const) {
+      store.createImage(author, ref, { title: title + " photo", description: q, data: testPicture().slice(0, 128) });
+      store.createRequest(author, ref, { title: title + " " + q, to: "Team" });
+    }
+    for (let i = 0; i < 21; i++) store.createRequest(actor, reference, { title: "Entry " + i, to: "Team", details: q });
+    const results = (type: string, scope = {}) => get("/search?" + new URLSearchParams({ type, q, ...scope }));
+    const first = await results("requests", { reference });
+    expect(first.headers.get("cache-control")).toBe("no-store");
+    const html = await first.text();
+    const ids = (s: string) => [...s.matchAll(/href="[^"]+#request-([^"]+)"/g)].map(m => m[1]);
+    expect(ids(html)).toHaveLength(20);
+    expect(html).toContain('name="type" value="requests"');
+    expect(html).not.toMatch(/Sibling|Elsewhere|Private task/);
+    const link = (label: string) => new RegExp('href="([^"]+)">' + label + '<').exec(html)![1]!.replaceAll("&amp;", "&");
+    for (const label of ["Next", "Search all projects", "Search this project"]) expect(link(label)).toContain("type=requests");
+    const second = await (await get(link("Next"))).text();
+    expect(ids(second)).toHaveLength(1);
+    expect(new Set([...ids(html), ...ids(second)]).size).toBe(21);
+    expect(second).toContain(path + "#request-");
+    const photos = await (await results("images", { project: token })).text();
+    expect(photos).toContain("Sibling photo");
+    expect(photos).not.toMatch(/Elsewhere|Private task/);
+    expect(await (await results("images", { reference })).text()).toContain("No matches");
+    for (const type of ["images", "requests"]) expect(await (await results(type)).text()).not.toContain("Private task");
+  });
+
+  it("rejects unknown or repeated search categories before reading any results", async () => {
+    const { get, store } = await fixture();
+    const read = vi.spyOn(store, "search");
+    for (const filter of ["type=", "type=unknown", "type=images&type=requests", "type=work&type=work"]) {
+      const res = await get("/search?q=tides&" + filter);
+      expect(res.status).toBe(400);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(await res.text()).not.toContain("Spring tides");
+    }
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("searches a project or one task and widens deliberately with the same phrase", async () => {
     const { get, store, actor, reference, token, path } = await fixture();
     const sibling = store.createBrain(actor, { project: token, title: "Second survey" });

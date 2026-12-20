@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "find-images-and-requests",
+    type: "new",
+    title: "Find images and agent requests by phrase",
+    text: "Choose Images or Agent requests in Search. Find a picture by its description or a request by its recipient, details or answer. Open a match to go straight to the item.",
+  },
+  {
+    date: "2026-12-20",
     id: "save-markdown",
     type: "new",
     title: "Save one document as Markdown",
