@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "retry-image-links",
+    type: "fixed",
+    title: "Retry an image upload after its file link expires",
+    text: "If your agent misses the reply to a successful upload, it can repeat the same request with the original idempotency key for 24 hours while the task stays open. It gets the saved image details without downloading the file again.",
+  },
+  {
+    date: "2026-12-20",
     id: "search-updates",
     type: "improved",
     title: "Find a past update",

@@ -165,6 +165,35 @@ describe("API keys", () => {
     expect((await call(t, key!, "open_project", { name: "Brand new" })).isError).toBe(true);
   });
 
+  it("checks ownership, project and write access before downloading or replaying a URL upload", async () => {
+    let calls = 0;
+    const t = testInstance({}, { fetch: async () => {
+      calls++;
+      return new Response(Buffer.from(PNG_1X1, "base64"));
+    } });
+    const cookie = await session(t);
+    const all = (await createKey(t, cookie, { name: "Writer" })).key!;
+    const reader = (await createKey(t, cookie, { name: "Reader", access: "read" })).key!;
+    const { reference } = (await call(t, all, "create_brain", { project: "First" })).body;
+    const second = (await call(t, all, "create_brain", { project: "Second" })).body;
+    const limited = (await createKey(t, cookie, { name: "Limited", projects: [second.project.token] })).key!;
+    const other = t.store.upsertUser("other@example.com", "x");
+    const { key: theirs } = await t.apiKeys.create(other, { name: "Theirs", access: "write" });
+    const request = { reference, title: "Map", source_url: "https://files.example/map", idempotency_key: "map" };
+    const created = await call(t, all, "upload_image", request);
+    expect(created.isError).toBe(false);
+    for (const key of [reader, limited, theirs]) {
+      const denied = await call(t, key, "upload_image", request);
+      expect(denied.body.error.code).toBe("forbidden");
+      expect(denied.body.image).toBeUndefined();
+    }
+    expect(calls).toBe(1);
+    const own = (await call(t, theirs, "create_brain", { project: "First" })).body.reference;
+    const independent = await call(t, theirs, "upload_image", { ...request, reference: own });
+    expect(independent.body.image.url).not.toBe(created.body.image.url);
+    expect(calls).toBe(2);
+  });
+
   it("never lets a key close a brain", async () => {
     const t = testInstance();
     const cookie = await session(t);
