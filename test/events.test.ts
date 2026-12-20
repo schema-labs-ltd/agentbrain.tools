@@ -85,6 +85,7 @@ describe("delivery scheduling", () => {
         ["read_documents", { reference, document_ids: [document.id] }],
         ["get_changes", { reference, cursor: "0" }],
         ["list_projects", {}],
+        ["list_activity", { reference }],
         ["list_requests", {}],
         ["search_brains", { query: "Notes" }],
       ] as const) {

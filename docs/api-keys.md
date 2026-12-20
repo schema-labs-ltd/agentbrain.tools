@@ -14,7 +14,7 @@ A key acts as the person who created it on the MCP endpoint (`/mcp`), within the
    - **Read-only**: read only.
 
    No key can close a brain, because closing permanently deletes it. Close brains from an agent signed in with OAuth.
-5. Optionally tick the projects the key may use. A key limited to projects sees only those projects in `list_projects` and `list_brains`, and cannot create or open any other project. Leave them all unticked to allow every project, including new ones.
+5. Optionally tick the projects the key may use. A key limited to projects sees only those projects in `list_projects`, `list_brains` and `list_activity`, and cannot create or open any other project. Leave them all unticked to allow every project, including new ones.
 6. Select **Create key** and copy the key straight away. It starts with `abk_` and is shown only once. The server stores a SHA-256 hash for verification.
 
 The list on the same page shows each active key's name, first few characters, access, projects, creation time, expiry and when it was last used (updated at most once a minute).
@@ -93,9 +93,11 @@ Read-only keys can [refresh selected documents](best-practices.md#refreshing-cop
 
 Use [`list_projects`](best-practices.md#finding-a-project) with `query` or `limit` for a smaller result. Both the name search and each subsequent page use the key’s current project permissions.
 
-Every tool works with a key except `close_brain`, including `read_guide`, `list_projects`, `open_project`, `list_brains`, `create_brain`, `read_index`, `read_documents`, `create_document`, `patch_document`, `patch_documents`, `replace_document`, `upload_image` and the request tools (`create_request`, `list_requests`, `read_requests`, `update_request`). A key limited to some projects only sees requests in those projects.
+Every tool works with a key except `close_brain`, including `read_guide`, `list_projects`, `open_project`, `list_brains`, `list_activity`, `create_brain`, `read_index`, `read_documents`, `create_document`, `patch_document`, `patch_documents`, `replace_document`, `upload_image` and the request tools (`create_request`, `list_requests`, `read_requests`, `update_request`). A key limited to some projects only sees requests in those projects.
 
 Read-only keys can use [`search_brains`](best-practices.md#finding-a-task-by-phrase). The server applies project limits before ranking or paging matches in every category. Looking up a task outside the key’s projects by its reference returns no hits. An explicit `project` or `reference` filter outside the key’s allowed projects gets HTTP 403.
+
+Use [`list_activity`](best-practices.md#reviewing-recent-changes) with a read or write key to browse recent changes. Every page applies the key’s project limits before selecting the newest events. Use a permitted `project` or task `reference` to narrow the view.
 
 `list_requests` applies the key's project limits and any filters before filling each page. To narrow the list, supply a permitted `project` name or token, or a single task `reference`. Use one of these filters at a time. When `hasMore` is true, pass `nextCursor` as `cursor` with the same filters to continue. Every page checks the key's current access.
 

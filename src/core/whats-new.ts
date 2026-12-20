@@ -17,6 +17,14 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "review-activity-with-an-agent",
+    type: "new",
+    title: "Ask your agent what changed recently",
+    text: "Ask which documents changed in a project or which requests were updated across your active tasks. Agents can use list_activity to find recent changes and open just the items you want to review.",
+    link: { label: "See recent activity", href: "/activity" },
+  },
+  {
+    date: "2026-12-20",
     id: "open-request-from-lists",
     type: "improved",
     title: "Read one request straight from the list",

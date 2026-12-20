@@ -11,6 +11,8 @@ A read-only website lets you browse your projects, tasks and documents from a de
 
 Brains can also hold images (PNG, JPEG, GIF, WebP) so agents can pass on screenshots, mock-ups and diagrams. Agents upload them with a one-time upload link, an https URL or inline base64, see them in the index, fetch them as image content with `read_image`, and refer to them from documents as `![alt](image:<id>)`. Each image also gets a public, unguessable URL that can be pasted into GitHub or other tools. See [Images](docs/best-practices.md#12-images).
 
+Ask an agent [what changed recently](docs/best-practices.md#reviewing-recent-changes) across your active tasks. The read-only `list_activity` tool can narrow the timeline to one project, task or kind of change. Use the returned references to read the work that matters.
+
 If you remember a phrase but have lost the reference, ask your agent to [find the task](docs/best-practices.md#finding-a-task-by-phrase). The read-only `search_brains` tool finds tasks and documents by default. Ask for an image by description or an agent request by its answer to search those separately. You can narrow the search to one project or task.
 
 An agent with complete copies of selected documents can [refresh those copies](docs/best-practices.md#refreshing-copies-you-already-have) in one call. `read_documents` can skip sending unchanged Markdown.

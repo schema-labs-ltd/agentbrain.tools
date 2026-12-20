@@ -11,6 +11,10 @@ Agent Brain records every change to a brain in a durable change feed: brain crea
 
 Events announce changes and requests. They name the document, image or request, revision and client, but never include document content, and receiving one never authorises an agent to act (as the [MCP events extension](https://modelcontextprotocol.io/extensions/events/overview) also says). The user tells each agent whether, and how, it should respond. An agent that is told to follow a brain reads the documents it needs with `read_documents`, and an agent told to handle requests reads them with `read_requests`.
 
+## Browsing recent changes
+
+Use [`list_activity`](best-practices.md#reviewing-recent-changes) to browse retained changes on active tasks across permitted projects. It follows the [website timeline](website.md#recent-activity), newest first. It reads metadata and leaves task cursors and notification delivery unchanged. For reliable catch-up on a specific task, keep using `get_changes` with the cursor from `read_index` or a previous `get_changes` call.
+
 ## ChatGPT (MCP events over webhooks)
 
 The server advertises the `events` capability (and `extensions["io.modelcontextprotocol/events"]`, the extension's own identifier) on `/mcp` and answers `events/list`, `events/subscribe`, `events/unsubscribe` and `events/poll` on the same OAuth-protected endpoint as the tools. There are two events, each with webhook and poll delivery:

@@ -1,4 +1,4 @@
-import type { Sql } from "./sql.js";
+import type { Sql, SqlValue } from "./sql.js";
 
 export const ACTIVITY_TYPES = ["brain", "document", "image", "request"] as const;
 export interface ActivityQuery<Cursor = number> {
@@ -11,6 +11,10 @@ export interface ActivityQuery<Cursor = number> {
 // keep an unambiguous boundary even if that event has since been pruned.
 export type ActivityPosition = { created_at: number; brain_id: string; seq: number };
 export type AccountActivityQuery = ActivityQuery<ActivityPosition>;
+
+export function activityCursor(row: ActivityPosition): string {
+  return `${row.created_at}.${row.brain_id}.${row.seq}`;
+}
 
 export function activityPosition(values: string[]): ActivityPosition | undefined {
   if (values.length !== 1) return undefined;
@@ -27,7 +31,7 @@ export type ActivityRow = ActivityPosition & {
   request_title: string | null; request_status: string | null; request_to: string | null; request_revision: number | null;
 };
 
-type AccountRow = ActivityRow & { project_id: string; project_name: string; brain_title: string | null };
+type AccountRow = ActivityRow & { id: string; project_id: string; project_name: string; brain_title: string | null };
 
 const fields = `e.brain_id, e.seq, e.type, e.document_id, e.revision, e.actor, e.created_at, r.title, r.summary,
   EXISTS (SELECT 1 FROM revisions prev WHERE prev.brain_id = r.brain_id AND prev.document_id = r.document_id
@@ -53,33 +57,41 @@ export function taskActivityRows(sql: Sql, brainId: string, query: ActivityQuery
 
 // Small projects can read their own history directly. For larger ones, take
 // ordered ranges of events_activity, as for the whole account.
-type ProjectScope = { id: string; byTask: boolean };
-function projectScope(sql: Sql, userId: string, id: string): ProjectScope {
-  // Stop the probe after 1,001 keys even for a project with millions of
+type ActivityScope = { filter: string; params: SqlValue[]; byTask: boolean };
+function activityScope(sql: Sql, userId: string, projects?: readonly string[] | null, brainId?: string): ActivityScope | undefined {
+  if (!projects && !brainId) return undefined;
+  let filter = "";
+  const params: SqlValue[] = [];
+  if (projects) {
+    filter = projects.length === 1 ? "AND b.project_id = ?" : "AND b.project_id IN (SELECT value FROM json_each(?))";
+    params.push(projects.length === 1 ? projects[0]! : JSON.stringify(projects));
+  }
+  if (brainId) return { filter: filter + " AND b.id = ?", params: [...params, brainId], byTask: true };
+  // Stop the probe after 1,001 keys even for projects with millions of
   // changes. CROSS JOIN keeps the indexed lookup on each task's events.
   const more = sql.all(
     `SELECT 1 FROM brains b CROSS JOIN events e ON e.brain_id = b.id
-     WHERE b.user_id = ? AND b.project_id = ? AND b.status = 'active' LIMIT 1 OFFSET 1000`,
-    userId, id,
+     WHERE b.user_id = ? ${filter} AND b.status = 'active' LIMIT 1 OFFSET 1000`,
+    userId, ...params,
   );
-  return { id, byTask: more.length === 0 };
+  return { filter, params, byTask: more.length === 0 };
 }
 
 // Only the owner of both the active task and its project may see the result.
-function accountWindow(sql: Sql, userId: string, query: AccountActivityQuery, limit: number, project?: ProjectScope): AccountRow[] {
+function accountWindow(sql: Sql, userId: string, query: AccountActivityQuery, limit: number, scope?: ActivityScope): AccountRow[] {
   const { before, after, type } = query;
   const cursor = before ?? after;
   const direction = after ? "ASC" : "DESC";
   const types = type ? [type] : ACTIVITY_TYPES;
   const range = `SELECT e.created_at, e.brain_id, e.seq, b.title AS brain_title, b.project_id, p.name AS project_name
-    FROM brains b ${project?.byTask ? "CROSS " : ""}JOIN events e ON e.brain_id = b.id
+    FROM brains b ${scope?.byTask ? "CROSS " : ""}JOIN events e ON e.brain_id = b.id
     JOIN projects p ON p.id = b.project_id AND p.user_id = b.user_id
-    WHERE b.user_id = ? AND b.status = 'active' ${project ? "AND b.project_id = ?" : ""}
+    WHERE b.user_id = ? AND b.status = 'active' ${scope?.filter ?? ""}
       AND json_valid(e.actor) AND json_extract(e.actor, '$.user') = ?
-      AND ${project?.byTask ? "e.type GLOB ?" : "substr(e.type, 1, instr(e.type, '.') - 1) = ?"}
+      AND ${scope?.byTask ? "e.type GLOB ?" : "substr(e.type, 1, instr(e.type, '.') - 1) = ?"}
       ${cursor ? `AND (e.created_at, e.brain_id, e.seq) ${after ? ">" : "<"} (?, ?, ?)` : ""}`;
   const params = types.flatMap(kind => [
-    userId, ...(project ? [project.id] : []), userId, project?.byTask ? kind + ".*" : kind,
+    userId, ...(scope?.params ?? []), userId, scope?.byTask ? kind + ".*" : kind,
     ...(cursor ? [cursor.created_at, cursor.brain_id, cursor.seq] : []),
   ]);
   // Read revision and item metadata only for the selected page.
@@ -88,7 +100,7 @@ function accountWindow(sql: Sql, userId: string, query: AccountActivityQuery, li
        ${types.map(() => range).join(" UNION ALL ")}
        ORDER BY e.created_at ${direction}, e.brain_id ${direction}, e.seq ${direction} LIMIT ?
      )
-     SELECT ${fields}, s.project_id, s.project_name, s.brain_title
+     SELECT e.id, ${fields}, s.project_id, s.project_name, s.brain_title
      FROM selected s JOIN events e ON e.brain_id = s.brain_id AND e.seq = s.seq
      ${details}
      ORDER BY s.created_at DESC, s.brain_id DESC, s.seq DESC`,
@@ -96,8 +108,17 @@ function accountWindow(sql: Sql, userId: string, query: AccountActivityQuery, li
   );
 }
 
+/** A single newest-first window, without the website's reverse navigation probe. */
+export function recentActivityRows(
+  sql: Sql, userId: string, query: Pick<AccountActivityQuery, "type" | "before">,
+  limit: number, projects?: readonly string[] | null, brainId?: string,
+) {
+  if (projects?.length === 0) return [];
+  return accountWindow(sql, userId, query, limit, activityScope(sql, userId, projects, brainId));
+}
+
 export function accountActivityRows(sql: Sql, userId: string, query: AccountActivityQuery, projectId?: string) {
-  const project = projectId === undefined ? undefined : projectScope(sql, userId, projectId);
+  const project = projectId === undefined ? undefined : activityScope(sql, userId, [projectId]);
   const rows = accountWindow(sql, userId, query, 21, project);
   let older = false, newer = false;
   if (query.after) {
