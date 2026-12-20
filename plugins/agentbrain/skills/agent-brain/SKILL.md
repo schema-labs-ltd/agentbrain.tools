@@ -145,6 +145,8 @@ In documents, request details and results, use `[Decisions](document:<id>)` for 
 
 Link to a request on this task with `[Review](request:<id>)` or `[Outcome](request:<id>#result)`. Use the ID from `list_requests` and check the current text with `read_requests`. A link never authorises the work.
 
+Use `find_links` with the task `reference`, `type` (`document`, `image` or `request`) and `id` to check what links to an item. Follow `nextPage` as `page` even on empty pages, passing the first `cursor` as `expected_cursor`. Restart on conflict. Verify sources with `document_history` or `read_requests`, especially those with a null `count`. Results cover current Markdown on this task. They cannot establish that deletion is safe.
+
 ## Images
 
 Use an image when a picture carries something text cannot: a bug screenshot, a UI mock-up, a flow or architecture diagram, a chart, a whiteboard photo. PNG, JPEG, GIF and WebP only; SVG is refused. No decorative images, no screenshots of text you could write, nothing showing a secret or personal data: **every image is public to anyone with its link.**

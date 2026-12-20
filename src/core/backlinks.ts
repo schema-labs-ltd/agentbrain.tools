@@ -17,6 +17,7 @@ export interface Backlinks {
   collection: LinkCollection;
   id: string;
   title: string;
+  revision: number;
   page: number;
   hasMore: boolean;
   sources: (Omit<Candidate, "source"> & { count: number | null })[];
@@ -25,8 +26,8 @@ export interface Backlinks {
 /** The caller has checked that this task is active and belongs to this user. */
 export function backlinks(sql: Sql, brainId: string, userId: string, collection: LinkCollection, id: string, page: number): Backlinks {
   const target = collection === "requests"
-    ? one<{ title: string }>(sql, "SELECT title FROM requests WHERE brain_id = ? AND id = ? AND user_id = ?", brainId, id, userId)
-    : one<{ title: string }>(sql, `SELECT title FROM ${collection === "images" ? "images" : "documents"} WHERE brain_id = ? AND id = ? AND deleted = 0`, brainId, id);
+    ? one<{ title: string; revision: number }>(sql, "SELECT title, revision FROM requests WHERE brain_id = ? AND id = ? AND user_id = ?", brainId, id, userId)
+    : one<{ title: string; revision: number }>(sql, `SELECT title, revision FROM ${collection === "images" ? "images" : "documents"} WHERE brain_id = ? AND id = ? AND deleted = 0`, brainId, id);
   if (!target) throw new BrainError("not_found", "This item is unavailable.");
 
   // Keep only small keys during the sort. The ID is a necessary but insufficient
@@ -59,5 +60,5 @@ export function backlinks(sql: Sql, brainId: string, userId: string, collection:
     const count = source === null ? null : countItemLinks(source, collection, id);
     if (count !== 0) sources.push({ ...item, count });
   }
-  return { collection, id, title: target.title, page, hasMore: rows.length > PAGE_SIZE, sources };
+  return { collection, id, title: target.title, revision: target.revision, page, hasMore: rows.length > PAGE_SIZE, sources };
 }

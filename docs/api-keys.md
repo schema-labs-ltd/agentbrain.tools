@@ -91,6 +91,8 @@ With Anthropic's MCP connector, set `authorization_token` on the server entry in
 
 For [a short inventory](best-practices.md#getting-a-short-index), pass `compact: true` to `read_index`. The key still needs read access to this project.
 
+Read-only keys can [check links to an item](best-practices.md#checking-links-before-editing) with `find_links`. Every page checks the project grant.
+
 Read-only keys can [read one section](best-practices.md#reading-one-section) with `document_outline` and `document_history`. Each call checks access to the saved revision.
 
 Read-only keys can [refresh selected documents](best-practices.md#refreshing-copies-you-already-have) with `read_documents`. Supply `known_revisions` only for complete copies from this task. The key still needs access to the project on each read.
