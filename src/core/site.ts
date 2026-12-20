@@ -2,7 +2,7 @@ import { FAVICON_LINK } from "./assets.js";
 import type { AccountActivityQuery } from "./activity.js";
 import { clerkScripts, type ClerkPage } from "./clerkui.js";
 import { SEARCH_MAX_LENGTH, SEARCH_TYPES, type SearchHit, type SearchResults, type SearchType } from "./search.js";
-import { escapeHtml as esc, documentReference, escapeSectionLabel, imageReference, renderMarkdown, safeHref, taskMarkdown, type DocumentSection } from "./markdown.js";
+import { escapeHtml as esc, documentReference, requestReference, escapeSectionLabel, imageReference, renderMarkdown, safeHref, taskMarkdown, type DocumentSection } from "./markdown.js";
 import { KEY_LIFETIMES, MAX_KEY_NAME_LENGTH, type ApiKeySummary } from "./apikeys.js";
 import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisions.js";
 import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
@@ -711,6 +711,16 @@ ${link}</div></li>`;
   return `<h2 class="section">Requests</h2><p class="muted">Work one agent asked another to do. Agents only act on these when their user has told them to.</p><ul class="list">${items}</ul>`;
 }
 
+const LINK_STYLE = `
+.doc-links { margin:0 0 16px; }
+.doc-links summary { width:fit-content; cursor:pointer; font-size:15px; font-weight:600; color:var(--accent); padding:6px 0; }
+.doc-links p { margin:4px 0 12px; color:var(--muted); font-size:14px; }
+.doc-links div { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:10px 16px; }
+.doc-links label { font-weight:600; font-size:14px; min-width:0; }
+.doc-links .ref { width:100%; margin:4px 0 0; color:var(--fg); resize:vertical; }
+.doc-links :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+`;
+
 export function requestPage(user: SiteUser, brain: BrainSummary, r: RequestDetail): string {
   const base = brainPath(brain.reference);
   const options = taskMarkdown(base);
@@ -721,11 +731,26 @@ export function requestPage(user: SiteUser, brain: BrainSummary, r: RequestDetai
       { href: base, label: brainTitle(brain) }, { label: "Request" }])}
 <h1><bdi>${esc(r.title)}</bdi> ${requestStatus(r.status)}</h1>
 ${requestMeta(r)}
+<details class="doc-links">
+<summary>Link to this request</summary>
+<p>Copy a Markdown link into a document or another request on this task. It always opens the current version.</p>
+<div>
+<label>Request<textarea class="ref" readonly rows="3">${esc(requestReference(r.id, r.title))}</textarea></label>
+${r.result ? `<label>Result<textarea class="ref" readonly rows="3">${esc(requestReference(r.id, r.title, true))}</textarea></label>` : ""}
+</div>
+</details>
 <h2 class="section">Details</h2>
 ${r.details ? `<div class="md">${renderMarkdown(r.details, options)}</div>` : '<p class="empty">No details supplied.</p>'}
-${r.result ? `<h2 class="section">Result</h2><div class="md">${renderMarkdown(r.result, options)}</div>` : ""}
+${r.result
+  ? `<h2 class="section" id="result" tabindex="-1">Result</h2><div class="md">${renderMarkdown(r.result, options)}</div>`
+  : '<p class="empty" id="result" tabindex="-1">No result recorded.</p>'}
 <nav class="pages" aria-label="Task"><a href="${esc(card)}">Back to this request on the task</a></nav>`,
     user,
+    { styles: LINK_STYLE + `
+#result { scroll-margin-top:112px; }
+#result:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+#result.empty:not(:target) { display:none; }
+` },
   );
 }
 
@@ -914,15 +939,8 @@ ${images ? `<h2 class="section">Images</h2>${images}` : ""}
   );
 }
 
-const DOCUMENT_STYLE = `
+const DOCUMENT_STYLE = LINK_STYLE + `
 #source-match { scroll-margin-top:clamp(120px, 30vh, 320px); outline:2px solid var(--accent); outline-offset:2px; }
-.doc-links { margin:0 0 16px; }
-.doc-links summary { width:fit-content; cursor:pointer; font-size:15px; font-weight:600; color:var(--accent); padding:6px 0; }
-.doc-links p { margin:4px 0 12px; color:var(--muted); font-size:14px; }
-.doc-links div { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:10px 16px; }
-.doc-links label { font-weight:600; font-size:14px; min-width:0; }
-.doc-links .ref { width:100%; margin:4px 0 0; color:var(--fg); resize:vertical; }
-.doc-links :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 .sections { background:var(--card); border:1px solid var(--line); border-radius:12px; margin-bottom:16px; }
 .sections summary { padding:11px 16px; cursor:pointer; font-weight:600; color:var(--accent); }
 .sections small { color:var(--muted); font-size:14px; font-weight:400; margin-inline-start:8px; }

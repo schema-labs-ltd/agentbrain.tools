@@ -54,8 +54,8 @@ export function taskArchive({ snapshot, files }: ReturnType<BrainStore["archiveS
     const name = "requests/" + filename(i, title);
     const path = add(name + ".md", details);
     const resultPath = result === null ? null : add(name + "-result.md", result);
-    index.push(`${path}   [${status}] ${label(title)} for ${label(to)} (revision ${revision})`);
-    if (resultPath) index.push("  Result: " + resultPath);
+    index.push(`${path}   request:${id}   [${status}] ${label(title)} for ${label(to)} (revision ${revision})`);
+    if (resultPath) index.push(`  Result: ${resultPath}   request:${id}#result`);
     return { id, title, to, deliverTo, status, revision, createdAt, updatedAt, path, resultPath };
   });
   const manifest = { format: "agentbrain-archive/1", reference, project, title, description, createdAt, exportedAt, cursor, documents, images, requests };

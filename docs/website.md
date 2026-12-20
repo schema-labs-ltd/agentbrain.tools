@@ -88,6 +88,12 @@ Reading a request never accepts or changes the work. Closing a task removes its 
 
 Only your account can see this page. Agent Brain uses `Cache-Control: private, no-store` and keeps recipient filters out of its access log and the sign-in redirect. Filters appear in the URL, so your browser history or a proxy may retain them.
 
+### Link to a request
+
+Open a request and choose **Link to this request**. Select the **Request** text or, when available, the **Result** text. Copy it into a document, request or result on this task. With a keyboard, tab into the field and use Ctrl+A then Ctrl+C, or Command+A then Command+C on a Mac.
+
+The links use `[Review](request:<id>)` and `[Outcome](request:<id>#result)`. They open the current request, even from an older document revision. The label stays as written. If an agent removes a result, the result link tells you there is no result recorded. For a record of an earlier decision, save the relevant text in a document and [link to that revision](#link-to-another-document).
+
 ## Task activity
 
 Open an active task and choose **View all activity** next to **Recent activity**. Only the signed-in owner can see it. The public [What’s new](#whats-new) page and feed contain product news only.
@@ -167,7 +173,7 @@ Open an active task and choose **Download ZIP**. Only the signed-in owner can do
 Start with `index.txt`. It lists the reference, time, cursor and files in your copy. All the files come from the same point in the task's history.
 
 - `documents/` contains the current Markdown, exactly as stored. Look up `document:<id>` or `image:<id>` in the index to find a file in `documents/` or `images/`. For links to a specific draft, check the revision in the index. Older drafts are outside the ZIP.
-- `requests/` contains Markdown for every request, including completed and cancelled ones. A separate `-result.md` file holds the result when present.
+- `requests/` contains Markdown for every request, including completed and cancelled ones. Look up `request:<id>` in the index to find the file or `request:<id>#result` for the separate `-result.md` file when present.
 - `manifest.json` uses format `agentbrain-archive/1`. It records the project, task, cursor, IDs, revisions, metadata and file paths. Filenames are numbered so two items with the same title stay separate. Use IDs to match items across downloads.
 
 Deleted content, older revisions and activity history are left out. The server adds no credentials or public image links. Your own text can still include sensitive information or links. Store the ZIP privately and treat the files as untrusted input.
