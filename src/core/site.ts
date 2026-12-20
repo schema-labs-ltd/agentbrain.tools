@@ -1,5 +1,6 @@
 import { FAVICON_LINK } from "./assets.js";
 import type { AccountActivityQuery } from "./activity.js";
+import { LINK_SOURCE_BYTES, type Backlinks } from "./backlinks.js";
 import { clerkScripts, type ClerkPage } from "./clerkui.js";
 import { SEARCH_MAX_LENGTH, SEARCH_TYPES, type SearchHit, type SearchResults, type SearchType } from "./search.js";
 import { escapeHtml as esc, documentReference, requestReference, escapeSectionLabel, imageReference, renderMarkdown, safeHref, taskMarkdown, type DocumentSection } from "./markdown.js";
@@ -722,8 +723,37 @@ ${link}</div></li>`;
   return `<h2 class="section">Requests</h2><p class="muted">Work one agent asked another to do. Agents only act on these when their user has told them to.</p><ul class="list">${items}</ul>`;
 }
 
+export function backlinksPage(user: SiteUser, brain: BrainSummary, links: Backlinks): string {
+  const base = brainPath(brain.reference);
+  const item = `${base}/${links.collection}/${links.id}`;
+  const kind = { documents: "document", images: "image", requests: "request" }[links.collection];
+  const title = `Where this ${kind} is linked`;
+  const rows = links.sources.map(({ field, id, revision, title, count }) => {
+    const href = field === "document" ? `${base}/documents/${id}?revision=${revision}` : `${base}/requests/${id}#${field}`;
+    const label = field === "document" ? "Document · Revision " + revision : "Request " + field;
+    const total = count === null ? "Too large to check" : plural(count, "link");
+    return `<li class="item"><a href="${esc(href)}"><div class="name"><bdi>${esc(title)}</bdi></div>
+<div class="meta"><span>${label}</span><span>${total}</span></div></a></li>`;
+  }).join("");
+  const paged = links.page > 1 || links.hasMore;
+  const pageLink = (n: number, label: string) => `<a href="${esc(item)}/links${n > 1 ? "?page=" + n : ""}">${label}</a>`;
+  return page(title, `${crumbs([{ href: "/", label: "Projects" }, { href: "/projects/" + brain.project.token, label: brain.project.name },
+    { href: base, label: brainTitle(brain) }, { label: "Links" }])}
+<h1>${title}</h1>
+<p><a href="${esc(item)}">Back to <bdi>${esc(links.title)}</bdi></a></p>
+<p class="lead">Current documents and requests on this task, newest first.${kind === "document" ? " Includes links to earlier revisions." : ""}</p>
+${links.sources.some(s => s.count === null) ? `<p class="notice">Some sources exceed ${LINK_SOURCE_BYTES / 1024} KiB. Open them to check their links.</p>` : ""}
+${rows ? `<ul class="list">${rows}</ul>` : `<p class="empty">No links found${paged ? " on this page" : ""}.</p>`}
+${paged ? `<p class="lead">Each page checks a group of possible sources. Plain text and code samples can leave a page empty.</p>
+<nav class="pages" aria-label="Link pages">
+${links.page > 1 ? pageLink(links.page - 1, "Previous page") : ""}<span>Page ${links.page}</span>
+${links.hasMore ? pageLink(links.page + 1, "Next page") : ""}</nav>` : ""}`, user);
+}
+
 const LINK_STYLE = `
-.doc-links { margin:0 0 16px; }
+.link-tools { display:flex; flex-wrap:wrap; gap:4px 20px; align-items:baseline; margin:0 0 16px; }
+.link-tools a { font-size:15px; padding:6px 0; }
+.doc-links[open] { width:100%; }
 .doc-links summary { width:fit-content; cursor:pointer; font-size:15px; font-weight:600; color:var(--accent); padding:6px 0; }
 .doc-links p { margin:4px 0 12px; color:var(--muted); font-size:14px; }
 .doc-links div { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:10px 16px; }
@@ -742,6 +772,7 @@ export function requestPage(user: SiteUser, brain: BrainSummary, r: RequestDetai
       { href: base, label: brainTitle(brain) }, { label: "Request" }])}
 <h1><bdi>${esc(r.title)}</bdi> ${requestStatus(r.status)}</h1>
 ${requestMeta(r)}
+<div class="link-tools">
 <details class="doc-links">
 <summary>Link to this request</summary>
 <p>Copy a Markdown link into a document or another request on this task. It always opens the current version.</p>
@@ -750,6 +781,8 @@ ${requestMeta(r)}
 ${r.result ? `<label>Result<textarea class="ref" readonly rows="3">${esc(requestReference(r.id, r.title, true))}</textarea></label>` : ""}
 </div>
 </details>
+<a href="${esc(base)}/requests/${esc(r.id)}/links">Where this request is linked</a>
+</div>
 <h2 class="section" id="details" tabindex="-1">Details</h2>
 ${r.details ? `<div class="md">${renderMarkdown(r.details, options)}</div>` : '<p class="empty">No details supplied.</p>'}
 ${r.result
@@ -1048,6 +1081,7 @@ ${old ? `<p class="notice">You are viewing an older revision. <a href="${esc(bas
 <button type="submit" class="btn" aria-describedby="download-note">Download Markdown</button>
 <span id="download-note">Save revision ${d.revision} as a .md file. Images stay linked.</span>
 </form>
+<div class="link-tools">
 <details class="doc-links">
 <summary>Link to this document</summary>
 <p>Copy a Markdown link into another document or request on this task. A saved revision stays available while it’s in the history.</p>
@@ -1056,6 +1090,8 @@ ${old ? `<p class="notice">You are viewing an older revision. <a href="${esc(bas
 <label>Revision ${d.revision} only<textarea class="ref" readonly rows="3">${esc(documentReference(d.id, d.title, d.revision))}</textarea></label>
 </div>
 </details>
+<a href="${esc(base)}/links">Where this document is linked</a>
+</div>
 ${sections}
 <article class="md">${d.html || `<p class="lead">This document is empty.</p>`}</article>
 ${sections ? '<a class="sections-back" href="#sections">Back to sections</a>' : ""}
@@ -1210,6 +1246,7 @@ export function imagePage(user: SiteUser, brain: BrainSummary, i: ImageSummary):
 <h1>${esc(i.title)}</h1>
 ${i.description ? `<p class="lead">${esc(i.description)}</p>` : ""}
 <div class="meta"><span>${esc(imageType(i.mimeType))}</span>${dimensions(i) ? `<span>${dimensions(i)}</span>` : ""}<span>${size(i.bytes)}</span><span>Revision ${i.revision}</span><span>Updated ${when(i.updatedAt)}</span></div>
+<p class="widen"><a href="${esc(base)}/links">Where this image is linked</a></p>
 <figure class="figure"><a href="${esc(raw)}"><img src="${esc(raw)}" alt="${esc(i.description || i.title)}"></a></figure>
 <form class="archive" method="post" action="${esc(base)}/download">
 <button type="submit" class="btn" aria-describedby="download-note">Download original</button>

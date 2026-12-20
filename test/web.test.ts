@@ -418,6 +418,132 @@ describe("website", () => {
     expect(await (await view(reference)).text()).toContain("This task was closed");
   });
 
+  it("finds real links to an item in current Markdown without reading unrelated bodies", async () => {
+    const t = testInstance();
+    const { actor, brain: { reference }, docId } = await seed(t);
+    const task = pathOf(reference);
+    const target = t.store.createRequest(actor, reference, { to: "Editor", title: "Review", details: "Unrelated details" }).request;
+    const picture = t.store.createImage(actor, reference, { title: "Bay", data: testPicture().slice(0, 128) }).image;
+    if (!("url" in picture)) throw new Error("Expected a live picture");
+    const doc = "[Tide](document:" + docId + ")";
+    const image = "![Tide](image:" + picture.id + ")";
+    const request = "[Tide](request:" + target.id + "#result)";
+    const escaped = "[Bay](document\\:" + docId + ")";
+    const markdown = [
+      "# Survey", "> [**Tide**][one] and " + escaped, "[one]: DOCUMENT:" + docId.toUpperCase() + "?revision=1#h-%E6%B5%B7",
+      "[" + image + "](document:" + docId + ")", request, "[Next](REQUEST:" + target.id.toUpperCase() + ")",
+      "Private source body",
+    ].join("\n\n");
+    const title = "測定 <low> & high";
+    const saved = t.store.createDocument(actor, reference, { title, markdown }).document;
+    const other = t.store.createRequest(actor, reference, { title, to: "Team", details: doc + " " + image + " " + request }).request;
+    t.store.updateRequest(actor, reference, { id: other.id, baseRevision: 1, status: "done", result: request + " " + image + " " + doc });
+    const decoys = [
+      docId, "`" + doc + " " + request + "`", "```md\n" + image + "\n```", "[test](https://example.org/document:" + docId + ")",
+      "[unused]: document:" + docId, "[old](document:" + docId + "?revision=0)", "[sample](request:" + target.id + "#details)",
+      "![" + doc + "](https://example.org/alt)", "[sample](image:" + picture.id + ")", "<a href=\"document:" + docId + "\">",
+    ].join("\n\n");
+    t.store.createDocument(actor, reference, { title: "Examples", markdown: decoys });
+    t.store.createDocument(actor, reference, { title: "Unrelated", markdown: "Unrelated contents" });
+    const cookie = await session(t);
+    const get = (path: string) => t.fetch(BASE + path, { headers: { cookie } });
+    const before = t.store.getIndex(actor.userId, reference);
+    const docUrl = task + "/documents/" + docId;
+    const picUrl = task + "/images/" + picture.id;
+    const reqUrl = task + "/requests/" + target.id;
+    for (const [url, count] of [[docUrl, 3], [picUrl, 1], [reqUrl, 2]] as const) {
+      const reads = vi.spyOn(t.sql, "all");
+      const item = await (await get(url)).text();
+      expect(item).toContain('href="' + url + '/links"');
+      expect(reads.mock.calls.some(([q]) => q.includes("instr("))).toBe(false);
+      reads.mockClear();
+      const res = await get(url + "/links");
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+      const html = await res.text();
+      const queries = reads.mock.calls.filter(([q]) => /\b(documents|images|requests|revisions|image_chunks)\b/.test(q));
+      const rows = reads.mock.results.flatMap(r => r.type === "return" ? r.value : []);
+      reads.mockRestore();
+      expect(queries).toHaveLength(2);
+      expect(JSON.stringify(rows)).not.toMatch(/Unrelated contents|Unrelated details|Second \*\*version|public_token|image_chunks/);
+      expect(html).toContain('href="' + url + '"');
+      expect(html.match(/測定 &lt;low&gt; &amp; high/g)).toHaveLength(3);
+      expect(html).toContain('/documents/' + saved.id + '?revision=1"');
+      expect(html).toContain('/requests/' + other.id + '#details"');
+      expect(html).toContain('/requests/' + other.id + '#result"');
+      expect(html).toContain(count + (count === 1 ? " link" : " links"));
+      expect(html).not.toMatch(/Examples|Unrelated|Private source body|example.org/);
+      expect(html).not.toContain(picture.url);
+    }
+    expect(t.store.getIndex(actor.userId, reference)).toEqual(before);
+    t.store.replaceDocument(actor, reference, { id: saved.id, baseRevision: 1, markdown: "No links now" });
+    t.store.updateRequest(actor, reference, { id: other.id, baseRevision: 2, status: "open" });
+    const after = await (await get(docUrl + "/links")).text();
+    expect(after).not.toContain(saved.id);
+    expect(after).toContain(other.id + '#details"');
+    expect(after).not.toContain(other.id + '#result"');
+    expect((await (await get(docUrl + "?revision=1")).text())).toContain(docUrl + '/links"');
+    t.store.deleteImage(actor, reference, { id: picture.id, baseRevision: 1 });
+    expect((await get(picUrl + "/links")).status).toBe(404);
+  });
+
+  it("keeps links to an item inside one active task and account", async () => {
+    const t = testInstance();
+    const { actor, brain: { reference }, docId } = await seed(t);
+    const other = { ...actor, userId: t.store.upsertUser("another@example.test", "unused") };
+    const theirs = t.store.createBrain(other, { project: "Other" });
+    const second = t.store.createBrain(actor, { project: "Another" });
+    const markdown = "[Link](document:" + docId + ")";
+    const create = (name: string) => ({ title: name, markdown });
+    const privateDoc = t.store.createDocument(other, theirs.reference, create("Confidential")).document;
+    t.store.createDocument(actor, second.reference, create("Other task"));
+    const removed = t.store.createDocument(actor, reference, create("Removed")).document;
+    t.store.deleteDocument(actor, reference, { id: removed.id, baseRevision: 1 });
+    const invalid = t.store.createRequest(actor, reference, { title: "Another owner", to: "Reviewer", details: markdown }).request;
+    t.sql.run("UPDATE requests SET user_id = ? WHERE id = ?", other.userId, invalid.id);
+    const cookie = await session(t);
+    const get = (path: string) => t.fetch(BASE + path, { headers: { cookie } });
+    const url = (ref: string, id: string) => pathOf(ref) + "/documents/" + id + "/links";
+    const path = url(reference, docId);
+    const signedOut = await t.fetch(BASE + path);
+    expect(signedOut.headers.get("location")).toBe("/login?next=" + encodeURIComponent(path));
+    const empty = await (await get(path)).text();
+    expect(empty).toContain("No links found");
+    expect(empty).not.toMatch(/Other task|Confidential|Removed|Another owner/);
+    expect((await get(url(theirs.reference, privateDoc.id))).status).toBe(403);
+    expect((await get(url(second.reference, docId))).status).toBe(404);
+    expect((await get(pathOf(reference) + "/requests/" + invalid.id + "/links")).status).toBe(404);
+    expect((await get(path.replace("/documents/", "/other/"))).status).toBe(404);
+    t.store.deleteDocument(actor, reference, { id: docId, baseRevision: 2 });
+    expect((await get(path)).status).toBe(404);
+    t.store.closeBrain(actor, reference, false);
+    expect((await get(path)).status).toBe(410);
+  });
+
+  it("pages possible links to an item at tied times and flags oversized sources", async () => {
+    const t = testInstance({ LIMIT_DOCUMENT_BYTES: "200000" }, { now: () => 1_800_000_000_000 });
+    const { actor, brain: { reference }, docId } = await seed(t);
+    const link = "[See](document:" + docId + ")";
+    const create = (title: string, markdown: string) => t.store.createDocument(actor, reference, { title, markdown }).document.id;
+    const ids = Array.from({ length: 20 }, (_, i) => create("Source " + i, link));
+    const big = create("Long notes", link + "🧭".repeat(33000));
+    const cookie = await session(t);
+    const path = pathOf(reference) + "/documents/" + docId + "/links";
+    const get = (query: string) => t.fetch(BASE + path + query, { headers: { cookie } });
+    for (const bad of ["?page=1&page=2", "?page=01", "?page=0", "?page=1e40"]) expect((await get(bad)).status).toBe(400);
+    const reads = vi.spyOn(t.sql, "all");
+    const first = await (await get("")).text(), second = await (await get("?page=2")).text();
+    const rows = reads.mock.results.flatMap(r => r.type === "return" ? r.value : []);
+    reads.mockRestore();
+    expect(JSON.stringify(rows)).not.toContain("🧭");
+    expect(first).toContain(path + '?page=2"');
+    expect(second).toContain(path + '"');
+    expect(second).not.toContain("Next page");
+    const pages = first + second;
+    for (const id of [...ids, big]) expect(pages.split(id + '?revision=1"')).toHaveLength(2);
+    expect(pages).toContain("Too large to check");
+    expect(pages).toContain("128 KiB");
+  });
+
   it("opens request links from saved documents, request details and results without loading other requests", async () => {
     const t = testInstance();
     const { actor, brain: { reference } } = await seed(t);
@@ -1929,6 +2055,7 @@ describe("website caching", () => {
     expect(rules.headers.get("content-type")).toBe("application/speculationrules+json");
     const parsed = JSON.parse(await rules.text());
     expect(JSON.stringify(parsed)).toContain("/logout*");
+    expect(JSON.stringify(parsed)).toContain("/brains/*/*/*/*/links*");
     const landing = await (await t.fetch(`${BASE}/`, { headers: HTML })).text();
     expect(landing).toContain('<link rel="icon" href="/favicon.svg"');
     const versioned = await t.fetch(`${BASE}${CLERK_SIGNIN_URL}`);

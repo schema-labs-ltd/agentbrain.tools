@@ -1,9 +1,10 @@
 import { accountActivityRows, activityCursor, activityPosition, recentActivityRows, taskActivityRows, type AccountActivityQuery, type ActivityQuery, type ActivityRow } from "./activity.js";
 import { API_KEY_CLIENT_PREFIX, keyAccess } from "./apikeys.js";
+import { backlinks } from "./backlinks.js";
 import { BrainError } from "./errors.js";
 import { formatReference, newDocumentId, newOpaqueId, parseReference, type ParsedReference } from "./ids.js";
 import { detectImage, extensionFor, IMAGE_TYPES } from "./images.js";
-import { documentSections, taskMarkdown } from "./markdown.js";
+import { documentSections, taskMarkdown, type LinkCollection } from "./markdown.js";
 import { hasProjectGrant, projectHash } from "./oauth.js";
 import { changePage, compareLines, COMPARISON_BYTES, COMPARISON_LINES, MAX_REVISION_PART_BYTES, revisionPart } from "./revisions.js";
 import { searchLive, type SearchResults, type SearchType } from "./search.js";
@@ -1819,6 +1820,11 @@ export class BrainStore {
       requests: this.requestsForWebsite(row),
       activity: taskActivityRows(this.sql, row.id, {}, 20).map(activityItem),
     };
+  }
+
+  linksForWebsite(userId: string, reference: string, collection: LinkCollection, id: string, page: number) {
+    const row = this.loadActiveBrain(userId, reference);
+    return { brain: this.summary(row), links: backlinks(this.sql, row.id, userId, collection, id, page) };
   }
 
   requestForWebsite(userId: string, reference: string, id: string) {

@@ -114,6 +114,29 @@ function documentHref(href: string, base?: string): string | null {
   return base + "/" + id!.toLowerCase() + (revision ? "?revision=" + revision : "") + (section ? "#" + section : "");
 }
 
+export type LinkCollection = "documents" | "images" | "requests";
+
+/** Check the same Markdown destinations as the website, without rendering or highlighting any source. */
+export function countItemLinks(markdown: string, collection: LinkCollection, id: string): number {
+  const marked = new Marked({ gfm: true, breaks: false });
+  const tokens = marked.lexer(markdown);
+  const target = collection + "/" + id;
+  let count = 0;
+  marked.walkTokens(tokens, token => {
+    if (token.type === "image") {
+      // The renderer treats the alt text literally. Skip any links Marked found inside it.
+      const image = token as Tokens.Image;
+      image.tokens = [];
+      if (collection === "images" && IMAGE_REF.exec(image.href.trim())?.[1]?.toLowerCase() === id) count++;
+    } else if (token.type === "link" && collection !== "images") {
+      const { href } = token as Tokens.Link;
+      const path = collection === "documents" ? documentHref(href, collection) : requestHref(href, collection);
+      if (path?.split(/[?#]/, 1)[0] === target) count++;
+    }
+  });
+  return count;
+}
+
 export interface DocumentSection {
   id: string;
   depth: number;

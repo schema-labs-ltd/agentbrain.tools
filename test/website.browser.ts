@@ -1120,6 +1120,51 @@ test.describe("Request activity without JavaScript", () => {
     await checkPage(page);
   });
 
+  test("follows links to an item from documents, request details and results by keyboard", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const { reference } = (await call("create_brain", { project: "Coastal survey", title: "Compare readings" })).body;
+    const task = base + "/brains/" + reference.slice("agentBrain:".length).replace(".", "/");
+    const { document } = (await call("create_document", { reference, title: "Report", markdown: "# Monday" })).body;
+    const { image } = (await call("upload_image", {
+      reference, title: "Tide chart", description: "Monday at noon",
+      data_base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    })).body;
+    const { request } = (await call("create_request", { reference, title: "Review readings", to: "Editor" })).body;
+    const links = `[Report](document:${document.id}?revision=1#h-monday) ![Chart](image:${image.id}) [Check](request:${request.id})`;
+    const handover = (await call("create_document", { reference, title: "Handover", markdown: links + "\n\n" + links })).body.document;
+    const check = (await call("create_request", {
+      reference, title: "Check measurements", to: "Field team", details: links + "\n\nCompare readings.\n\n".repeat(30),
+    })).body.request;
+    await call("update_request", { reference, request_id: check.id, base_revision: 1, status: "done", result: links });
+    await page.goto(task);
+    await signIn(page);
+    for (const [kind, item, name] of [["document", document, "Report"], ["image", image, "Tide chart"], ["request", request, "Review readings"]] as const) {
+      const url = task + "/" + kind + "s/" + item.id;
+      await page.goto(url);
+      await checkPage(page);
+      const title = "Where this " + kind + " is linked";
+      await page.getByRole("link", { name: title }).press("Enter");
+      await expect(page.getByRole("heading", { name: title })).toBeVisible();
+      await expect(page.getByRole("listitem")).toHaveCount(3);
+      await checkPage(page);
+      if (kind === "document") {
+        await page.screenshot({ path: info.outputPath("linked-items.png") });
+        await page.getByRole("link", { name: /Handover.*2 links/ }).press("Enter");
+        await expect(page).toHaveURL(task + "/documents/" + handover.id + "?revision=1");
+        await page.goBack();
+        for (const section of ["details", "result"]) {
+          await page.getByRole("link", { name: new RegExp("Check measurements.*Request " + section) }).press("Enter");
+          await expect(page).toHaveURL(task + "/requests/" + check.id + "#" + section);
+          await expect(page.locator("#" + section)).toBeFocused();
+          await expect(page.locator("#" + section)).toBeInViewport({ ratio: 1 });
+          await page.goBack();
+        }
+      }
+      await page.getByRole("link", { name: "Back to " + name }).press("Enter");
+      await expect(page).toHaveURL(url);
+    }
+  });
+
   test("copies request links and follows a result through later edits by keyboard", async ({ page, site }, info) => {
     const { base, call } = site;
     const { reference } = (await call("create_brain", { project: "Coastal survey", title: "Review readings" })).body;
