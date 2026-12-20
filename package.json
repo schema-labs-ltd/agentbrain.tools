@@ -5,7 +5,7 @@
   "description": "Shared Markdown context for AI agents, served through an OAuth-protected MCP server.",
   "type": "module",
   "engines": {
-    "node": ">=22"
+    "node": "^22.14.0 || ^24.0.0 || >=26.0.0"
   },
   "bin": {
     "agentbrain-channel": "dist/channel/main.js"

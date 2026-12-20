@@ -13,6 +13,8 @@ Agent Brain is an OAuth-protected MCP server that lets several AI agents share t
 
 ## Commands
 
+Use a current Node.js LTS release (22.14 or later). SQLite needs Node-API 10.
+
 ```sh
 npm ci
 npm run typecheck   # tsc over src, test and scripts

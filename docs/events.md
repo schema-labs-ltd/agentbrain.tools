@@ -52,7 +52,7 @@ Keep using the normal Agent Brain connector (`claude mcp add --transport http â€
 
 ### Set it up
 
-1. Build the bridge from a checkout of this repository (Node 22 or later):
+1. Build the bridge from a checkout of this repository using a current Node.js LTS release (22.14 or later).
 
    ```sh
    git clone https://github.com/schema-labs-ltd/agentbrain.tools

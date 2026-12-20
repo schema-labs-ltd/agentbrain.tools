@@ -1,5 +1,5 @@
 import Database from "better-sqlite3";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -27,6 +27,21 @@ function writeDump(dir: string, lines: Iterable<string>): string {
 }
 
 describe("database dump and import", () => {
+  it("rejects Node-API 9 before the server or importer opens a database", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "agentbrain-runtime-"));
+    const target = join(dir, "copy.db");
+    const original = Object.getOwnPropertyDescriptor(process.versions, "napi")!;
+    try {
+      Object.defineProperty(process.versions, "napi", { value: "9" });
+      expect(() => openSqlite(target)).toThrow(/Node-API 10.*22\.14/);
+      await expect(importDump(writeDump(dir, []), target)).rejects.toThrow(/Node-API 10.*22\.14/);
+      expect(existsSync(target)).toBe(false);
+    } finally {
+      Object.defineProperty(process.versions, "napi", original);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("copies every table exactly, keeping rowids and storage classes", async () => {
     const { dir, sql } = source();
     const dumpPath = writeDump(dir, dumpLines(sql, { source: "test" }));
