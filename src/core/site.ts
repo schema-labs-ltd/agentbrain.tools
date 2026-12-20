@@ -3,7 +3,7 @@ import type { AccountActivityQuery } from "./activity.js";
 import { clerkScripts, type ClerkPage } from "./clerkui.js";
 import { SEARCH_MAX_LENGTH, SEARCH_TYPES, type SearchHit, type SearchResults, type SearchType } from "./search.js";
 import { escapeHtml as esc, documentReference, escapeSectionLabel, imageReference, renderMarkdown, safeHref, taskMarkdown, type DocumentSection } from "./markdown.js";
-import { KEY_LIFETIMES, type ApiKeySummary } from "./apikeys.js";
+import { KEY_LIFETIMES, MAX_KEY_NAME_LENGTH, type ApiKeySummary } from "./apikeys.js";
 import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisions.js";
 import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
 import { NEWS_FEED } from "./rss.js";
@@ -1309,6 +1309,7 @@ ${rows ? `<ul class="list">${rows}</ul>` : `<p class="empty">${empty}</p>`}${pag
 }
 
 export interface ApiKeysView {
+  renamed?: string;
   webhooks?: boolean;
   keys: ApiKeySummary[];
   projects: { token: string; name: string }[];
@@ -1328,16 +1329,46 @@ const KEY_STYLE = CONFIRM_STYLE + `
 .panel select { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:inherit; font:inherit; font-size:16px; }
 .item > .keyrow { display:flex; flex-wrap:wrap; align-items:center; gap:12px 16px; }
 .keyrow .grow { flex:1 1 260px; min-width:0; }
+.item[id^=key-] { scroll-margin-top:112px; }
+.item[id^=key-]:target { border-color:var(--accent); }
+.keyrow .saved { font-size:14px; font-weight:600; margin-top:6px; }
 .keyrow .disconnect[open] { flex:1 0 100%; min-width:0; }
 `;
 
-function apiKeyRow(k: ApiKeySummary): string {
+function apiKeyFacts(k: ApiKeySummary): string {
+  const hint = `<code>${esc(k.hint)}…</code>`;
+  const projects = k.projects ? `Only ${k.projects.map((p) => esc(p.name)).join(", ")}` : "All projects";
+  return `<div class="meta"><span>${hint}</span><span>${accessLabel(k)}</span><span>${projects}</span><span>${k.expiresAt ? `Expires ${when(k.expiresAt, true)}` : "No expiry"}</span><span>Created ${when(k.createdAt)}</span><span>${k.lastUsedAt ? `Last used ${when(k.lastUsedAt)}` : "Never used"}</span></div>`;
+}
+
+export function renameKeyPage(user: SiteUser, k: ApiKeySummary, error?: string): string {
+  const id = esc(k.id);
+  const name = esc(k.name);
+  const back = `/keys#key-${id}`;
+  return page("Rename API key",
+    `${crumbs([{ href: "/", label: "Projects" }, { href: back, label: "API keys" }, { label: "Rename" }])}
+<h1>Rename API key</h1>
+<p class="lead">The agent keeps the same key, access and subscriptions. Earlier activity keeps the old name.</p>
+<form class="panel" method="post" action="/keys/${id}/rename">
+<h2><bdi>${name}</bdi></h2>
+${apiKeyFacts(k)}
+<input type="hidden" name="previous" value="${name}">
+<label class="field" for="key-name">New name</label>
+${error ? `<p class="error" id="name-error" role="alert">${esc(error)}</p>` : ""}
+<input id="key-name" name="name" type="text" value="${name}" maxlength="${MAX_KEY_NAME_LENGTH}" required autocomplete="off"${error ? ' aria-describedby="name-error"' : ""}>
+<button class="btn primary" type="submit">Save name</button>
+<a class="btn" href="${back}">Cancel</a>
+</form>`, user);
+}
+
+function apiKeyRow(k: ApiKeySummary, renamed: boolean): string {
   const name = `<bdi>${esc(k.name)}</bdi>`;
   const hint = `<code>${esc(k.hint)}…</code>`;
   const id = esc(k.id);
-  const projects = k.projects ? `Only ${k.projects.map((p) => esc(p.name)).join(", ")}` : "All projects";
-  return `<li class="item"><div class="keyrow"><div class="grow"><div class="name">${name}</div>
-<div class="meta"><span>${hint}</span><span>${accessLabel(k)}</span><span>${projects}</span><span>${k.expiresAt ? `Expires ${when(k.expiresAt, true)}` : "No expiry"}</span><span>Created ${when(k.createdAt)}</span><span>${k.lastUsedAt ? `Last used ${when(k.lastUsedAt)}` : "Never used"}</span></div></div>
+  return `<li class="item" id="key-${id}" tabindex="-1"><div class="keyrow"><div class="grow"><div class="name">${name}</div>
+${apiKeyFacts(k)}
+${renamed ? '<div class="saved" role="status">Name saved. The key is still active.</div>' : ""}</div>
+<a class="btn" href="/keys/${id}/rename">Rename<span class="sr"> ${name} ${hint}</span></a>
 <details class="disconnect" name="revoke"><summary class="btn danger"><span class="start">Revoke…</span><span class="cancel">Cancel</span><span class="sr"> ${name} ${hint}</span></summary>
 <form method="post" action="/keys/${id}/revoke">
 <p id="impact-${id}">Revoke <strong>${name}</strong> (${hint})? Agents using this key will lose access and its event subscriptions will be removed. Its temporary image links will stop working. You can’t undo this. Other keys, tasks and public image URLs stay as they are.</p>
@@ -1357,7 +1388,7 @@ export function apiKeysPage(user: SiteUser, v: ApiKeysView): string {
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_projects","arguments":{}}}'</pre>`
     : "";
   const list = v.keys.length
-    ? `<ul class="list">${v.keys.map(apiKeyRow).join("")}</ul>`
+    ? `<ul class="list">${v.keys.map(k => apiKeyRow(k, k.id === v.renamed)).join("")}</ul>`
     : `<p class="empty">No API keys yet.</p>`;
   const { draft } = v;
   const access = draft?.access ?? "write";
@@ -1382,7 +1413,7 @@ ${created}
 <h2>Create a key</h2>
 ${v.error ? `<p class="error" role="alert">${esc(v.error)}</p>` : ""}
 <label class="field" for="key-name">Name</label>
-<input id="key-name" name="name" type="text" value="${esc(draft?.name ?? "")}" maxlength="100" required placeholder="Change Request intake agent" autocomplete="off">
+<input id="key-name" name="name" type="text" value="${esc(draft?.name ?? "")}" maxlength="${MAX_KEY_NAME_LENGTH}" required placeholder="Change Request intake agent" autocomplete="off">
 <label class="field" for="key-lifetime">Key lifetime</label>
 <select id="key-lifetime" name="lifetime" required aria-describedby="lifetime-hint">
 ${validLifetime ? "" : '<option value="" selected>Choose a lifetime</option>'}

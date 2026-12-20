@@ -17,6 +17,14 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "rename-api-key",
+    type: "new",
+    title: "Rename an API key",
+    text: "In API keys, choose Rename beside a key to give it a clearer name. The agent keeps working with its existing access and notifications. Earlier activity keeps the original name.",
+    link: { label: "Manage API keys", href: "/keys" },
+  },
+  {
+    date: "2026-12-20",
     id: "open-matching-passage",
     type: "new",
     title: "Jump to a matching passage",

@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { strFromU8, unzipSync } from "fflate";
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { temporarySignIn, withCleanup } from "../scripts/test-client.js";
 import { changeTypes, releaseNotes } from "../src/core/whats-new.js";
 import { openDatabase } from "../src/node/sqlite.js";
@@ -509,13 +509,7 @@ test.describe("API keys without JavaScript", () => {
     await checkPage(page);
   });
 
-  test("confirms revoking one API key from the keyboard", async ({ page, site }, info) => {
-    const { base, call } = site;
-    const { project, reference } = (await call("create_brain", { project: "Orchard survey", title: "Read the weather" })).body;
-    await page.goto(base + "/login");
-    await signIn(page);
-    await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
-
+  async function weatherKeys(page: Page, base: string, token: string) {
     // Share the signed-in cookie, but keep the one-time secret off the page and out of screenshots.
     const create = async (limits: Record<string, string>) => {
       const response = await page.request.post(base + "/keys", {
@@ -535,8 +529,62 @@ test.describe("API keys without JavaScript", () => {
       await response.dispose();
       return result;
     };
-    const limited = await create({ access: "read", projects: project.token, lifetime: "1h" });
+    const limited = await create({ access: "read", projects: token, lifetime: "1h" });
     const all = await create({ access: "write" });
+    return { limited, all, status };
+  }
+
+  test("cancels and saves a new API key name from the keyboard", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const { project } = (await call("create_brain", { project: "Orchard survey" })).body;
+    await page.goto(base + "/login");
+    await signIn(page);
+    const { limited, all, status } = await weatherKeys(page, base, project.token);
+    await page.getByRole("link", { name: "API keys", exact: true }).press("Enter");
+    const row = page.getByRole("listitem").filter({ hasText: "Only Orchard survey" });
+    const other = page.getByRole("listitem").filter({ hasText: "All projects" });
+    const rename = row.getByRole("link", { name: "Rename Weather station " + limited.slice(0, 10) + "…" });
+    const name = page.getByRole("textbox", { name: "New name" });
+    let posts = 0;
+    page.on("request", r => { if (r.method() === "POST" && r.url().endsWith("/rename")) posts++; });
+    await rename.press("Enter");
+    await expect(name).toHaveValue("Weather station");
+    await name.fill("Do not keep");
+    await page.getByRole("link", { name: "Cancel" }).press("Enter");
+    await expect(row).toBeFocused();
+    expect(posts).toBe(0);
+    await rename.press("Enter");
+    await expect(name).toHaveValue("Weather station");
+    await expect(page.locator("form.panel")).toContainText("Read-only");
+    await expect(page.locator("form.panel")).toContainText("Only Orchard survey");
+    await name.fill("Orchard temperature & rain");
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("key-rename.png") });
+    await name.press("Tab");
+    await expect(page.getByRole("button", { name: "Save name" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(row).toBeFocused();
+    await expect(row.getByRole("status")).toContainText("Name saved");
+    await expect(row).toContainText("Orchard temperature & rain");
+    await expect(row).toContainText(/Expires .*UTC/);
+    await expect(other).toContainText("Weather station");
+    expect(page.url()).not.toMatch(/Orchard|Weather|abk_/);
+    expect(/abk_[A-Za-z0-9_-]{43}/.test(await page.content())).toBe(false);
+    expect(posts).toBe(1);
+    expect(await status(limited)).toBe(200);
+    expect(await status(all)).toBe(200);
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("key-renamed.png") });
+  });
+
+  test("confirms revoking one API key from the keyboard", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const { project, reference } = (await call("create_brain", { project: "Orchard survey", title: "Read the weather" })).body;
+    await page.goto(base + "/login");
+    await signIn(page);
+    await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+
+    const { limited, all, status } = await weatherKeys(page, base, project.token);
     let posts = 0;
     page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/revoke")) posts++; });
     await page.getByRole("link", { name: "API keys", exact: true }).press("Enter");

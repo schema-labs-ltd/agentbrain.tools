@@ -9,7 +9,7 @@ export const API_KEY_PREFIX = "abk_";
 /** Only this client identifier, never the bearer key, is used to attribute links and subscriptions. */
 export const API_KEY_CLIENT_PREFIX = "apikey:";
 export const MAX_KEYS_PER_USER = 50;
-const MAX_NAME_LENGTH = 100;
+export const MAX_KEY_NAME_LENGTH = 100;
 /** last_used_at is written at most this often per key, to keep reads cheap. */
 const LAST_USED_RESOLUTION_MS = 60 * 1000;
 const LIVE_KEY = "revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)";
@@ -101,6 +101,13 @@ export function keyAccess(sql: Sql, userId: string, id: string, brainId: string,
   return { access: row.access, expiresAt: row.expires_at };
 }
 
+function keyName(value: string): string {
+  const name = value.trim().replace(/\s+/g, " ");
+  if (!name) throw new BrainError("invalid_request", "Give the key a name, for example the agent that will use it.");
+  if (name.length > MAX_KEY_NAME_LENGTH) throw new BrainError("invalid_request", `Key names are limited to ${MAX_KEY_NAME_LENGTH} characters.`);
+  return name;
+}
+
 /**
  * API keys for agents that cannot complete an OAuth sign-in, such as
  * a server calling the Claude API with a static Authorization header. Only a
@@ -113,9 +120,7 @@ export class ApiKeyService {
   ) {}
 
   async create(userId: string, input: { name: string; access: KeyAccess; projects?: string[]; lifetime?: string }): Promise<{ key: string; summary: ApiKeySummary }> {
-    const name = input.name.trim().replace(/\s+/g, " ");
-    if (!name) throw new BrainError("invalid_request", "Give the key a name, for example the agent that will use it.");
-    if (name.length > MAX_NAME_LENGTH) throw new BrainError("invalid_request", `Key names are limited to ${MAX_NAME_LENGTH} characters.`);
+    const name = keyName(input.name);
     const { access } = input;
     if (access !== "read" && access !== "write") throw new BrainError("invalid_request", "Choose read-only or read and write access.");
     const lifetime = KEY_LIFETIMES.find((item) => item.value === (input.lifetime ?? "never"));
@@ -182,6 +187,24 @@ export class ApiKeyService {
       `SELECT ${SUMMARY_FIELDS} FROM api_keys WHERE user_id = ? AND ${LIVE_KEY} ORDER BY created_at DESC`,
       userId, this.now(),
     ).map(row => summary(row, names));
+  }
+
+  /** Load just the selected live key and the project names it needs. */
+  find(userId: string, id: string): ApiKeySummary | undefined {
+    const row = one<SummaryRow>(this.sql,
+      `SELECT ${SUMMARY_FIELDS} FROM api_keys WHERE user_id = ? AND id = ? AND ${LIVE_KEY}`,
+      userId, id, this.now(),
+    );
+    if (!row) return;
+    return summary(row, row.projects ? this.projectNames(userId, JSON.parse(row.projects)) : new Map());
+  }
+
+  /** An old form must not overwrite a more recent name or change an inactive key. */
+  rename(userId: string, id: string, previous: string, name: string): boolean {
+    return this.sql.run(
+      `UPDATE api_keys SET name = ? WHERE user_id = ? AND id = ? AND name = ? AND ${LIVE_KEY}`,
+      keyName(name), userId, id, previous, this.now(),
+    ) === 1;
   }
 
   /** Revoke one of the user's keys. It stops working on the next request. Returns false if there was nothing to revoke. */

@@ -46,6 +46,23 @@ async function fixture() {
 }
 
 describe("webhook controls", () => {
+  it("shows the renamed API key without changing a pending delivery or its confirmation", async () => {
+    const t = await fixture();
+    await t.watch();
+    t.edit("Survey notes");
+    const before = t.sql.all("SELECT * FROM event_subscriptions");
+    const review = reviews(await (await t.me.get()).text());
+    expect(review).toHaveLength(1);
+    const key = t.apiKeys.list(t.userId)[0]!;
+    expect(t.apiKeys.rename(t.userId, key.id, key.name, "Desk & lab")).toBe(true);
+    const page = await (await t.me.get()).text();
+    expect(page).toContain("Desk &amp; lab");
+    expect(reviews(page)).toEqual(review);
+    expect(t.sql.all("SELECT * FROM event_subscriptions")).toEqual(before);
+    await t.events.deliver();
+    expect(t.sent).toHaveLength(1);
+  });
+
   it("lists only this owner's subscriptions, with a host, label, scope and retry time but no callback details", async () => {
     const t = await fixture();
     const out = await t.fetch(BASE + "/webhooks?page=2", { redirect: "manual" });
