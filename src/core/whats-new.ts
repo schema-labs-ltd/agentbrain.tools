@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "read-revision-parts",
+    type: "improved",
+    title: "Read long documents in smaller parts",
+    text: "An agent can now read a few paragraphs’ worth of a saved draft at a time. Each part comes from the version it selected, even if someone edits the document while it reads.",
+  },
+  {
+    date: "2026-12-20",
     id: "review-task-edits",
     type: "improved",
     title: "Protect a shared task’s title and description",

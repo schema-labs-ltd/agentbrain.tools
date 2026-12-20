@@ -26,6 +26,10 @@ async function checkGuide({ client }: Agent) {
   assert.equal(search.annotations?.readOnlyHint, true);
   assert.deepEqual(search.inputSchema.required, ["query"]);
   assert(search.inputSchema.properties?.type, "Clients need to discover the optional search categories.");
+  const history = inventory.tools.find(t => t.name === "document_history")!;
+  assert.equal(history.annotations?.readOnlyHint, true);
+  assert.deepEqual(history.inputSchema.required, ["reference", "document_id"]);
+  assert(history.inputSchema.properties?.offset && history.inputSchema.properties?.max_bytes);
   const compare = inventory.tools.find(t => t.name === "compare_document")!;
   assert.equal(compare.annotations?.readOnlyHint, true);
   assert.deepEqual(compare.inputSchema.required, ["reference", "document_id", "from_revision", "to_revision"]);
@@ -186,6 +190,14 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     const doc = { reference, document_id };
     const saved = await required(b, "document_history", { ...doc, revision: 1 });
     assert.equal(saved.description, input.description);
+    const part = { ...doc, revision: 1, max_bytes: 500 };
+    const start = await required(a, "document_history", part);
+    assert(start.hasMore);
+    assert.equal(start.nextOffset, 500);
+    const end = await required(b, "document_history", { ...part, offset: start.nextOffset });
+    assert.equal(end.hasMore, false);
+    assert.equal(end.bytes, input.markdown.length);
+    assert.equal(start.markdown + end.markdown, input.markdown);
     const restore = { ...doc, source_revision: 1, base_revision: 3, idempotency_key: crypto.randomUUID() };
     const restored = await required(b, "restore_document", restore);
     assert.equal(restored.document.revision, 4);

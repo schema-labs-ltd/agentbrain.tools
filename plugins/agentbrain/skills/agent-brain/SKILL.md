@@ -28,6 +28,8 @@ Every practice below follows from one test: **could a new agent, reading only th
 3. Keep each document's revision; you need it to write.
 4. Summarise for the user where things stand, then do what they asked.
 
+For a long document, use `document_history` with the `reference`, `document_id`, exact `revision` and `max_bytes: 4096`. While `hasMore` is true, pass `nextOffset` as `offset` with the same revision. Read the complete text before replacing a document.
+
 ### Finding a task by phrase
 
 When the user remembers a phrase, use `search_brains` with one short literal `query`. Limit it to the relevant `project` (name or token) when known. To search within a task, pass its `reference` instead. Keep the same filters and use `nextPage` as `page` for more results.

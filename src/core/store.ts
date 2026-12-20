@@ -4,7 +4,7 @@ import { BrainError } from "./errors.js";
 import { formatReference, newDocumentId, newOpaqueId, parseReference, type ParsedReference } from "./ids.js";
 import { detectImage, extensionFor, IMAGE_TYPES } from "./images.js";
 import { hasProjectGrant, projectHash } from "./oauth.js";
-import { changePage, compareLines, COMPARISON_BYTES, COMPARISON_LINES } from "./revisions.js";
+import { changePage, compareLines, COMPARISON_BYTES, COMPARISON_LINES, MAX_REVISION_PART_BYTES, revisionPart } from "./revisions.js";
 import { searchLive, type SearchResults, type SearchType } from "./search.js";
 import { one, toBytes, type Sql, type SqlValue } from "./sql.js";
 
@@ -729,6 +729,25 @@ export class BrainStore {
   readRevision(userId: string, reference: string, id: string, revision: number) {
     const brain = this.loadActiveBrain(userId, reference);
     return this.revisionSnapshot(brain.id, id, revision);
+  }
+
+  /** A fixed saved revision prevents a concurrent edit from mixing two drafts. */
+  readRevisionPart(userId: string, reference: string, id: string, revision: number, offset = 0, maxBytes = 4096) {
+    const brain = this.loadActiveBrain(userId, reference);
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(maxBytes) || maxBytes < 4 || maxBytes > MAX_REVISION_PART_BYTES) {
+      throw new BrainError("invalid_request", `Use a non-negative byte offset and max_bytes from 4 to ${MAX_REVISION_PART_BYTES}.`);
+    }
+    // Binary substr counts UTF-8 bytes, including embedded zeros. SQLite returns
+    // NULL for a slice of an empty BLOB, which is still a valid saved draft.
+    const row = one<{ title: string; description: string; bytes: number; part: Uint8Array | ArrayBuffer | null }>(this.sql,
+      `SELECT r.title, r.description, octet_length(r.body) AS bytes, substr(CAST(r.body AS BLOB), ?, ?) AS part
+       FROM revisions r JOIN documents d ON d.brain_id = r.brain_id AND d.id = r.document_id
+       WHERE r.brain_id = ? AND r.document_id = ? AND r.revision = ? AND d.deleted = 0`,
+      offset + 1, maxBytes + 1, brain.id, id, revision);
+    if (!row) throw new BrainError("not_found", `Revision ${revision} of document ${id} is not available.`);
+    const page = revisionPart(row.part === null ? new Uint8Array() : toBytes(row.part), row.bytes, offset, maxBytes);
+    if (!page) throw new BrainError("invalid_request", "Use offset 0 or the nextOffset for this exact document and revision.");
+    return { id, revision, title: row.title, description: row.description, ...page };
   }
 
   /** Compare an explicit pair in one read. Another edit cannot move the chosen end point. */

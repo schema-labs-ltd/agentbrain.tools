@@ -9,6 +9,7 @@ import { newSecret } from "./ids.js";
 import { base64ToBytes, bytesToBase64 } from "./images.js";
 import { logError } from "./log.js";
 import { privateHost, type FetchFn, type Scope, type TokenInfo } from "./oauth.js";
+import { MAX_REVISION_PART_BYTES } from "./revisions.js";
 import { SEARCH_MAX_LENGTH, SEARCH_TYPES, type SearchType } from "./search.js";
 import type { Actor, BrainStore, ImageWriteResult, RequestStatus } from "./store.js";
 
@@ -17,6 +18,8 @@ export const SERVER_VERSION = "0.1.0";
 export const SERVER_INSTRUCTIONS = `Agent Brain holds the shared context for one task as a small set of Markdown documents that several agents can read and update.
 
 Before your first write in a conversation, call read_guide once for the full practices (what to write, when to create documents, consolidation, conflicts, requests, events, closing). When the user gives you an agentBrain:<project>.<task> reference, call read_index with the whole reference first, then read_documents for only the documents you need. Every document has a revision. Pass the revision you read as base_revision when you replace, patch, rename, restore or delete a document. On an ordinary edit "conflict", read the current version included in the error, reapply your change and retry. Never overwrite another agent's work blindly.
+
+For a long document, use document_history with the reference, document_id, exact revision and max_bytes: 4096. While hasMore is true, pass nextOffset as offset with the same revision. Read the complete text before replacing a document.
 
 Use compare_document to review changes between two saved revisions. Pass the reference, document_id, earlier from_revision and later to_revision from document_history. Follow nextOffset as offset with the same pair while hasMore is true. Check the current document before editing.
 
@@ -503,13 +506,23 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
     "document_history",
     {
       title: "Document history",
-      description: "List a document's recent revisions with who changed it, when, and the change summary. Pass revision to read its saved title, description and Markdown.",
-      inputSchema: { reference, document_id: documentId, revision: z.number().int().positive().optional() },
+      description: "List saved revisions, authors, dates and change summaries. Pass revision to read its title, description and Markdown. For part of a revision, also pass max_bytes. While hasMore, use nextOffset as offset for the same revision. Without offset or max_bytes you get the full revision.",
+      inputSchema: {
+        reference, document_id: documentId,
+        revision: z.number().int().positive().optional().describe("Saved revision from read_index or document_history. Required for partial reads."),
+        offset: z.number().int().nonnegative().optional().describe("UTF-8 byte offset. Start at 0 or use nextOffset from the previous part."),
+        max_bytes: z.number().int().min(4).max(MAX_REVISION_PART_BYTES).optional().describe("Maximum UTF-8 bytes of Markdown in this part. Try 4096."),
+      },
       annotations: { readOnlyHint: true },
     },
-    run("brain:read", ({ reference, document_id, revision }: { reference: string; document_id: string; revision?: number }) =>
-      revision ? store.readRevision(auth.userId, reference, document_id, revision) : store.documentHistory(auth.userId, reference, document_id),
-    ),
+    run("brain:read", (args: { reference: string; document_id: string; revision?: number; offset?: number; max_bytes?: number }) => {
+      const { reference, document_id, revision, offset, max_bytes } = args;
+      if (offset !== undefined || max_bytes !== undefined) {
+        if (!revision) throw new BrainError("invalid_request", "Specify the saved revision to read in parts.");
+        return store.readRevisionPart(auth.userId, reference, document_id, revision, offset, max_bytes);
+      }
+      return revision ? store.readRevision(auth.userId, reference, document_id, revision) : store.documentHistory(auth.userId, reference, document_id);
+    }),
   );
 
   server.registerTool(
