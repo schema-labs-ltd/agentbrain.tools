@@ -280,6 +280,11 @@ const MIGRATIONS: string[][] = [
        json_extract(actor, '$.user'), substr(type, 1, instr(type, '.') - 1), created_at, brain_id, seq
      ) WHERE json_valid(actor)`,
   ],
+  [
+    // Keyed writes remove expired replies. Closing a task removes only its own replies.
+    `CREATE INDEX idempotency_created ON idempotency (created_at)`,
+    `CREATE INDEX idempotency_brain ON idempotency (brain_id) WHERE brain_id IS NOT NULL`,
+  ],
 ];
 
 export function migrate(sql: Sql): void {

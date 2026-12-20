@@ -340,6 +340,43 @@ describe("limits", () => {
 });
 
 describe("idempotency", () => {
+  it("uses indexed lookups for both expiry and task cleanup on populated databases", () => {
+    const { sql, store, a1 } = setup();
+    const { reference } = store.createBrain(a1, { project: "Selected" });
+    sql.run(`WITH RECURSIVE ns(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM ns WHERE n < 500)
+      INSERT INTO idempotency (user_id, key, request_hash, brain_id, response, created_at)
+      SELECT 'other', 'key-' || n, 'hash', 'task-' || n, '{}', ? FROM ns`, Date.now());
+    const writes = vi.spyOn(sql, "run");
+    store.idempotent(a1.userId, "key", "hash", reference, () => ({ ok: true }));
+    store.closeBrain(a1, reference, false);
+    const cleanups = writes.mock.calls.filter(([query]) => query.startsWith("DELETE FROM idempotency"));
+    writes.mockRestore();
+    expect(cleanups).toHaveLength(2);
+    for (const [query, ...params] of cleanups) {
+      const plan = sql.all<{ detail: string }>("EXPLAIN QUERY PLAN " + query, ...params);
+      expect(plan.map(row => row.detail).join(" "), query).toMatch(/SEARCH idempotency USING .*INDEX/);
+    }
+    expect(sql.all("SELECT COUNT(*) AS n FROM idempotency WHERE user_id = 'other'")).toEqual([{ n: 500 }]);
+  });
+
+  it("keeps live retries isolated across failed and successful closures", () => {
+    const { sql, store, a1, b } = setup();
+    const first = store.createBrain(a1, { project: "A" }).reference;
+    const second = store.createBrain(a1, { project: "B" }).reference;
+    store.idempotent(a1.userId, "same", "h", first, () => ({ task: "first" }));
+    store.idempotent(a1.userId, "other", "h", second, () => ({ task: "second" }));
+    store.idempotent(b.userId, "same", "h", undefined, () => ({ task: "independent" }));
+    sql.run(`CREATE TEMP TRIGGER prevent_close BEFORE UPDATE OF status ON brains WHEN NEW.status = 'closed'
+      BEGIN SELECT RAISE(ABORT, 'failed close'); END`);
+    expect(() => store.closeBrain(a1, first, false)).toThrow("failed close");
+    expect(store.replay(a1.userId, "same", "h")).toEqual({ task: "first", replayed: true });
+    sql.run("DROP TRIGGER prevent_close");
+    store.closeBrain(a1, first, false);
+    expect(store.replay(a1.userId, "same", "h")).toBeUndefined();
+    expect(store.replay(a1.userId, "other", "h")).toEqual({ task: "second", replayed: true });
+    expect(store.replay(b.userId, "same", "h")).toEqual({ task: "independent", replayed: true });
+  });
+
   it("uses the same 24-hour boundary for an early lookup and the transactional check", () => {
     const { sql, a1, b } = setup();
     let now = 1_800_000_000_000;
