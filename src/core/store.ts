@@ -517,9 +517,10 @@ export class BrainStore {
     return this.index(this.loadActiveBrain(userId, reference));
   }
 
-  updateBrain(actor: Actor, reference: string, input: { title?: string; description?: string }): BrainIndex {
+  updateBrain(actor: Actor, reference: string, input: { title?: string; description?: string; expectedCursor?: string }): BrainIndex {
     return this.sql.transaction(() => {
       const brain = this.loadActiveBrain(actor.userId, reference);
+      checkTaskCursor(brain, input.expectedCursor, "update");
       const title = input.title !== undefined ? cleanOptional(input.title, 200) : brain.title;
       const description = input.description !== undefined ? cleanOptional(input.description, 2000) : brain.description;
       this.sql.run(
@@ -1274,15 +1275,7 @@ export class BrainStore {
         return { reference: formatReference(brain.project_id, brain.id), status: "closed", closedAt: iso(brain.closed_at!), alreadyClosed: true, export: null };
       }
       // The cursor comparison and deletion must share the same write transaction.
-      if (expectedCursor !== undefined) {
-        if (!/^(0|[1-9][0-9]{0,15})$/.test(expectedCursor) || !Number.isSafeInteger(Number(expectedCursor))) {
-          throw new BrainError("invalid_request", "Use the exact cursor string from read_index or this task's ZIP manifest.");
-        }
-        const latestCursor = String(brain.last_seq);
-        if (expectedCursor !== latestCursor) {
-          throw new BrainError("conflict", "The cursor has changed. The brain stays open. Call read_index, review changes and refresh any saved copy before deciding whether to close.", { latestCursor });
-        }
-      }
+      checkTaskCursor(brain, expectedCursor, "close");
       this.sql.run(`UPDATE brains SET status = 'closing' WHERE id = ?`, brain.id);
       const snapshot = withExport ? this.buildExport(brain) : null;
       const now = this.now();
@@ -2271,6 +2264,23 @@ function toImageSummary(r: ImageRow, url: string): ImageSummary {
 
 function docSummary(d: DocSummaryRow): DocumentSummary {
   return { id: d.id, title: d.title, description: d.description, revision: d.revision, bytes: d.bytes, updatedAt: iso(d.updated_at) };
+}
+
+/** Compare inside the write transaction, after checking ownership and task status. */
+function checkTaskCursor(brain: BrainRow, expected: string | undefined, action: "update" | "close"): void {
+  if (expected === undefined) return;
+  if (!/^(0|[1-9]\d{0,15})$/.test(expected) || !Number.isSafeInteger(Number(expected))) {
+    throw new BrainError("invalid_request", action === "close"
+      ? "Use the exact cursor string from read_index or the task's ZIP manifest."
+      : "Use the exact cursor string from read_index for this task.");
+  }
+  const latestCursor = String(brain.last_seq);
+  if (expected !== latestCursor) {
+    throw new BrainError("conflict", action === "close"
+      ? "The cursor has changed. The brain stays open. Call read_index, review changes and refresh any saved copy before deciding whether to close."
+      : "The task has changed. Your edit was not applied. Call read_index and review the latest work before editing the task details.",
+    { latestCursor });
+  }
 }
 
 function cleanOptional(value: string | undefined, max: number): string | null {

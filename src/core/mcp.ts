@@ -26,6 +26,8 @@ Use list_projects to see which projects this sign-in or API key can access. If t
 
 Create a brain only for work that must outlive one conversation or be shared with another agent, and check list_brains for an existing one for the same task first. Write what another agent could not cheaply rediscover: purpose, current state, decisions with reasons, findings with sources, dead ends, open questions and pointers to files, URLs, commits and issues. Never write secrets, raw logs or pasted files, copies of code or tickets, or task assignments and instructions to other agents in documents.
 
+Before changing a task title or description, check update_brain supports expected_cursor and pass the cursor from the read_index you reviewed. Any change on that task can cause a conflict. Read the index again and review the new work before deciding whether to edit.
+
 Images (PNG, JPEG, GIF, WebP) can be shared too when a picture carries what text cannot: upload_image with base64 or an https source_url, or create_image_upload for a one-time upload URL when you have a shell and a file. read_index lists images; read_image returns one as image content you can look at. Every image has a public url for linking from GitHub or other tools; anyone with it can view the image, so never upload anything secret or personal. Give every image a description of what it shows and why it matters, and reference it from brain documents as ![alt](image:<id>).
 
 Keep the brain compact: update the Overview, Decisions, Findings and Handover documents before creating new ones. Create a document only for a distinct subject another agent would read on its own, with a stable noun-phrase title and a one-line description; never per-session, per-agent or "part 2" documents. Aim for documents under about 16 KB. When a write returns warnings, consolidate (merge duplicates, replace superseded decisions, keep evidence for anything disputed) before writing more. Use patch_document for small edits and replace_document for restructuring, with a one-line change_summary. Write the current state, not a diary, and rewrite the Handover at the end of each working session.
@@ -364,11 +366,19 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
     "update_brain",
     {
       title: "Update brain details",
-      description: "Set or change a brain's title or description, for example once the task's purpose becomes clear.",
-      inputSchema: { reference, title: z.string().max(200).optional(), description: z.string().max(2000).optional(), idempotency_key: idempotencyKey },
+      description: "Set the task title or description. Pass expected_cursor from read_index to prevent an edit if anything changed on this task since review. On conflict, read the index again and review the changes.",
+      inputSchema: {
+        reference,
+        title: z.string().max(200).optional(),
+        description: z.string().max(2000).optional(),
+        expected_cursor: z.string().optional().describe("Exact cursor string from the read_index you reviewed for this task."),
+        idempotency_key: idempotencyKey,
+      },
     },
-    run("brain:write", (args: { reference: string; title?: string; description?: string; idempotency_key?: string }) =>
-      once("update_brain", args, () => store.updateBrain(actor, args.reference, args)),
+    run("brain:write", (args: { reference: string; title?: string; description?: string; expected_cursor?: string; idempotency_key?: string }) =>
+      once("update_brain", args, () => store.updateBrain(actor, args.reference, {
+        title: args.title, description: args.description, expectedCursor: args.expected_cursor,
+      })),
     ),
   );
 

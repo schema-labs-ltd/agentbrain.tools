@@ -360,6 +360,7 @@ describe("API keys", () => {
 
     for (const [name, args] of [
       ["read_index", { reference: b.reference }],
+      ["update_brain", { reference: b.reference, title: "Out of scope", expected_cursor: "0" }],
       ["create_document", { reference: b.reference, title: "x", markdown: "x" }],
       ["compare_document", { reference: b.reference, document_id: "x", from_revision: 1, to_revision: 2 }],
       ["restore_document", { reference: b.reference, document_id: "x", source_revision: 1, base_revision: 2 }],

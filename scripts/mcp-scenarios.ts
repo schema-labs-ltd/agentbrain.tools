@@ -33,6 +33,9 @@ async function checkGuide({ client }: Agent) {
   const restore = inventory.tools.find((t) => t.name === "restore_document")!;
   assert.equal(restore.annotations?.destructiveHint, true);
   assert.deepEqual(restore.inputSchema.required, ["reference", "document_id", "source_revision", "base_revision"]);
+  const edit = inventory.tools.find(t => t.name === "update_brain")!;
+  assert(edit.inputSchema.properties?.expected_cursor);
+  assert.deepEqual(edit.inputSchema.required, ["reference"]);
   const close = inventory.tools.find((t) => t.name === "close_brain")!;
   assert(close.inputSchema.properties?.expected_cursor, "The server must advertise the close guard before clients use it.");
   assert(!close.inputSchema.required?.includes("expected_cursor"));
@@ -153,10 +156,21 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     const wrong = await b.call("read_index", { reference: `agentBrain:${other.token}.${task}` });
     assert.equal(wrong.body.error?.code, "not_found");
 
+    // An older title edit must not overwrite work reviewed by the other client.
+    const rename = { reference, title: "Survey results", expected_cursor: brain.cursor, idempotency_key: crypto.randomUUID() };
+    const renamed = await required(a, "update_brain", rename);
+    assert.equal(renamed.title, rename.title);
+    const outdated = await b.call("update_brain", { reference, title: "Old draft", expected_cursor: brain.cursor });
+    assert(outdated.isError);
+    assert.equal(outdated.body.error?.code, "conflict");
+    assert.equal(outdated.body.error.latestCursor, renamed.cursor);
+    assert.deepEqual(await required(b, "read_index", { reference }), renamed);
+
     const input = { reference, title: "Measurements", description: "Sizes", markdown: "x".repeat(800), idempotency_key: crypto.randomUUID() };
     const created = await required(a, "create_document", input);
     assert(created.warnings.some((warning: string) => warning.includes("800 of 1000")));
     assert.deepEqual(await required(a, "create_document", input), { ...created, replayed: true });
+    assert.deepEqual(await required(a, "update_brain", rename), { ...renamed, replayed: true });
     const document_id = created.document.id;
     const matches = await required(b, "search_brains", { project: token, query: "x".repeat(30) });
     assert.equal(matches.hits.length, 1);

@@ -115,6 +115,12 @@ The index shows each document's title and description. Write them to help anothe
 - **Keep them true.** When a document's content shifts, use `rename_document` to correct the title or description. It keeps the ID and is revision-checked like any other write.
 - **Brain titles** follow the same rule. Set or fix them with `update_brain`.
 
+Before changing a task title or description, check `update_brain` supports `expected_cursor` and pass the `cursor` from the `read_index` you reviewed. Any change on that task can cause a `conflict`. Read the index again and review the new work before deciding whether to edit.
+
+For example, if the reviewed cursor is `"8"`, send `expected_cursor: "8"` with the task reference and the fields you want to change. An intervening document edit also moves the cursor. Do not blindly copy `latestCursor` from a conflict. A new decision calls for a new write. If the original call timed out, retry with the same arguments and `idempotency_key`.
+
+The cursor check is optional for compatibility. Calls without it can overwrite a newer title or description. Older servers may ignore unknown arguments, so check the tool’s input schema first.
+
 ## 6. Size
 
 The hard limits are a backstop, not a target. A brain that sits near them is expensive to read and hard to trust. Aim for:
