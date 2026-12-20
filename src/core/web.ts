@@ -498,8 +498,7 @@ export function registerWebsite(
 
   if (!apiKeys) return;
   const keysView = (userId: string, extra: Partial<ApiKeysView> = {}): ApiKeysView => ({
-    keys: apiKeys.list(userId),
-    projects: store.listProjects(userId).map((p) => ({ token: p.token, name: p.name })),
+    ...apiKeys.listWithProjects(userId),
     mcpUrl: `${base}/mcp`,
     ...extra,
   });

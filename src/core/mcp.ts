@@ -173,7 +173,6 @@ function projectGate(store: BrainStore, auth: TokenInfo) {
     });
   return {
     limited: !!allowed,
-    allows: (token: string) => !allowed || allowed.has(token),
     reference(reference: string): void {
       if (!allowed) return;
       if (!allowed.has(store.projectOfReference(auth.userId, reference))) throw refuse("this brain is in another project");
@@ -269,7 +268,7 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
   server.registerTool(
     "list_projects",
     { title: "List projects", description: "List the user's projects with their tokens and number of active brains.", inputSchema: {} },
-    run("brain:read", () => ({ projects: store.listProjects(auth.userId).filter((p) => gate.allows(p.token)) })),
+    run("brain:read", () => ({ projects: store.listProjects(auth.userId, auth.apiKey?.projects) })),
   );
 
   server.registerTool(
@@ -280,7 +279,9 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
       inputSchema: { project: z.string().optional().describe("Project name or token.") },
     },
     run("brain:read", ({ project }: { project?: string }) => ({
-      brains: project ? store.listBrainsForProject(auth.userId, project) : store.listBrains(auth.userId).filter((b) => gate.allows(b.project.token)),
+      brains: project
+        ? store.listBrainsForProject(auth.userId, project, auth.apiKey?.projects)
+        : store.listBrains(auth.userId, undefined, auth.apiKey?.projects),
     })),
   );
 

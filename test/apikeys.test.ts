@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MAX_KEYS_PER_USER } from "../src/core/apikeys.js";
 import { sha256Hex } from "../src/core/crypto.js";
 import { BASE, connect, OWNER, signIn, testInstance } from "./helpers.js";
@@ -54,6 +54,69 @@ async function call(t: T, key: string, name: string, args: Record<string, unknow
 }
 
 describe("API keys", () => {
+  it("filters restricted listings before pulling unrelated project and task rows into the service", async () => {
+    const t = testInstance({}, { now: () => 1_800_000_000_000 });
+    await t.ready();
+    const userId = t.store.findUserByEmail(OWNER.email)!.id;
+    const actor = { userId, clientId: "author" };
+    const first = t.store.createBrain(actor, { project: "Alpha", title: "First" });
+    const second = t.store.createBrain(actor, { project: "Gamma", title: "Last" });
+    const closed = t.store.createBrain(actor, { project: "Alpha", title: "Retired" });
+    t.store.closeBrain(actor, closed.reference, false);
+    const hidden = t.store.createBrain(actor, { project: "Unselected", title: "Hidden", description: "X".repeat(2000) });
+    const other = t.store.upsertUser("other@example.test", "unused");
+    const foreign = t.store.createBrain({ userId: other, clientId: "other" }, { project: "Separate", title: "Other owner" });
+    const projects = [second.project.token, first.project.token];
+    const { key } = await t.apiKeys.create(userId, { name: "Limited", access: "read", projects });
+    const reads = vi.spyOn(t.sql, "all");
+    const list = await call(t, key, "list_projects");
+    const tasks = await call(t, key, "list_brains");
+    const rows = reads.mock.results.flatMap(r => r.type === "return" ? r.value : []);
+    reads.mockRestore();
+    expect(list.body.projects).toEqual([
+      { ...first.project, activeBrains: 1 }, { ...second.project, activeBrains: 1 },
+    ]);
+    expect(tasks.body.brains).toEqual(t.store.listBrains(userId).filter(b => projects.includes(b.project.token)));
+    expect(rows.some(row => row.name === "Unselected" || row.title === "Hidden" || row.title === "Retired")).toBe(false);
+    expect((await call(t, key, "list_brains", { project: "gamma" })).body.brains).toEqual(t.store.listBrains(userId, second.project.token));
+    expect((await call(t, key, "list_brains", { project: hidden.project.token })).status).toBe(403);
+    for (const limits of [[], [foreign.project.token]]) {
+      expect(t.store.listProjects(userId, limits)).toEqual([]);
+      expect(t.store.listBrains(userId, undefined, limits)).toEqual([]);
+    }
+    expect(t.store.listBrains(userId, hidden.project.token, projects)).toEqual([]);
+    expect(t.store.listProjects(userId, null)).toEqual(t.store.listProjects(userId));
+    expect(t.store.listBrains(userId, undefined, null)).toEqual(t.store.listBrains(userId));
+  });
+
+  it("reads the owner's project names once on the keys page and never counts their tasks", async () => {
+    const t = testInstance();
+    const cookie = await session(t);
+    const userId = t.store.findUserByEmail(OWNER.email)!.id;
+    const projects = ["Beta", "Alpha", "Delta"].map(name => t.store.openProject(userId, name, true).token);
+    const reads = vi.spyOn(t.sql, "all");
+    const created = await createKey(t, cookie, { name: "Notebook", projects, access: "read", lifetime: "30d" });
+    expect(created.res.status).toBe(201);
+    const projectQueries = () => reads.mock.calls.map(([sql]) => sql).filter(sql => /FROM projects\b/i.test(sql));
+    expect(projectQueries()).toHaveLength(2); // One validation and one shared list for the page.
+    reads.mockClear();
+    const response = await t.fetch(BASE + "/keys", { headers: { cookie } });
+    const page = await response.text();
+    expect(projectQueries()).toHaveLength(1);
+    expect(projectQueries()[0]).not.toMatch(/brains|count\(/i);
+    const rows = reads.mock.results.flatMap(r => r.type === "return" ? r.value : []);
+    reads.mockRestore();
+    expect(rows.some(row => Object.hasOwn(row, "key_hash"))).toBe(false);
+    expect(page).toContain("Notebook");
+    for (const token of projects) expect(page).toContain('value="' + token + '"');
+    expect(page.indexOf('value="' + projects[1] + '"')).toBeLessThan(page.indexOf('value="' + projects[0] + '"'));
+    expect(page.includes(created.key!)).toBe(false);
+    const [listed] = t.apiKeys.list(userId);
+    expect(listed!.projects!.map(p => p.name)).toEqual(["Beta", "Alpha", "Delta"]);
+    t.sql.run("DELETE FROM projects WHERE id = ?", projects[0]!);
+    expect(t.apiKeys.list(userId)[0]!.projects![0]!.name).toBe("(deleted project)");
+  });
+
   it("ends temporary access at the displayed deadline, leaving other keys active", async () => {
     let now = Date.parse("2026-12-10T15:02:03Z");
     const t = testInstance({}, { now: () => now });

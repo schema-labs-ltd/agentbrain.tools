@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "faster-project-lists",
+    type: "improved",
+    title: "List tasks faster with a project key",
+    text: "Agents using an API key limited to certain projects can list tasks without loading the rest of your account first. The API keys page also needs fewer lookups when you select several projects.",
+  },
+  {
+    date: "2026-12-20",
     id: "quicker-task-creation",
     type: "improved",
     title: "Start a task faster in a busy project",

@@ -71,6 +71,22 @@ type KeyRow = {
   expires_at: number | null;
 };
 
+const SUMMARY_FIELDS = "id, name, hint, access, projects, created_at, last_used_at, expires_at";
+type SummaryRow = Omit<KeyRow, "user_id" | "revoked_at">;
+
+function summary(row: SummaryRow, names: Map<string, string>): ApiKeySummary {
+  return {
+    id: row.id,
+    name: row.name,
+    hint: row.hint,
+    access: row.access,
+    projects: row.projects ? (JSON.parse(row.projects) as string[]).map(token => ({ token, name: names.get(token) ?? "(deleted project)" })) : null,
+    createdAt: new Date(row.created_at).toISOString(),
+    expiresAt: row.expires_at === null ? null : new Date(row.expires_at).toISOString(),
+    lastUsedAt: row.last_used_at ? new Date(row.last_used_at).toISOString() : null,
+  };
+}
+
 /** Recheck a key's grant when issuing a transfer link or delivering an event. */
 export function keyAccess(sql: Sql, userId: string, id: string, brainId: string, now: number) {
   const row = one<{ access: KeyAccess; projects: string | null; project_id: string | null; expires_at: number | null }>(
@@ -105,12 +121,9 @@ export class ApiKeyService {
     const lifetime = KEY_LIFETIMES.find((item) => item.value === (input.lifetime ?? "never"));
     if (!lifetime) throw new BrainError("invalid_request", "Choose a valid key lifetime.");
     const projects = input.projects?.length ? [...new Set(input.projects)] : null;
-    if (projects) {
-      for (const token of projects) {
-        if (!one(this.sql, `SELECT id FROM projects WHERE id = ? AND user_id = ?`, token, userId)) {
-          throw new BrainError("invalid_request", "One of the chosen projects does not exist in your account.");
-        }
-      }
+    const names = projects ? this.projectNames(userId, projects) : new Map<string, string>();
+    if (projects && !projects.every(token => names.has(token))) {
+      throw new BrainError("invalid_request", "One of the chosen projects does not exist in your account.");
     }
     const key = API_KEY_PREFIX + newSecret();
     const id = newOpaqueId();
@@ -118,10 +131,11 @@ export class ApiKeyService {
     const now = this.now();
     const expiresAt = lifetime.hours === null ? null : now + lifetime.hours * 3_600_000;
     // Check capacity in the insert itself. Other callers can take the last slot during hashing.
-    const inserted = this.sql.run(
+    const inserted = one<SummaryRow>(this.sql,
       `INSERT INTO api_keys (id, user_id, name, key_hash, hint, access, projects, created_at, expires_at)
        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?
-       WHERE (SELECT COUNT(*) FROM api_keys WHERE user_id = ? AND ${LIVE_KEY}) < ?`,
+       WHERE (SELECT COUNT(*) FROM api_keys WHERE user_id = ? AND ${LIVE_KEY}) < ?
+       RETURNING ${SUMMARY_FIELDS}`,
       id,
       userId,
       name,
@@ -136,26 +150,38 @@ export class ApiKeyService {
       MAX_KEYS_PER_USER,
     );
     if (!inserted) throw new BrainError("limit_exceeded", `You can have up to ${MAX_KEYS_PER_USER} keys. Revoke one you no longer use first.`);
-    return { key, summary: this.list(userId).find((k) => k.id === id)! };
+    return { key, summary: summary(inserted, names) };
+  }
+
+  private projectNames(userId: string, projects?: string[]): Map<string, string> {
+    const rows = this.sql.all<{ id: string; name: string }>(
+      `SELECT id, name FROM projects WHERE user_id = ?
+       ${projects ? "AND id IN (SELECT value FROM json_each(?))" : ""}
+       ORDER BY name`,
+      userId, ...(projects ? [JSON.stringify(projects)] : []),
+    );
+    return new Map(rows.map(project => [project.id, project.name]));
+  }
+
+  /** The picker and the labels on saved keys share one owner-scoped lookup. */
+  listWithProjects(userId: string) {
+    const names = this.projectNames(userId);
+    return {
+      projects: Array.from(names, ([token, name]) => ({ token, name })),
+      keys: this.summaries(userId, names),
+    };
   }
 
   /** The user's keys that still work, newest first. */
   list(userId: string): ApiKeySummary[] {
-    const names = new Map(
-      this.sql.all<{ id: string; name: string }>(`SELECT id, name FROM projects WHERE user_id = ?`, userId).map((p) => [p.id, p.name]),
-    );
-    return this.sql
-      .all<KeyRow>(`SELECT * FROM api_keys WHERE user_id = ? AND ${LIVE_KEY} ORDER BY created_at DESC`, userId, this.now())
-      .map((r) => ({
-        id: r.id,
-        name: r.name,
-        hint: r.hint,
-        access: r.access,
-        projects: r.projects ? (JSON.parse(r.projects) as string[]).map((token) => ({ token, name: names.get(token) ?? "(deleted project)" })) : null,
-        createdAt: new Date(r.created_at).toISOString(),
-        expiresAt: r.expires_at === null ? null : new Date(r.expires_at).toISOString(),
-        lastUsedAt: r.last_used_at ? new Date(r.last_used_at).toISOString() : null,
-      }));
+    return this.summaries(userId, this.projectNames(userId));
+  }
+
+  private summaries(userId: string, names: Map<string, string>): ApiKeySummary[] {
+    return this.sql.all<SummaryRow>(
+      `SELECT ${SUMMARY_FIELDS} FROM api_keys WHERE user_id = ? AND ${LIVE_KEY} ORDER BY created_at DESC`,
+      userId, this.now(),
+    ).map(row => summary(row, names));
   }
 
   /** Revoke one of the user's keys. It stops working on the next request. Returns false if there was nothing to revoke. */
