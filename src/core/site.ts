@@ -4,6 +4,7 @@ import { SEARCH_MAX_LENGTH, type SearchHit, type SearchResults } from "./search.
 import { escapeHtml as esc, renderMarkdown, safeHref } from "./markdown.js";
 import type { ApiKeySummary } from "./apikeys.js";
 import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisions.js";
+import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
 import type { ActivityItem, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo } from "./store.js";
 
 /** HTML for the read-only website. No JavaScript: everything is server-rendered. */
@@ -37,6 +38,7 @@ a { color:var(--accent); }
 .top-in { max-width:920px; margin:0 auto; padding:10px 16px; display:flex; align-items:center; gap:12px; }
 .brand { font-weight:700; color:var(--fg); text-decoration:none; margin-right:auto; white-space:nowrap; }
 .top form { margin:0; }
+.top nav { display:flex; align-items:center; gap:16px; }
 .btn { display:inline-block; padding:8px 14px; min-height:40px; border-radius:8px; border:1px solid var(--line); background:transparent; color:var(--fg); font:inherit; font-size:14px; font-weight:600; cursor:pointer; text-decoration:none; }
 .btn.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); }
 .archive { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; margin:16px 0; }
@@ -103,7 +105,7 @@ details.source pre { margin:0; border-radius:0 0 12px 12px; border:0; border-top
 .figure img { max-width:100%; height:auto; border-radius:6px; background:var(--soft); }
 .md a.brain-image { display:inline-block; }
 .navlink { font-size:14px; font-weight:600; color:var(--muted); text-decoration:none; white-space:nowrap; }
-.navlink:hover { color:var(--accent); }
+.navlink:hover, .navlink[aria-current] { color:var(--accent); text-decoration:underline; text-underline-offset:4px; }
 .panel { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:16px; margin:0 0 16px; }
 .panel h2 { font-size:18px; margin:0 0 4px; }
 .panel label.field { display:block; font-size:14px; font-weight:600; margin:14px 0 4px; }
@@ -171,16 +173,21 @@ pre { background:var(--soft); border:1px solid var(--line); border-radius:10px; 
   .md table { width:max-content; min-width:100%; }
   .md th, .md td { padding:6px 10px; font-size:14px; min-width:5em; max-width:15em; }
 }
+@media (max-width:480px) {
+  .top-in.signed nav { order:1; flex-basis:100%; gap:20px; }
+}
 `;
 
 export interface SiteUser {
   email: string;
 }
 
-function page(title: string, body: string, user?: SiteUser, styles = ""): string {
-  const header = `<header class="top"><div class="top-in"><a class="brand" href="/">Agent Brain</a>${
-    user ? `<a class="navlink" href="/search">Search</a><a class="navlink" href="/keys">API keys</a><form method="post" action="/logout"><button class="btn" type="submit">Sign out</button></form>` : ""
-  }</div></header>`;
+function page(title: string, body: string, user?: SiteUser, { styles = "", news = false } = {}): string {
+  const header = `<header class="top"><div class="top-in${user ? " signed" : ""}"><a class="brand" href="/">Agent Brain</a>
+<nav aria-label="Main">${user ? '<a class="navlink" href="/search">Search</a><a class="navlink" href="/keys">API keys</a>' : ""}
+<a class="navlink" href="/whats-new"${news ? ' aria-current="page"' : ""}>What’s new</a></nav>
+${user ? '<form method="post" action="/logout"><button class="btn" type="submit">Sign out</button></form>' : news ? '<a class="btn" href="/login">Sign in</a>' : ""}
+</div></header>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="same-origin">${FAVICON_LINK}<title>${esc(title)} · Agent Brain</title><style>${STYLE}${styles}</style></head><body>${header}<main class="wrap">${body}</main></body></html>`;
 }
 
@@ -215,6 +222,84 @@ function crumbs(parts: { href?: string; label: string }[]): string {
   return `<nav class="crumbs" aria-label="Breadcrumb">${parts
     .map((p) => (p.href ? `<a href="${esc(p.href)}">${esc(p.label)}</a>` : `<span>${esc(p.label)}</span>`))
     .join("<span aria-hidden=\"true\">/</span>")}</nav>`;
+}
+
+const NEWS_STYLE = `
+.news-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:16px; margin:16px 0 28px; scroll-margin-top:120px; }
+.news-head h1 { margin:0; font-size:32px; letter-spacing:-.035em; }
+.filters { display:flex; flex-wrap:wrap; gap:4px; padding:4px; background:var(--soft); border:1px solid var(--line); border-radius:12px; }
+.filters a { flex:auto; text-align:center; font-size:14px; font-weight:600; padding:7px 14px; border-radius:8px; text-decoration:none; color:var(--muted); }
+.filters a:hover { color:var(--fg); background:var(--card); }
+.filters a[aria-current] { color:var(--accent-fg); background:var(--accent); }
+.edition { display:grid; grid-template-columns:165px minmax(0,1fr); gap:24px; margin-bottom:28px; align-items:start; }
+.edition h2 { position:sticky; top:80px; margin:0; padding-top:20px; font-size:16px; font-weight:600; line-height:1.45; }
+.edition h2 span { display:block; color:var(--muted); font-weight:400; font-size:14px; }
+.notes { background:var(--card); border:1px solid var(--line); border-radius:14px; }
+.note { position:relative; padding:20px 24px; scroll-margin-top:112px; }
+.note + .note { border-top:1px solid var(--line); }
+.note:target { background:color-mix(in srgb,var(--accent) 6%,transparent); box-shadow:inset 3px 0 var(--accent); }
+.note:first-child { border-radius:13px 13px 0 0; }
+.note:last-child { border-bottom-right-radius:13px; border-bottom-left-radius:13px; }
+.note header { display:flex; align-items:baseline; gap:6px 10px; flex-wrap:wrap; }
+.note h3 { flex:1 1 320px; margin:0; font-size:18px; line-height:1.35; letter-spacing:-.015em; }
+.note h3 a { display:flex; align-items:center; justify-content:space-between; gap:10px; color:inherit; text-decoration:none; }
+.note h3 a:hover { color:var(--accent); }
+.note svg { flex:none; width:16px; height:16px; color:var(--muted); }
+.note .kind { --ink:var(--accent); padding:2px 8px; font-size:12px; font-weight:650; line-height:1.5; border-radius:6px; background:color-mix(in srgb,var(--ink) 10%,transparent); color:var(--ink); }
+.note[data-type="fixed"] .kind { --ink:var(--a); }
+.note[data-type="improved"] .kind { --ink:var(--t); }
+.note p { margin:8px 0 0; font-size:15px; line-height:1.6; }
+.note .action { display:inline-block; margin-top:8px; font-size:14px; font-weight:600; text-underline-offset:3px; }
+.news-end { display:block; width:fit-content; margin-left:auto; font-size:14px; }
+@media (max-width:740px) {
+  .edition { display:block; }
+  .edition h2 { position:static; padding:0; margin-bottom:10px; }
+  .edition h2 span { display:inline; font:inherit; color:inherit; }
+}
+@media (max-width:560px) {
+  .news-head { margin:6px 0 22px; }
+  .news-head h1 { font-size:27px; }
+  .filters { width:100%; }
+  .filters a { padding:7px 6px; font-size:13px; }
+  .note { padding:16px; }
+  .note h3 { font-size:17px; }
+  .note p { margin-top:6px; }
+}
+`;
+
+const releaseDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
+
+function releaseNote(note: ReleaseNote): string {
+  const { id, title, text, type, link } = note;
+  const action = link ? `<a class="action" href="${esc(link.href)}" rel="noreferrer">${esc(link.label)} <span aria-hidden="true">→</span></a>` : "";
+  return `<article id="${esc(id)}" class="note" data-type="${type}">
+<header><span class="kind">${changeTypes[type]}</span>
+<h3><a href="/whats-new#${esc(id)}" title="Link to this update">${esc(title)}
+<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></a></h3></header>
+<p>${esc(text)}</p>${action}</article>`;
+}
+
+export function whatsNewPage(user?: SiteUser, type?: string): string {
+  const selected = type && Object.hasOwn(changeTypes, type) ? type : "";
+  const filters = Object.entries({ "": "All", ...changeTypes }).map(([key, label]) => {
+    const href = key ? "/whats-new?type=" + key : "/whats-new";
+    return `<a href="${href}"${key === selected ? ' aria-current="page"' : ""}>${label}</a>`;
+  }).join("");
+  const groups = new Map<string, ReleaseNote[]>();
+  for (const note of releaseNotes) {
+    if (selected && note.type !== selected) continue;
+    if (!groups.has(note.date)) groups.set(note.date, []);
+    groups.get(note.date)!.push(note);
+  }
+  const editions = [...groups].map(([date, notes]) => `<section class="edition">
+<h2><time datetime="${date}">${releaseDate.format(new Date(date))} <span>${date.slice(0, 4)}</span></time></h2>
+<div class="notes">${notes.map(releaseNote).join("")}</div></section>`).join("");
+  return page(
+    "What’s new",
+    `<div class="news-head" id="top"><h1>What’s new</h1><nav class="filters" aria-label="Filter updates">${filters}</nav></div>
+${editions}<a class="news-end" href="#top">Back to top ↑</a>`,
+    user, { styles: NEWS_STYLE, news: true },
+  );
 }
 
 export function landingPage(mcpUrl: string): string {
@@ -635,7 +720,7 @@ ${picker("from", "From revision", before ?? history[1])}
 ${picker("to", "To revision", after ?? history[0])}
 <button type="submit" class="btn primary">Compare</button></form>
 ${content}`}`,
-    user, COMPARISON_STYLE,
+    user, { styles: COMPARISON_STYLE },
   );
 }
 

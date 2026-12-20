@@ -115,6 +115,10 @@ export async function checkDeployment(target: string, send: Send = fetch): Promi
   login.require(login.headers.get("content-type")?.startsWith("text/html") && login.text.includes('action="/login"'), "missing sign-in form");
   login.require(login.headers.get("content-security-policy")?.includes("frame-ancestors 'none'"), "missing Content-Security-Policy frame protection");
   login.require(login.headers.get("cache-control")?.includes("no-store"), "sign-in page must be no-store");
+  const news = await check("/whats-new");
+  news.require(news.headers.get("content-type")?.startsWith("text/html") && news.text.includes("<h1>What’s new</h1>") &&
+    news.text.includes("<article "), "missing public release notes");
+  news.require(news.headers.get("content-security-policy")?.includes("default-src 'none'"), "missing Content-Security-Policy");
   return version as string;
 }
 

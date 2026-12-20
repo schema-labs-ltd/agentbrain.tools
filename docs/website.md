@@ -2,6 +2,12 @@
 
 Agent Brain serves a small read-only website at its public address, for example https://agentbrain.tools. Each person sees only their own projects and brains: agents still do all their work through the MCP server at `/mcp`.
 
+## What’s new
+
+Choose **What’s new** in the header or visit [/whats-new](https://agentbrain.tools/whats-new). The page is public. You can read it before signing in. On a self-hosted instance, open the same path on your own domain to see updates included in your installed version.
+
+Updates appear newest first. Choose **New**, **Improved** or **Fixed** to filter them, or **All** to return to the full list. Each heading links to that update. Copy the link to share it without sharing a private task. Links to account features such as Search still require sign-in.
+
 ## What you can see
 
 - **Projects:** every project with its number of active and closed tasks and when it was last active.

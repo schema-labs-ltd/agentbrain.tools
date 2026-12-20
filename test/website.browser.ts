@@ -107,6 +107,45 @@ test("sign in, browse revisions, read wide Markdown and sign out", async ({ page
   }
 });
 
+test("reads and filters What’s new with and without an account", async ({ page, site }, info) => {
+  const news = site.base + "/whats-new";
+  const open = page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "What’s new" });
+  await page.goto(site.base + "/");
+  await open.press("Enter");
+  await expect(page).toHaveURL(news);
+  await expect(page.getByRole("heading", { name: "What’s new", exact: true })).toBeVisible();
+  await expect(open).toHaveAttribute("aria-current", "page");
+  await checkPage(page);
+  await page.screenshot({ path: info.outputPath("whats-new.png") });
+
+  const filters = page.getByRole("navigation", { name: "Filter updates" });
+  await filters.getByRole("link", { name: "Fixed" }).press("Enter");
+  await expect(page).toHaveURL(news + "?type=fixed");
+  await expect(page.locator('article:not([data-type="fixed"])')).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Find older requests in busy tasks" })).toBeVisible();
+  await checkPage(page);
+  await page.getByRole("link", { name: "Find older requests in busy tasks" }).press("Enter");
+  await expect(page).toHaveURL(news + "#older-requests");
+  await page.reload();
+  await expect(page.locator("#older-requests")).toBeInViewport();
+  const top = await page.locator("#older-requests").evaluate((el) => el.getBoundingClientRect().top);
+  expect(top).toBeGreaterThanOrEqual(await page.locator("header.top").evaluate((el) => el.getBoundingClientRect().bottom));
+  await page.getByRole("link", { name: /Back to top/ }).press("Enter");
+  await expect(page.getByRole("heading", { name: "What’s new" })).toBeInViewport();
+
+  await page.getByRole("link", { name: "Sign in", exact: true }).click();
+  await signIn(page);
+  await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+  await open.press("Enter");
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await filters.getByRole("link", { name: "New", exact: true }).press("Enter");
+  await expect(page.locator('article:not([data-type="new"])')).toHaveCount(0);
+  await checkPage(page);
+  await page.screenshot({ path: info.outputPath("whats-new-signed-in.png") });
+  await page.getByRole("link", { name: "Open search" }).press("Enter");
+  await expect(page).toHaveURL(site.base + "/search");
+});
+
 test("compares retained revisions and expands unchanged source using the keyboard", async ({ page, site }, info) => {
   const { base, call } = site;
   const brain = (await call("create_brain", { project: "Orchard survey", title: "Check the harvest" })).body;

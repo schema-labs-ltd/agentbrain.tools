@@ -65,6 +65,7 @@ Every push to `main` runs the Deploy workflow. It runs CI, then `terraform apply
 - **Plugin version.** When the skill or the server's tools change, bump the version in both plugin manifests and both marketplace entries (`docs/plugins.md`). `test/plugins.test.ts` checks that they match.
 - **Agent guidance.** `docs/best-practices.md`, `docs/agent-rule.md`, the skill and the server's MCP instructions say the same things. Change them together.
 - **Docs.** Update the page in `docs/` that describes any behaviour, configuration or environment variable you change.
+- **What’s new.** In the same PR as a change users or self-hosters will notice, prepend a plain-English note to [src/core/whats-new.ts](src/core/whats-new.ts). Use the UTC release date, a unique permanent ID and `new`, `improved` or `fixed`. Say what changed and what to do. Keep existing links working. Omit internal work, unpublished plans, credentials and customer data. See the [release checklist](docs/release-checklist.md#public-release-notes).
 
 ## Pull requests and issues
 

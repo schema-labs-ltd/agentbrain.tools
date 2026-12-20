@@ -30,6 +30,7 @@ import {
   searchPage,
   SITE_HEADERS,
   type SiteUser,
+  whatsNewPage,
 } from "./site.js";
 import type { BrainStore } from "./store.js";
 import { WEB_SESSION_TTL_MS, type WebSessionService } from "./websession.js";
@@ -220,6 +221,8 @@ export function registerWebsite(
   });
 
   // ---------------------------------------------------------------- browsing
+
+  app.get("/whats-new", async (c) => html(whatsNewPage(await currentUser(c), c.req.query("type"))));
 
   app.get(
     "/search",
