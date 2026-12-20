@@ -2,7 +2,7 @@ import Database from "better-sqlite3";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { dumpLines, tableRows } from "../src/core/dump.js";
 import { migrate } from "../src/core/schema.js";
 import { importDump } from "../src/node/import.js";
@@ -10,7 +10,10 @@ import { openSqlite } from "../src/node/sqlite.js";
 
 function source() {
   const dir = mkdtempSync(join(tmpdir(), "agentbrain-dump-"));
+  // Vitest runs these in reverse order, even after a failed setup or assertion.
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   const sql = openSqlite(join(dir, "source.db"));
+  onTestFinished(() => sql.close());
   migrate(sql);
   sql.run(`CREATE TABLE odd ("we""ird col" TEXT, n INTEGER, r REAL, b BLOB, untyped)`);
   sql.run(`INSERT INTO odd (rowid, "we""ird col", n, r, b, untyped) VALUES (?, ?, ?, ?, ?, ?)`, 5, "it's\nmulti-line ✓", 9007199254740991, 1.5, new Uint8Array([0, 1, 254, 255]), 7);
@@ -106,17 +109,21 @@ describe("database dump and import", () => {
 
     const typesQuery = `SELECT typeof(rowid), typeof("we""ird col"), typeof(n), typeof(r), typeof(b), typeof(untyped) FROM odd ORDER BY rowid`;
     const copy = new Database(target);
-    expect(copy.prepare(typesQuery).all()).toEqual(sql.all(typesQuery));
-    const rows = copy.prepare(`SELECT rowid, "we""ird col" AS w, n, r, b, typeof(untyped) AS t FROM odd ORDER BY rowid`).all() as Record<string, unknown>[];
-    expect(rows[0]).toMatchObject({ rowid: 5, w: "it's\nmulti-line ✓", n: 9007199254740991, r: 1.5 });
-    expect([...(rows[0]!.b as Buffer)]).toEqual([0, 1, 254, 255]);
-    expect(rows[1]).toMatchObject({ rowid: 42, w: null, n: -3, t: "text" });
-    expect((rows[1]!.b as Buffer).length).toBe(1024 * 1024);
-    expect(copy.prepare(`SELECT name FROM sqlite_master WHERE name = 'odd_n'`).get()).toBeTruthy();
-    copy.close();
+    try {
+      expect(copy.prepare(typesQuery).all()).toEqual(sql.all(typesQuery));
+      const rows = copy.prepare(`SELECT rowid, "we""ird col" AS w, n, r, b, typeof(untyped) AS t FROM odd ORDER BY rowid`).all() as Record<string, unknown>[];
+      expect(rows[0]).toMatchObject({ rowid: 5, w: "it's\nmulti-line ✓", n: 9007199254740991, r: 1.5 });
+      expect([...(rows[0]!.b as Buffer)]).toEqual([0, 1, 254, 255]);
+      expect(rows[1]).toMatchObject({ rowid: 42, w: null, n: -3, t: "text" });
+      expect((rows[1]!.b as Buffer).length).toBe(1024 * 1024);
+      expect(copy.prepare(`SELECT name FROM sqlite_master WHERE name = 'odd_n'`).get()).toBeTruthy();
+    } finally {
+      copy.close();
+    }
 
     // The app starts on the copy without re-running any migration.
     const reopened = openSqlite(target);
+    onTestFinished(() => reopened.close());
     const before = reopened.all(`SELECT * FROM schema_migrations`).length;
     migrate(reopened);
     expect(reopened.all(`SELECT * FROM schema_migrations`).length).toBe(before);

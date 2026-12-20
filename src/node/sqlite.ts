@@ -20,7 +20,7 @@ function bindable(params: SqlValue[]): unknown[] {
 }
 
 /** Sql adapter over better-sqlite3. Nested transactions join the outer one. */
-export function openSqlite(path: string): Sql {
+export function openSqlite(path: string): Sql & { close(): void } {
   const db = openDatabase(path);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
@@ -49,6 +49,10 @@ export function openSqlite(path: string): Sql {
     },
     run(sql: string, ...params: SqlValue[]): number {
       return prepare(sql, params).run(...bindable(params)).changes;
+    },
+    close() {
+      db.close();
+      statements.clear();
     },
     transaction<T>(fn: () => T): T {
       if (db.inTransaction) return fn();
