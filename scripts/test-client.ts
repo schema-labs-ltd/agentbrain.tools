@@ -43,7 +43,7 @@ export async function registerClient({ base, fetch }: Target, name: string, redi
 export async function authorize(
   { base, fetch }: Target,
   clientId: string,
-  opts: { email: string; password: string; scope?: string; decision?: string; redirect?: string; clerkToken?: string },
+  opts: { email: string; password: string; scope?: string; decision?: string; redirect?: string; clerkToken?: string; resource?: string },
 ) {
   const verifier = newSecret();
   const challenge = await sha256Base64Url(verifier);
@@ -56,7 +56,7 @@ export async function authorize(
     code_challenge: challenge,
     code_challenge_method: "S256",
     state: "xyz",
-    resource: `${base}/mcp`,
+    resource: opts.resource ?? `${base}/mcp`,
     ...(opts.scope ? { scope: opts.scope } : {}),
   }).toString();
   const page = await fetch(url);
@@ -73,7 +73,7 @@ export async function authorize(
     ).toString(),
     redirect: "manual",
   });
-  return { res, verifier, redirect };
+  return { res, verifier, redirect, requestId };
 }
 
 export async function signIn(target: Target, name: string, owner: Owner, scope?: string, clientIdOverride?: { clientId: string; redirect: string }) {
@@ -141,6 +141,12 @@ export async function withCleanup(run: (defer: Defer) => Promise<void>): Promise
 /** Register revocation as soon as a grant exists, before connecting a client. */
 export async function temporarySignIn(target: Target, name: string, owner: Owner, defer: Defer) {
   const grant = await signIn(target, name, owner);
+  trackGrant(target, name, grant, defer);
+  return grant;
+}
+
+/** Also register rotated or directly exchanged grants before attempting further checks. */
+export function trackGrant(target: Target, name: string, grant: Awaited<ReturnType<typeof signIn>>, defer: Defer) {
   defer(async () => {
     const probe = await target.fetch(target.base + "/mcp", {
       method: "POST",
@@ -158,5 +164,4 @@ export async function temporarySignIn(target: Target, name: string, owner: Owner
       if (!response.ok) throw new Error(`Revoking ${name} token failed with HTTP ${response.status}.`);
     });
   }
-  return grant;
 }
