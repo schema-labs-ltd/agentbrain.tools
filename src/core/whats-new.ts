@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "quieter-reads",
+    type: "improved",
+    title: "Less work when agents check for updates",
+    text: "Reading a task or polling for changes now skips a check of every webhook subscription. Changes still trigger delivery and failed notifications still retry automatically.",
+  },
+  {
+    date: "2026-12-20",
     id: "browser-sessions",
     type: "new",
     title: "Sign out other browsers",

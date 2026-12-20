@@ -158,6 +158,8 @@ export interface McpOptions {
   fetch?: FetchFn;
   /** Set to true when a call was refused by the credential's limits, so the HTTP response can be a 403. */
   state?: { forbidden: boolean };
+  /** Ask the runtime to check pending webhooks after this request finishes. */
+  requestDelivery?: () => void;
 }
 
 function ok(value: unknown): CallToolResult {
@@ -227,7 +229,7 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
     projectGrant: auth.projectId === undefined ? undefined : auth.connectionId,
   };
   const gate = projectGate(store, auth);
-  if (events) registerEvents(server, auth, events, gate);
+  if (events) registerEvents(server, auth, events, gate, opts.requestDelivery);
 
   const failed = (error: unknown): CallToolResult => {
     if (error instanceof AccessLimitError && opts.state) opts.state.forbidden = true;
@@ -243,7 +245,11 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
         const a = (args ?? {}) as { reference?: unknown; project?: unknown };
         if (typeof a.reference === "string") gate.reference(a.reference);
         if (typeof a.project === "string") gate.project(a.project);
-        return ok(await fn(args));
+        const result = await fn(args);
+        // Only write and close operations can publish changes. Use the enforced scope,
+        // independent of the client's method name, tool annotations or request body.
+        if (scope !== "brain:read") opts.requestDelivery?.();
+        return ok(result);
       } catch (error) {
         return failed(error);
       }
@@ -912,7 +918,10 @@ const paramsSchema = z.record(z.string(), z.unknown()).optional();
  * events/subscribe and events/unsubscribe with webhook delivery, which ChatGPT
  * uses, and events/poll for clients that poll.
  */
-function registerEvents(server: McpServer, auth: TokenInfo, events: EventService, gate: ReturnType<typeof projectGate>): void {
+function registerEvents(
+  server: McpServer, auth: TokenInfo, events: EventService, gate: ReturnType<typeof projectGate>,
+  requestDelivery?: () => void,
+): void {
   // ChatGPT reads a top-level "events" capability; the extension spec uses extensions["io.modelcontextprotocol/events"].
   // The SDK's types know neither yet.
   server.server.registerCapabilities({ events: {}, extensions: { "io.modelcontextprotocol/events": {} } } as Record<string, unknown>);
@@ -941,7 +950,9 @@ function registerEvents(server: McpServer, auth: TokenInfo, events: EventService
   server.server.setRequestHandler(z.object({ method: z.literal("events/subscribe"), params: paramsSchema }), async (req) => {
     checkReference(req.params);
     const result = await events.subscribe(principal, req.params ?? {});
-    void events.deliver().catch((e) => logError("event delivery failed", e));
+    // Replay can require a retry timer. Let the runtime own it when one is available.
+    if (requestDelivery) requestDelivery();
+    else void events.deliver().catch((e) => logError("event delivery failed", e));
     return result;
   });
   server.server.setRequestHandler(z.object({ method: z.literal("events/unsubscribe"), params: paramsSchema }), async (req) =>

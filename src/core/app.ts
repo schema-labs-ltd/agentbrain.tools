@@ -26,7 +26,7 @@ export interface AppOptions {
   events?: EventService;
   /** Called before each request, for example to finish one-time setup. */
   ready?: () => Promise<void>;
-  /** Called after each MCP request that may have changed a brain, so pending events can be delivered. */
+  /** Schedule delivery after a write, linked upload or successful webhook subscription. */
   afterMcpRequest?: () => void;
   /** Browser sessions for the read-only website. Omit to serve only the MCP server and OAuth pages. */
   sessions?: WebSessionService;
@@ -402,7 +402,12 @@ export function createApp(opts: AppOptions): Hono {
     const length = Number(c.req.header("content-length") ?? 0);
     if (length > MAX_MCP_BODY_BYTES) return c.json({ error: "payload_too_large" }, 413);
     const state = { forbidden: false };
-    const server = createMcpServer(store, auth, opts.events, { base, fetch: opts.fetch, state });
+    // Several requests can overlap. Only this transport's operations can request its delivery pass.
+    let needsDelivery = false;
+    const server = createMcpServer(store, auth, opts.events, {
+      base, fetch: opts.fetch, state,
+      requestDelivery: opts.afterMcpRequest ? () => { needsDelivery = true; } : undefined,
+    });
     // Stateless: a fresh transport per request, with plain JSON responses.
     // Bound the stream as well as Content-Length. The SDK's 4 MiB default
     // rejects a 5 MiB image once the client encodes it as base64.
@@ -420,7 +425,7 @@ export function createApp(opts: AppOptions): Hono {
     } finally {
       // Responses are complete JSON bodies, so the server can be released immediately.
       void server.close();
-      opts.afterMcpRequest?.();
+      if (needsDelivery) opts.afterMcpRequest?.();
     }
   });
 

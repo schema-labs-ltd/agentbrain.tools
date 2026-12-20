@@ -35,7 +35,7 @@ function deliveries(id: string) {
   });
 }
 
-// No MCP traffic while waiting. A request would itself trigger delivery and hide a broken timer.
+// Keep the server idle while waiting. A write or subscription could hide a broken timer.
 async function waitFor(id: string, label: string, done: (hits: ReturnType<typeof deliveries>) => boolean) {
   const deadline = Date.now() + 20_000;
   do {

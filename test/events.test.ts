@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Webhook } from "standardwebhooks";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ChannelBridge } from "../src/channel/bridge.js";
 import { signWebhook, type EventOptions } from "../src/core/events.js";
 import { authorize, BASE, connect, OWNER, signIn, testInstance } from "./helpers.js";
@@ -15,6 +15,7 @@ function setup(
   respond: (r: Received) => Response | Promise<Response> | undefined = () => undefined,
   start = Date.parse("2026-11-06T12:00:00Z"),
   events: EventOptions = {},
+  afterMcpRequest?: () => void,
 ) {
   const received: Received[] = [];
   let clock = start;
@@ -27,7 +28,7 @@ function setup(
     if (r.json.type === "verification") return Response.json({ challenge: r.json.challenge });
     return new Response(null, { status: 204 });
   };
-  const instance = testInstance({}, { fetch, now: () => clock, events });
+  const instance = testInstance({}, { fetch, now: () => clock, events, afterMcpRequest });
   return { ...instance, received, hooks: () => received.filter((r) => r.json.type !== "verification"), advance: (ms: number) => (clock += ms) };
 }
 
@@ -52,6 +53,121 @@ function verify(hit: Received, secret: string) {
   expect(() => receiver.verify(hit.body + " ", hit.headers)).toThrow();
   if (hit.json.type !== "verification") expect(hit.headers["webhook-id"]).toBe(hit.json.eventId);
 }
+
+describe("delivery scheduling", () => {
+  function runtime(respond?: Parameters<typeof setup>[0]) {
+    const passes: Promise<number | null>[] = [];
+    const t = setup(respond, Date.now(), {}, () => { passes.push(t.events.deliver()); });
+    const drain = async () => { await Promise.all(passes.splice(0)); };
+    return { t, drain, passes };
+  }
+
+  it("does no subscription work during setup, discovery, ordinary reads or polling", async () => {
+    const { t, drain, passes } = runtime();
+    const a = await agent(t);
+    expect(passes).toHaveLength(0);
+    const { reference } = (await a.call("create_brain", { project: "Quiet" })).body;
+    const { document } = (await a.call("create_document", { reference, title: "Plan", markdown: "Notes" })).body;
+    await a.rpc("events/subscribe", subscribeParams(reference));
+    await drain();
+    expect(t.events.subscriptionCount()).toBe(1);
+    const reads = vi.spyOn(t.sql, "all");
+    const writes = vi.spyOn(t.sql, "run");
+    try {
+      await a.client.ping();
+      await a.client.listTools();
+      await a.client.listResources();
+      await a.client.listPrompts();
+      await a.rpc("events/list", {});
+      await a.rpc("events/poll", { name: "brain.changed", arguments: { reference }, cursor: "0" });
+      for (const [tool, args] of [
+        ["read_index", { reference }],
+        ["read_documents", { reference, document_ids: [document.id] }],
+        ["get_changes", { reference, cursor: "0" }],
+        ["list_projects", {}],
+        ["list_requests", {}],
+        ["search_brains", { query: "Notes" }],
+      ] as const) {
+        expect((await a.call(tool, args)).isError).toBe(false);
+      }
+      expect(passes).toHaveLength(0);
+      const statements = [...reads.mock.calls, ...writes.mock.calls].map(([statement]) => statement);
+      expect(statements.filter(statement => statement.includes("event_subscriptions"))).toEqual([]);
+    } finally {
+      reads.mockRestore();
+      writes.mockRestore();
+      await a.client.close();
+    }
+  });
+
+  it("hands a failed replay to the runtime timer without relying on another client request", async () => {
+    let fail = true;
+    const { t, drain, passes } = runtime(hit => {
+      if (hit.json.type !== "verification" && fail) {
+        fail = false;
+        return new Response(null, { status: 503 });
+      }
+    });
+    const a = await agent(t);
+    const { reference } = (await a.call("create_brain", { project: "Retry" })).body;
+    await drain();
+    const delivery = vi.spyOn(t.events, "deliver");
+    try {
+      await a.rpc("events/subscribe", subscribeParams(reference, { cursor: "0" }));
+      expect(delivery).toHaveBeenCalledTimes(1);
+      const due = await passes.shift();
+      const now = t.advance(0);
+      expect(due).toBeGreaterThan(now);
+      expect(t.hooks()).toHaveLength(1);
+      t.advance(due! - now);
+      expect(await t.events.deliver()).toBeNull();
+      expect(t.hooks()).toHaveLength(2);
+      expect(t.hooks()[1]!.json.eventId).toBe(t.hooks()[0]!.json.eventId);
+    } finally {
+      delivery.mockRestore();
+      await a.client.close();
+    }
+  });
+
+  it("schedules replay and each change, including a linked upload and closure, independently of overlapping readers", async () => {
+    const { t, drain, passes } = runtime();
+    const a = await agent(t);
+    const b = await agent(t, "Reader");
+    await drain();
+    const { reference } = (await a.call("create_brain", { project: "Notify" })).body;
+    expect(passes).toHaveLength(1);
+    await drain();
+    await a.rpc("events/subscribe", subscribeParams(reference, { cursor: "0" }));
+    expect(passes).toHaveLength(1);
+    await drain();
+    expect(t.hooks().map(hit => hit.json.data.type)).toEqual(["brain.created"]);
+    const [, edit] = await Promise.all([
+      b.call("read_index", { reference }),
+      a.call("create_document", { reference, title: "Plan", markdown: "First", idempotency_key: "plan" }),
+      b.call("list_brains"),
+    ]);
+    expect(edit.isError).toBe(false);
+    expect(passes).toHaveLength(1);
+    await drain();
+    await a.call("create_request", { reference, to: "Reviewer", title: "Check it" });
+    expect(passes).toHaveLength(1);
+    await drain();
+    const link = (await a.call("create_image_upload", { reference, title: "Draft" })).body;
+    await drain();
+    const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+    expect((await t.fetch(link.uploadUrl, { method: "PUT", body: pixel })).status).toBe(201);
+    expect(passes).toHaveLength(1);
+    await drain();
+    await a.call("close_brain", { reference, export: false });
+    expect(passes).toHaveLength(1);
+    await drain();
+    expect(t.hooks().map(hit => hit.json.data.type)).toEqual([
+      "brain.created", "document.created", "request.created", "image.created", "brain.closed",
+    ]);
+    await a.client.close();
+    await b.client.close();
+  });
+});
 
 describe("Standard Webhooks receiver", () => {
   it("accepts the challenge, change, retry and closure across two secret rotations", async () => {
