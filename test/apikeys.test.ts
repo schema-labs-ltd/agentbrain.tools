@@ -253,6 +253,33 @@ describe("API keys", () => {
     expect(signedOut.status).toBe(303);
   });
 
+  it("offers a separate confirmation for each key and refuses cross-site revocation", async () => {
+    const t = testInstance();
+    const cookie = await session(t);
+    const name = "Meter <north> & south";
+    const { key: first } = await createKey(t, cookie, { name });
+    const project = (await call(t, first!, "create_brain", { project: "Alpha" })).body.project;
+    const { key: second } = await createKey(t, cookie, { name, projects: [project.token], access: "read" });
+    const list = await (await t.fetch(`${BASE}/keys`, { headers: { cookie } })).text();
+    const confirmations = [...list.matchAll(/<details class="disconnect" name="revoke">([\s\S]*?)<\/details>/g)].map((m) => m[1]!);
+    expect(confirmations.length).toBe(2);
+    expect(list).toContain("Only Alpha");
+    expect(list).not.toContain("<north>");
+    expect(list.includes(first!) || list.includes(second!)).toBe(false);
+    for (const key of t.apiKeys.list(t.store.findUserByEmail(OWNER.email)!.id)) {
+      const path = `/keys/${key.id}/revoke`;
+      const confirmation = confirmations.find((c) => c.includes(`action="${path}"`));
+      expect(confirmation).toContain("Meter &lt;north&gt; &amp; south");
+      expect(confirmation).toContain(key.hint + "…");
+      expect(confirmation).toMatch(/<summary.*Revoke….*Cancel.*<\/summary>/);
+      expect(confirmation).toContain("event subscriptions");
+      expect(confirmation).toContain("Revoke this key</button>");
+      const cross = await t.fetch(BASE + path, { method: "POST", headers: { origin: "https://other.example", cookie } });
+      expect(cross.status).toBe(403);
+    }
+    for (const key of [first, second]) expect((await call(t, key!, "list_projects")).status).toBe(200);
+  });
+
   it("cannot revoke another account's key", async () => {
     const t = testInstance();
     const cookie = await session(t);

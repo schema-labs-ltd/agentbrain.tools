@@ -17,6 +17,14 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "confirm-key-revocation",
+    type: "improved",
+    title: "Check an API key before revoking it",
+    text: "Choose “Revoke…” to check the name and first few characters, especially if two keys share a name. You can cancel without interrupting your agent. Confirm with “Revoke this key” to end access and remove its event subscriptions.",
+    link: { label: "Review API keys", href: "/keys" },
+  },
+  {
+    date: "2026-12-20",
     id: "retry-image-links",
     type: "fixed",
     title: "Retry an image upload after its file link expires",
