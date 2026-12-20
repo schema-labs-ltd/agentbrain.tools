@@ -16,7 +16,8 @@ function png(bytes: number, width = 640, height = 480): Uint8Array<ArrayBuffer> 
   b.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
   new DataView(b.buffer).setUint32(16, width);
   new DataView(b.buffer).setUint32(20, height);
-  for (let i = 24; i < bytes; i++) b[i] = (i * 31) & 0xff;
+  // Make each MiB distinct so repeating or reordering chunks changes the bytes.
+  for (let i = 24; i < bytes; i++) b[i] = (i * 31 + (i >>> 20)) & 0xff;
   return b;
 }
 
@@ -86,7 +87,8 @@ describe("image store", () => {
     expect(index.usage.bytes).toBe(0); // document byte budget is separate
 
     const read = store.readImage(a1.userId, ref, image.id);
-    expect(read.data).toEqual(data);
+    // Compare all 2.5 million bytes without a deep equality walk per element.
+    expect(Buffer.compare(read.data, data)).toBe(0);
     expect(read.image.updatedBy).toEqual({ client: "client-a", clientName: "Agent A" });
 
     expect(code(() => store.updateImage(a1, ref, { id: image.id, baseRevision: 2, title: "x" }))).toBe("conflict");
@@ -104,6 +106,25 @@ describe("image store", () => {
       ["image.updated", image.id, null],
       ["image.deleted", image.id, null],
     ]);
+  });
+
+  it("rolls back an interrupted multi-chunk upload and lets the same link retry once", () => {
+    const { store, sql, a1, ref } = setup();
+    const data = png(1024 * 1024 + 1);
+    store.createUploadLink(a1, ref, "retry", { title: "Diagram" });
+    const before = store.getIndex(a1.userId, ref);
+    sql.run(`CREATE TEMP TRIGGER interrupt_upload BEFORE INSERT ON image_chunks
+      WHEN NEW.idx = 1 BEGIN SELECT RAISE(ABORT, 'interrupted upload'); END`);
+
+    expect(() => store.uploadWithLink("retry", data)).toThrow("interrupted upload");
+    expect(sql.all("SELECT idx FROM image_chunks")).toEqual([]);
+    expect(store.getIndex(a1.userId, ref)).toEqual(before);
+
+    sql.run("DROP TRIGGER interrupt_upload");
+    const { image } = store.uploadWithLink("retry", data);
+    expect(Buffer.compare(store.readImage(a1.userId, ref, image.id).data, data)).toBe(0);
+    expect(code(() => store.uploadWithLink("retry", data))).toBe("not_found");
+    expect(store.getIndex(a1.userId, ref).images).toHaveLength(1);
   });
 
   it("rejects unsupported files and enforces limits without storing anything", () => {
