@@ -840,6 +840,10 @@ ${d.description ? `<p class="lead">${esc(d.description)}</p>` : ""}
       old ? "" : `<span>Updated ${when(d.updatedAt)}${d.updatedBy ? ` by ${esc(d.updatedBy)}` : ""}</span>`
     }</div>
 ${old ? `<p class="notice">You are viewing an older revision. <a href="${esc(base)}">See the latest (revision ${d.latestRevision})</a>.</p>` : ""}
+<form class="archive" method="post" action="${esc(base)}/download?revision=${d.revision}">
+<button type="submit" class="btn" aria-describedby="download-note">Download Markdown</button>
+<span id="download-note">Save revision ${d.revision} as a .md file. Images stay linked.</span>
+</form>
 <article class="md">${d.html || `<p class="lead">This document is empty.</p>`}</article>
 <details class="source"><summary>Markdown source</summary><pre>${esc(d.markdown)}</pre></details>
 <div class="compare-link"><h2 class="section">History</h2>${comparison}</div>${history}`,

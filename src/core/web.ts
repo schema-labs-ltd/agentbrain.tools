@@ -47,6 +47,19 @@ function positiveInteger(values: string[]): number | undefined {
   return values.length === 1 && Number.isSafeInteger(n) && n > 0 && String(n) === values[0] ? n : undefined;
 }
 
+function download(bytes: Uint8Array, contentType: string, filename: string): Response {
+  return new Response(bytes as Uint8Array<ArrayBuffer>, {
+    headers: {
+      "content-type": contentType,
+      "content-disposition": `attachment; filename="${filename}"`,
+      "cache-control": "private, no-store",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "cross-origin-resource-policy": "same-origin",
+    },
+  });
+}
+
 function activityQuery<T>(params: URLSearchParams, cursor: (values: string[]) => T | undefined): ActivityQuery<T> | undefined {
   const type = ACTIVITY_TYPES.find(value => value === params.get("type"));
   const before = cursor(params.getAll("before"));
@@ -59,7 +72,7 @@ function activityQuery<T>(params: URLSearchParams, cursor: (values: string[]) =>
 /**
  * The read-only website: each person signs in (through Clerk, or with the owner
  * password when Clerk is not configured) and browses their own projects, brains and documents.
- * Nothing here changes a brain. POSTs handle sign-in, sign-out, task downloads, connections and API keys.
+ * Nothing here changes a brain. POSTs handle sign-in, sign-out, downloads, connections and API keys.
  */
 export function registerWebsite(
   app: Hono,
@@ -144,8 +157,12 @@ export function registerWebsite(
       const url = new URL(c.req.url);
       // Keep private search terms, recipients and activity positions out of the sign-in URL.
       let next = ["/search", "/requests", "/activity"].includes(url.pathname) ? url.pathname : url.pathname + url.search;
-      // After signing back in, resume at the task. A download always takes a fresh button press.
+      // Resume at the page the user was reading. A download always takes a fresh button press.
       if (c.req.method === "POST" && url.pathname.endsWith("/archive")) next = url.pathname.slice(0, -"/archive".length);
+      if (c.req.method === "POST" && url.pathname.endsWith("/download")) {
+        const revision = positiveInteger(url.searchParams.getAll("revision"));
+        next = url.pathname.slice(0, -"/download".length) + (revision ? "?revision=" + revision : "");
+      }
       return redirect(`/login?next=${encodeURIComponent(next)}`);
     }
     try {
@@ -366,19 +383,32 @@ export function registerWebsite(
         const data = store.archiveSnapshot(user.userId, referenceOf(c));
         const { reference, finalCursor } = data.snapshot;
         const filename = `agentbrain-${parseReference(reference)!.brainId}-${finalCursor}.zip`;
-        return new Response(taskArchive(data) as Uint8Array<ArrayBuffer>, {
-          headers: {
-            "content-type": "application/zip",
-            "content-disposition": `attachment; filename="${filename}"`,
-            "cache-control": "private, no-store",
-            "x-content-type-options": "nosniff",
-            "content-security-policy": "default-src 'none'; sandbox",
-            "cross-origin-resource-policy": "same-origin",
-          },
-        });
+        return download(taskArchive(data), "application/zip", filename);
       } catch (e) {
         if (e instanceof BrainError && e.code === "brain_closed") return html(messagePage("Task closed", e.message, user), 410);
         if (e instanceof BrainError && e.code === "limit_exceeded") return html(messagePage("Task too large to download", e.message, user), 413);
+        throw e;
+      }
+    }),
+  );
+
+  app.post(
+    "/brains/:project/:brain/documents/:doc/download",
+    signedIn((c, user) => {
+      if (!sameOrigin(c, true)) return html(messagePage("Download blocked", "Start the download from the document page.", user), 403);
+      const revision = positiveInteger(new URL(c.req.url).searchParams.getAll("revision"));
+      if (!revision) return html(messagePage("Invalid revision", "Choose one revision from the document history.", user), 400);
+      const id = c.req.param("doc")!;
+      try {
+        const source = store.documentSource(user.userId, referenceOf(c), id, revision);
+        // Only server-generated IDs and a validated revision go in the attachment header.
+        const label = /^[0-9a-z]{16}$/.test(id) ? id : "document";
+        return download(source, "text/markdown; charset=utf-8", `agentbrain-${label}-r${revision}.md`);
+      } catch (e) {
+        if (e instanceof BrainError && e.code === "brain_closed") return html(messagePage("Task closed", e.message, user), 410);
+        if (e instanceof BrainError && e.code === "not_found") {
+          return html(messagePage("Revision unavailable", "This revision is unavailable. Return to the task to check the current document.", user), 404);
+        }
         throw e;
       }
     }),

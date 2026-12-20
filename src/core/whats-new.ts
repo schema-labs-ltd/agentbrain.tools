@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "save-markdown",
+    type: "new",
+    title: "Save one document as Markdown",
+    text: "Choose Download Markdown to save the revision on screen. You can also pick an earlier draft under History. To keep the original image files, download the task ZIP.",
+  },
+  {
+    date: "2026-12-20",
     id: "faster-project-lists",
     type: "improved",
     title: "List tasks faster with a project key",

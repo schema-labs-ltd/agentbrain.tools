@@ -17,6 +17,43 @@ const notes = [
   "[Unsafe link](javascript:void) [Data link](data:text/plain,hello) ![Remote image](http://example.invalid/sample.png)",
 ].join("\n\n");
 
+test.describe("Markdown downloads without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("saves the displayed revision by keyboard while another client edits", async ({ page, site }, info) => {
+    const { reference } = (await site.call("create_brain", { project: "Expedition", title: "Northern route" })).body;
+    const draft = "# Departure\r\n\r\nCafé at 08:00 🗺️  \r\nBring a map.\r\n";
+    const current = "## New meeting point\n\nFerry landing";
+    const { document } = (await site.call("create_document", { reference, title: "Route notes", markdown: draft })).body;
+    const base = site.base + "/brains/" + reference.slice("agentBrain:".length).replace(".", "/") + "/documents/" + document.id;
+    await page.goto(base);
+    await signIn(page);
+    const save = page.getByRole("button", { name: "Download Markdown" });
+    const verify = async (revision: number, text: string) => {
+      await checkPage(page);
+      await expect(save).toHaveAccessibleDescription(new RegExp("Save revision " + revision + " "));
+      const pending = page.waitForEvent("download");
+      await save.press("Enter");
+      const file = await pending;
+      expect(file.suggestedFilename()).toBe("agentbrain-" + document.id + "-r" + revision + ".md");
+      expect(await readFile(await file.path())).toEqual(Buffer.from(text));
+      await file.delete();
+    };
+    await expect(page.getByRole("article")).toContainText("Bring a map");
+    const updated = await site.call("replace_document", { reference, document_id: document.id, base_revision: 1, markdown: current });
+    expect(updated.body.document.revision).toBe(2);
+    await verify(1, draft);
+    await expect(page).toHaveURL(base);
+    await page.reload();
+    await verify(2, current);
+    await page.getByRole("link", { name: "Revision 1", exact: true }).press("Enter");
+    await expect(page.getByText(/You are viewing an older revision/)).toBeVisible();
+    await verify(1, draft);
+    await page.screenshot({ path: info.outputPath("save-revision.png"), fullPage: true });
+    expect((await site.call("read_index", { reference })).body.cursor).toBe(updated.body.cursor);
+  });
+});
+
 test("sign in, browse revisions, read wide Markdown and sign out", async ({ page, site }, info) => {
   const { base, call } = site;
   const html: Record<string, string>[] = [];

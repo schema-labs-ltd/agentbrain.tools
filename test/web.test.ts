@@ -75,6 +75,85 @@ const pathOf = (reference: string) => {
 };
 
 describe("website", () => {
+  it("downloads the exact Markdown revision on screen after another save, without editing the task", async () => {
+    const t = testInstance();
+    const { actor, brain, userId } = await seed(t);
+    const source = "\uFEFF# Café 🛶\r\n\r\n<script>literal()</script>\0  \r\n![plot](image:original)\r\n";
+    const { document: { id } } = t.store.createDocument(actor, brain.reference, {
+      title: 'Private "notes" / ..\\ draft', markdown: source,
+    });
+    const cookie = await session(t);
+    const path = pathOf(brain.reference) + "/documents/" + id;
+    const view = async (suffix = "") => (await t.fetch(BASE + path + suffix, { headers: { cookie } })).text();
+    const before = await view();
+    expect(before).toContain(`method="post" action="${path}/download?revision=1"`);
+    expect(before).toContain("Download Markdown");
+    const download = (revision: number) => t.fetch(BASE + path + "/download?revision=" + revision, {
+      method: "POST", headers: { cookie, origin: BASE },
+    });
+    const verify = async (revision: number, expected: string) => {
+      const res = await download(revision);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-disposition")).toBe(`attachment; filename="agentbrain-${id}-r${revision}.md"`);
+      expect(res.headers.get("content-type")).toBe("text/markdown; charset=utf-8");
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(res.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+      expect(res.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+      expect(res.headers.has("etag")).toBe(false);
+      expect(Buffer.from(await res.arrayBuffer())).toEqual(Buffer.from(expected));
+    };
+    await verify(1, source);
+    t.store.replaceDocument(actor, brain.reference, { id, baseRevision: 1, markdown: "" });
+    const index = t.store.getIndex(userId, brain.reference);
+    const history = t.store.documentHistory(userId, brain.reference, id);
+    expect(await view()).toContain(`action="${path}/download?revision=2"`);
+    expect(await view("?revision=1")).toContain(`action="${path}/download?revision=1"`);
+    await verify(1, source);
+    await verify(2, "");
+    expect(t.store.getIndex(userId, brain.reference)).toEqual(index);
+    expect(t.store.documentHistory(userId, brain.reference, id)).toEqual(history);
+  });
+
+  it("requires an explicit same-origin owner download and refuses missing or ambiguous revisions", async () => {
+    const t = testInstance({ LIMIT_REVISIONS_PER_DOCUMENT: "1" });
+    const { actor, brain, docId } = await seed(t);
+    const path = pathOf(brain.reference) + "/documents/" + docId;
+    const suffix = "/download?revision=2";
+    const cookie = await session(t);
+    const post = (at: string, headers: Record<string, string>) => t.fetch(BASE + at, { method: "POST", headers });
+    const signedOut = await post(path + suffix, { origin: BASE });
+    expect(signedOut.status).toBe(303);
+    expect(signedOut.headers.get("location")).toBe("/login?next=" + encodeURIComponent(path + "?revision=2"));
+    expect((await t.fetch(BASE + path + suffix, { headers: { cookie } })).status).toBe(404);
+    const refused = async (at: string, status: number, source: Record<string, string> = { origin: BASE }) => {
+      const res = await post(at, { cookie, ...source });
+      expect(res.status, at).toBe(status);
+      expect(res.headers.get("cache-control")).toContain("no-store");
+      expect(res.headers.has("content-disposition")).toBe(false);
+      expect(await res.text()).not.toContain("Second **version**");
+    };
+    for (const q of ["", "?revision=", "?revision=0", "?revision=-2", "?revision=2&revision=1", "?revision=2.0", "?revision=1e0"]) {
+      await refused(path + "/download" + q, 400);
+    }
+    const sources: Record<string, string>[] = [{}, { origin: "null" }, { origin: "https://another.test" }, { "sec-fetch-site": "same-site" }];
+    for (const headers of sources) await refused(path + suffix, 403, headers);
+    const ok = await post(path + suffix, { cookie, "sec-fetch-site": "same-origin" });
+    expect(await ok.text()).toBe("Second **version**");
+    await refused(path + "/download?revision=1", 404);
+    await refused(path + "/download?revision=3", 404);
+    await refused(path + "-missing" + suffix, 404);
+    const other = { ...actor, userId: t.store.upsertUser("other@example.test", "unused") };
+    const theirs = t.store.createBrain(other, { project: "Private" });
+    const doc = t.store.createDocument(other, theirs.reference, { title: "Private", markdown: "Second **version**" });
+    await refused(pathOf(theirs.reference) + "/documents/" + doc.document.id + "/download?revision=1", 403);
+    await refused(path.replace(brain.project.token, theirs.project.token) + suffix, 404);
+    t.store.deleteDocument(actor, brain.reference, { id: docId, baseRevision: 2 });
+    await refused(path + suffix, 404);
+    t.store.closeBrain(actor, brain.reference, false);
+    await refused(path + suffix, 410);
+  });
+
   it("offers an active task as a private ZIP without closing or changing it", async () => {
     const t = testInstance();
     const { brain, userId } = await seed(t);
