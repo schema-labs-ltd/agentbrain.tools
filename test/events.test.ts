@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { Webhook } from "standardwebhooks";
 import { describe, expect, it } from "vitest";
 import { ChannelBridge } from "../src/channel/bridge.js";
 import { signWebhook } from "../src/core/events.js";
@@ -10,9 +11,9 @@ const HOOK = "https://hooks.example/agentbrain";
 type Received = { headers: Record<string, string>; body: string; json: any };
 
 /** An in-memory webhook receiver plus a controllable clock. */
-function setup(respond: (r: Received) => Response | undefined = () => undefined) {
+function setup(respond: (r: Received) => Response | undefined = () => undefined, start = Date.parse("2026-11-06T12:00:00Z")) {
   const received: Received[] = [];
-  let clock = Date.parse("2026-11-06T12:00:00Z");
+  let clock = start;
   const fetch = async (input: string, init?: RequestInit) => {
     const body = String(init?.body ?? "");
     const r: Received = { headers: Object.fromEntries(new Headers(init?.headers).entries()), body, json: JSON.parse(body) };
@@ -38,6 +39,86 @@ const subscribeParams = (reference: string, extra: Record<string, unknown> = {})
   arguments: { reference },
   delivery: { mode: "webhook", url: HOOK, secret: SECRET },
   ...extra,
+});
+
+// Use the receiver's own timestamp tolerance. Verify the raw body before comparing the decoded event.
+function verify(hit: Received, secret: string) {
+  const receiver = new Webhook(secret);
+  expect(receiver.verify(hit.body, hit.headers)).toEqual(hit.json);
+  expect(() => receiver.verify(hit.body + " ", hit.headers)).toThrow();
+  if (hit.json.type !== "verification") expect(hit.headers["webhook-id"]).toBe(hit.json.eventId);
+}
+
+describe("Standard Webhooks receiver", () => {
+  it("accepts the challenge, change, retry and closure across two secret rotations", async () => {
+    let busy = true;
+    const t = setup((r) => {
+      if (r.json.name === "brain.changed" && busy) {
+        busy = false;
+        return new Response(null, { status: 500 });
+      }
+    }, Date.now());
+    const a = await agent(t);
+    const reference = (await a.call("create_brain", { project: "P" })).body.reference;
+    const subscribe = (secret: string) => a.rpc("events/subscribe", subscribeParams(reference, {
+      delivery: { mode: "webhook", url: HOOK, secret },
+    }));
+    const sub = await subscribe(SECRET);
+    expect(t.received[0]!.json).toMatchObject({ type: "verification", challenge: expect.any(String) });
+    verify(t.received[0]!, SECRET);
+
+    await a.call("create_document", { reference, title: "Café ☕", markdown: "Private notes" });
+    expect(await t.events.deliver()).toBeGreaterThan(0);
+    const first = t.hooks()[0]!;
+    verify(first, SECRET);
+    expect(first.json.data).toMatchObject({ type: "document.created", documentTitle: "Café ☕" });
+    expect(first.body).not.toContain("Private notes");
+    t.advance(60_000);
+    await t.events.deliver();
+    const retry = t.hooks()[1]!;
+    verify(retry, SECRET);
+    expect(retry.json.eventId).toBe(first.json.eventId);
+    expect(retry.body).not.toContain("Private notes");
+
+    const second = "whsec_" + btoa("b".repeat(32));
+    const third = "whsec_" + btoa("c".repeat(32));
+    expect((await subscribe(second)).id).toBe(sub.id);
+    await a.call("create_document", { reference, title: "Next", markdown: "Private notes" });
+    await t.events.deliver();
+    const overlap = t.hooks()[2]!;
+    verify(overlap, second);
+    verify(overlap, SECRET);
+    expect(overlap.json.data.documentTitle).toBe("Next");
+
+    expect((await subscribe(third)).id).toBe(sub.id);
+    await a.call("close_brain", { reference, export: false });
+    await t.events.deliver();
+    const closed = t.hooks()[3]!;
+    verify(closed, third);
+    verify(closed, second);
+    expect(() => new Webhook(SECRET).verify(closed.body, closed.headers)).toThrow();
+    expect(closed.json.data.type).toBe("brain.closed");
+    expect(t.received).toHaveLength(5);
+    expect(t.events.subscriptionCount()).toBe(0);
+  });
+
+  it("accepts a signed request notification without its private details", async () => {
+    const t = setup(undefined, Date.now());
+    const a = await agent(t);
+    const reference = (await a.call("create_brain", { project: "P" })).body.reference;
+    await a.rpc("events/subscribe", {
+      name: "request.opened", arguments: { to: "Receiver" },
+      delivery: { mode: "webhook", url: HOOK, secret: SECRET },
+    });
+    verify(t.received[0]!, SECRET);
+    await a.call("create_request", { reference, to: "Receiver", title: "Review", details: "Private instructions" });
+    await t.events.deliver();
+    expect(t.received).toHaveLength(2);
+    const hit = t.hooks()[0]!;
+    verify(hit, SECRET);
+    expect(hit.json).toMatchObject({ name: "request.opened", data: { reference, title: "Review" } });
+    expect(hit.body).not.toContain("Private instructions");
+  });
 });
 
 describe("MCP events (webhooks, as used by ChatGPT)", () => {

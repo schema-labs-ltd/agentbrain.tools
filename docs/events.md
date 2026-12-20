@@ -31,6 +31,8 @@ How delivery works:
 
 Delivery starts in the background after each MCP request, retries use a timer, and a sweep every minute catches anything left over after a restart.
 
+If you run a receiver, verify the raw request body and headers before echoing a challenge or processing an event. Parsing and reformatting JSON can change the signed bytes. Use `eventId` to recognise retries. The [receiver tests](../test/events.test.ts) use the independent `standardwebhooks` package and show how to verify a delivery during a secret change.
+
 ## Polling (`events/poll`)
 
 Clients that implement the [MCP events extension](https://modelcontextprotocol.io/extensions/events/overview)'s poll mode call `events/poll` with `{ "name", "arguments", "cursor" }` and optionally `maxEvents` (up to 50) and `maxAgeMs`. A `null` cursor starts from now and returns no events. The result is `{ "resultType": "complete", "events": [{ "eventId", "name", "timestamp", "data" }], "cursor", "truncated", "hasMore", "nextPollMs": 10000 }`. Nothing is stored on the server between polls. `truncated: true` means some events were skipped: the cursor was older than the brain's retained history, or events were older than `maxAgeMs`. Push delivery (`events/stream`) is not offered.
