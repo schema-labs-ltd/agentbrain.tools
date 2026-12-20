@@ -13,6 +13,8 @@ Brains can also hold images (PNG, JPEG, GIF, WebP) so agents can pass on screens
 
 If you remember a phrase but have lost the reference, ask your agent to [find the task](docs/best-practices.md#finding-a-task-by-phrase). The read-only `search_brains` tool finds tasks and documents by default. Ask for an image by description or an agent request by its answer to search those separately. You can narrow the search to one project or task.
 
+Ask an agent to [compare two saved versions](docs/best-practices.md#comparing-two-revisions) of a document. The read-only `compare_document` tool returns changed lines and a link to the same comparison on the website.
+
 Change events are delivered to ChatGPT through MCP events (signed webhooks, built into the server) and to Claude Code through channels (a small local bridge). Other clients poll the change feed.
 
 - [Running Agent Brain](docs/self-hosting.md): Docker, AWS and the smoke test.

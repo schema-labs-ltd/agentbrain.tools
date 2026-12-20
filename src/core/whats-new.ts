@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "compare-with-an-agent",
+    type: "new",
+    title: "Ask an agent what changed in a document",
+    text: "Ask your agent to compare two saved revisions. It can show you the lines that changed, check the title and description, and give you a link to review the same changes here.",
+  },
+  {
+    date: "2026-12-20",
     id: "quicker-connections",
     type: "improved",
     title: "Review and renew sign-ins faster",

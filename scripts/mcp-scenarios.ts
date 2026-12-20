@@ -8,7 +8,7 @@ type Agent = Awaited<ReturnType<typeof connect>>;
 const tools = [
   "read_guide", "open_project", "list_projects", "list_brains", "search_brains", "create_brain", "read_index", "update_brain",
   "read_documents", "create_document", "replace_document", "patch_document", "rename_document", "delete_document",
-  "document_history", "restore_document", "get_changes", "upload_image", "create_image_upload", "read_image", "update_image", "delete_image",
+  "document_history", "compare_document", "restore_document", "get_changes", "upload_image", "create_image_upload", "read_image", "update_image", "delete_image",
   "create_request", "list_requests", "read_requests", "update_request", "close_brain",
 ];
 
@@ -19,6 +19,10 @@ async function checkGuide({ client }: Agent) {
   assert.equal(search.annotations?.readOnlyHint, true);
   assert.deepEqual(search.inputSchema.required, ["query"]);
   assert(search.inputSchema.properties?.type, "Clients need to discover the optional search categories.");
+  const compare = inventory.tools.find(t => t.name === "compare_document")!;
+  assert.equal(compare.annotations?.readOnlyHint, true);
+  assert.deepEqual(compare.inputSchema.required, ["reference", "document_id", "from_revision", "to_revision"]);
+  assert(compare.inputSchema.properties?.offset);
   const restore = inventory.tools.find((t) => t.name === "restore_document")!;
   assert.equal(restore.annotations?.destructiveHint, true);
   assert.deepEqual(restore.inputSchema.required, ["reference", "document_id", "source_revision", "base_revision"]);
@@ -74,6 +78,11 @@ async function raceEdits(a: Agent, b: Agent, reference: string, document_id: str
   const history = await required(a, "document_history", doc);
   assert.deepEqual(history.revisions.map((r: { revision: number }) => r.revision), [3, 2, 1]);
   assert.equal((await required(b, "document_history", { ...doc, revision: 2 })).markdown, winner.markdown);
+  const diff = await required(b, "compare_document", { ...doc, from_revision: 2, to_revision: 3 });
+  assert.deepEqual(diff.changes, [{ after: 2, text: "Checked" }]);
+  assert.equal(diff.addedLines, 1);
+  assert.equal(diff.removedLines, 0);
+  assert.equal(diff.hasMore, false);
   const changes = await required(a, "get_changes", { reference, cursor });
   assert.deepEqual(changes.events.map((e: { type: string; revision: number }) => [e.type, e.revision]),
     [["document.updated", 2], ["document.updated", 3]]);

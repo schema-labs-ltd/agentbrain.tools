@@ -4,6 +4,7 @@ import { BrainError } from "./errors.js";
 import { formatReference, newDocumentId, newOpaqueId, parseReference, type ParsedReference } from "./ids.js";
 import { detectImage, extensionFor, IMAGE_TYPES } from "./images.js";
 import { hasProjectGrant, projectHash } from "./oauth.js";
+import { changePage, compareLines, COMPARISON_BYTES, COMPARISON_LINES } from "./revisions.js";
 import { searchLive, type SearchResults, type SearchType } from "./search.js";
 import { one, toBytes, type Sql, type SqlValue } from "./sql.js";
 
@@ -269,6 +270,22 @@ export interface RevisionInfo {
   client: string;
   clientName: string | null;
   at: string;
+}
+
+type RevisionRow = {
+  revision: number; kind: string; title: string; summary: string | null; bytes: number; actor: string; created_at: number;
+};
+
+function revisionInfo(row: RevisionRow): RevisionInfo {
+  return {
+    revision: row.revision,
+    kind: row.kind,
+    title: row.title,
+    summary: row.summary,
+    bytes: row.bytes,
+    ...parseActor(row.actor),
+    at: iso(row.created_at),
+  };
 }
 
 export class BrainStore {
@@ -649,29 +666,47 @@ export class BrainStore {
 
   private revisionHistory(brainId: string, id: string): { id: string; revisions: RevisionInfo[] } {
     // SQLite reads the UTF-8 length from the record header, including embedded zeros.
-    const rows = this.sql.all<{ revision: number; kind: string; title: string; summary: string | null; bytes: number; actor: string; created_at: number }>(
+    const rows = this.sql.all<RevisionRow>(
       `SELECT revision, kind, title, summary, octet_length(body) AS bytes, actor, created_at FROM revisions
        WHERE brain_id = ? AND document_id = ? ORDER BY revision DESC`,
       brainId,
       id,
     );
-    return {
-      id,
-      revisions: rows.map((r) => ({
-        revision: r.revision,
-        kind: r.kind,
-        title: r.title,
-        summary: r.summary,
-        bytes: r.bytes,
-        ...parseActor(r.actor),
-        at: iso(r.created_at),
-      })),
-    };
+    return { id, revisions: rows.map(revisionInfo) };
   }
 
   readRevision(userId: string, reference: string, id: string, revision: number) {
     const brain = this.loadActiveBrain(userId, reference);
     return this.revisionSnapshot(brain.id, id, revision);
+  }
+
+  /** Compare an explicit pair in one read. Another edit cannot move the chosen end point. */
+  compareDocument(userId: string, reference: string, id: string, from: number, to: number, offset = 0) {
+    const brain = this.loadActiveBrain(userId, reference);
+    if (from >= to) throw new BrainError("invalid_request", "Choose two different revisions with the earlier one first.");
+    const [a, b] = this.sql.all<RevisionRow & { description: string; body: string | null }>(
+      `SELECT r.revision, r.kind, r.title, r.description, r.summary, octet_length(r.body) AS bytes, r.actor, r.created_at,
+              CASE WHEN octet_length(r.body) <= ? THEN r.body END AS body
+       FROM revisions r JOIN documents d ON d.brain_id = r.brain_id AND d.id = r.document_id
+       WHERE r.brain_id = ? AND r.document_id = ? AND d.deleted = 0 AND r.revision IN (?, ?)
+       ORDER BY r.revision`,
+      COMPARISON_BYTES, brain.id, id, from, to,
+    );
+    if (!a || !b) throw new BrainError("not_found", "One or both revisions are unavailable. Check document_history for saved revisions.");
+    const lines = a.body !== null && b.body !== null ? compareLines(a.body, b.body) : undefined;
+    if (!lines) throw new BrainError("limit_exceeded", "These revisions are too large to compare. Read each with document_history.", {
+      maxBytes: COMPARISON_BYTES, maxLines: COMPARISON_LINES,
+    });
+    const page = changePage(lines, offset);
+    if (!page) throw new BrainError("invalid_request", "Use nextOffset from the previous page with the same two revisions.");
+    return {
+      reference: formatReference(brain.project_id, brain.id),
+      id,
+      from: { ...revisionInfo(a), description: a.description },
+      to: { ...revisionInfo(b), description: b.description },
+      comparisonUrl: `${this.publicBase}/brains/${brain.project_id}/${brain.id}/documents/${id}/compare?from=${from}&to=${to}`,
+      ...page,
+    };
   }
 
   /** Return only the displayed revision's UTF-8 bytes. Never substitute newer text. */

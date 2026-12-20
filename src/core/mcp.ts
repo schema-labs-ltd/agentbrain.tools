@@ -18,6 +18,8 @@ export const SERVER_INSTRUCTIONS = `Agent Brain holds the shared context for one
 
 Before your first write in a conversation, call read_guide once for the full practices (what to write, when to create documents, consolidation, conflicts, requests, events, closing). When the user gives you an agentBrain:<project>.<task> reference, call read_index with the whole reference first, then read_documents for only the documents you need. Every document has a revision. Pass the revision you read as base_revision when you replace, patch, rename, restore or delete a document. On an ordinary edit "conflict", read the current version included in the error, reapply your change and retry. Never overwrite another agent's work blindly.
 
+Use compare_document to review changes between two saved revisions. Pass the reference, document_id, earlier from_revision and later to_revision from document_history. Follow nextOffset as offset with the same pair while hasMore is true. Check the current document before editing.
+
 Use restore_document only when the user explicitly asks to restore a whole document. Review the older title, description and Markdown with document_history and the current version with read_documents. Pass source_revision and the current base_revision. On a restore conflict, stop and review with the user. Never retry a restore automatically after a conflict.
 
 Use list_projects to see which projects this sign-in or API key can access. If the project you need is unavailable, ask the user to connect to that project. Never create a duplicate elsewhere.
@@ -484,6 +486,25 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
     },
     run("brain:read", ({ reference, document_id, revision }: { reference: string; document_id: string; revision?: number }) =>
       revision ? store.readRevision(auth.userId, reference, document_id, revision) : store.documentHistory(auth.userId, reference, document_id),
+    ),
+  );
+
+  server.registerTool(
+    "compare_document",
+    {
+      title: "Compare document revisions",
+      description:
+        "Compare two saved revisions, earlier first. Returns their metadata and changed Markdown lines only. before is a removed line number and after is an added one. Long lines have numbered parts. While hasMore, pass nextOffset as offset for the same pair. The comparisonUrl requires owner sign-in.",
+      inputSchema: {
+        reference, document_id: documentId,
+        from_revision: z.number().int().positive().describe("Earlier revision from document_history."),
+        to_revision: z.number().int().positive().describe("Later revision from document_history."),
+        offset: z.number().int().nonnegative().optional().describe("Omit for the first page, then pass nextOffset unchanged."),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    run("brain:read", (args: { reference: string; document_id: string; from_revision: number; to_revision: number; offset?: number }) =>
+      store.compareDocument(auth.userId, args.reference, args.document_id, args.from_revision, args.to_revision, args.offset),
     ),
   );
 
