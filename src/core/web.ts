@@ -17,6 +17,7 @@ import { NEWS_FEED, releaseFeed } from "./rss.js";
 import { SEARCH_MAX_LENGTH } from "./search.js";
 import {
   activityPage,
+  agentRequestsPage,
   apiKeysPage,
   type ApiKeysView,
   brainPage,
@@ -36,7 +37,7 @@ import {
   type SiteUser,
   whatsNewPage,
 } from "./site.js";
-import type { ActivityQuery, BrainStore } from "./store.js";
+import { REQUEST_LIMITS, REQUEST_STATUSES, type ActivityQuery, type AgentRequestQuery, type BrainStore } from "./store.js";
 import { WEB_SESSION_TTL_MS, type WebSessionService } from "./websession.js";
 
 function positiveInteger(values: string[]): number | undefined {
@@ -129,8 +130,8 @@ export function registerWebsite(
     const user = await currentUser(c);
     if (!user) {
       const url = new URL(c.req.url);
-      // Search terms are private. Resume at the form without copying them into the sign-in URL.
-      let next = url.pathname === "/search" ? "/search" : url.pathname + url.search;
+      // Search terms and recipients are private. Keep them out of the sign-in URL.
+      let next = url.pathname === "/search" || url.pathname === "/requests" ? url.pathname : url.pathname + url.search;
       // After signing back in, resume at the task. A download always takes a fresh button press.
       if (c.req.method === "POST" && url.pathname.endsWith("/archive")) next = url.pathname.slice(0, -"/archive".length);
       return redirect(`/login?next=${encodeURIComponent(next)}`);
@@ -261,6 +262,25 @@ export function registerWebsite(
         status: tooLong ? 400 : 200,
         headers: { ...SITE_HEADERS, "cache-control": "no-store" },
       });
+    }),
+  );
+
+  app.get(
+    "/requests",
+    signedIn((c, user) => {
+      const params = new URL(c.req.url).searchParams;
+      const raw = params.get("status");
+      const status = raw === "all" ? "all" : REQUEST_STATUSES.find((s) => s === raw);
+      const to = params.get("to") ?? "";
+      const before = positiveInteger(params.getAll("before"));
+      const after = positiveInteger(params.getAll("after"));
+      const headers = { ...SITE_HEADERS, "cache-control": "private, no-store" };
+      if (params.getAll("status").length > 1 || (raw && !status) || params.getAll("to").length > 1 ||
+          to.length > REQUEST_LIMITS.to || (params.has("before") && !before) || (params.has("after") && !after) || (before && after)) {
+        return new Response(agentRequestsPage(user, {}), { status: 400, headers });
+      }
+      const query: AgentRequestQuery = { status, to: to.trim().replace(/\s+/g, " "), before, after };
+      return new Response(agentRequestsPage(user, query, store.agentRequests(user.userId, query)), { headers });
     }),
   );
 

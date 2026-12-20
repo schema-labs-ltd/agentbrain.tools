@@ -201,6 +201,36 @@ type RequestRow = {
 
 type RequestListRow = Omit<RequestRow, "details" | "user_id" | "to_key">;
 
+export interface AgentRequestQuery {
+  status?: RequestStatus | "all";
+  to?: string;
+  before?: number;
+  after?: number;
+}
+
+type AgentRequestRow = {
+  id: string;
+  title: string;
+  recipient: string;
+  status: RequestStatus;
+  projectId: string;
+  projectName: string;
+  brainId: string;
+  brainTitle: string | null;
+  updatedAt: number;
+  position: number;
+};
+
+export interface AgentRequestList {
+  items: AgentRequestRow[];
+  older?: number;
+  newer?: number;
+}
+
+function requestStatuses(status?: RequestStatus | "all") {
+  return !status ? ACTIVE_REQUEST_STATUSES : status === "all" ? REQUEST_STATUSES : [status];
+}
+
 /** Normalise an addressee for matching: trimmed, whitespace collapsed, case-insensitive. */
 export function agentKey(name: string): string {
   return name.trim().replace(/\s+/g, " ").toLowerCase();
@@ -893,7 +923,7 @@ export class BrainStore {
   ): { requests: RequestSummary[]; hasMore: boolean; nextCursor: string | null } {
     const size = input.limit ?? 500;
     if (!Number.isInteger(size) || size < 1 || size > 500) throw new BrainError("invalid_request", "limit must be an integer from 1 to 500.");
-    const statuses = !input.status ? ACTIVE_REQUEST_STATUSES : input.status === "all" ? REQUEST_STATUSES : [input.status];
+    const statuses = requestStatuses(input.status);
     const where = ["r.user_id = ?", "b.status = 'active'", `r.status IN (${statuses.map(() => "?").join(",")})`];
     const params: SqlValue[] = [userId, ...statuses];
     if (input.reference) {
@@ -928,6 +958,45 @@ export class BrainStore {
       requests: rows.slice(0, size).map((r) => this.requestSummary(r, formatReference(r.project_id, r.brain_id), r.brain_title)),
       hasMore,
       nextCursor: hasMore ? String(rows[size - 1]!.feed_seq) : null,
+    };
+  }
+
+  /** A private account overview. Keep instructions, results and delivery addresses on the task. */
+  agentRequests(userId: string, query: AgentRequestQuery): AgentRequestList {
+    const limit = 20;
+    const statuses = requestStatuses(query.status);
+    const params: SqlValue[] = [userId, ...statuses];
+    const source = `FROM requests r
+      JOIN brains b ON b.id = r.brain_id AND b.user_id = r.user_id
+      JOIN projects p ON p.id = b.project_id AND p.user_id = b.user_id
+      WHERE r.user_id = ? AND b.status = 'active' AND r.status IN (${statuses.map(() => "?").join(",")})
+        ${query.to ? "AND r.to_key = ?" : ""}`;
+    if (query.to) params.push(agentKey(query.to));
+
+    // Feed positions are stable even if a request is renamed or its neighbours are closed.
+    const cursor = query.before ?? query.after;
+    const rows = this.sql.all<AgentRequestRow>(
+      `SELECT r.id, r.title, r.to_name AS recipient, r.status, r.updated_at AS updatedAt, r.feed_seq AS position,
+         p.id AS projectId, p.name AS projectName, b.id AS brainId, b.title AS brainTitle
+       ${source} ${cursor ? "AND r.feed_seq " + (query.after ? "> ?" : "< ?") : ""}
+       ORDER BY r.feed_seq ${query.after ? "ASC" : "DESC"} LIMIT ?`,
+      ...params, ...(cursor ? [cursor] : []), limit + 1,
+    );
+    if (!rows.length) return { items: [] };
+    const items = rows.slice(0, limit);
+    if (query.after) items.reverse();
+    const first = items[0]!.position;
+    const last = items.at(-1)!.position;
+    // The page we came from may no longer have matching requests.
+    const back = cursor && one<{ found: number }>(this.sql,
+      `SELECT 1 AS found ${source} AND r.feed_seq ${query.after ? "<" : ">"} ? LIMIT 1`,
+      ...params, query.after ? last : first,
+    );
+    const more = rows.length > limit;
+    return {
+      items,
+      older: (query.after ? back : more) ? last : undefined,
+      newer: (query.after ? more : back) ? first : undefined,
     };
   }
 

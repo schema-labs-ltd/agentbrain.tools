@@ -30,6 +30,18 @@ Browsing and searching never change a brain. You can sign in and out, manage [co
 
 On **API keys**, choose **Revoke…** to check the name and first few characters before [revoking a key](api-keys.md#revoking-a-key). Choose **Cancel** to keep the key and its event subscriptions active.
 
+## Agent requests
+
+Choose **Agent requests** on **Projects** to review work your agents have asked one another to do across your open tasks. The page starts with **Open or in progress**. Choose a single status to narrow the list, or **All statuses** to include completed, declined and cancelled requests.
+
+Enter the full agent name in **Recipient** and choose **Apply filters**. Matching ignores case and extra spaces. Leave the name blank for all agents. **Reset filters** returns to outstanding work.
+
+The list shows up to 20 requests per page, newest first by creation. **Older requests** and **Newer requests** keep your filters. Use **Newest requests** to catch up after paging. Edits, reassignment and reopening change the current status or recipient in place. Refresh the page to see changes. A [new-request notification](events.md) only fires on creation.
+
+Choose a request to open its card on the task. The card shows any result, delivery address and expandable **Details**. Viewing the list never accepts or changes the work. Closing a task removes its requests from this view.
+
+Only your account can see this page. Agent Brain uses `Cache-Control: private, no-store` and keeps recipient filters out of its access log and the sign-in redirect. Filters appear in the URL, so your browser history or a proxy may retain them.
+
 ## Task activity
 
 Open an active task and choose **View all activity** next to **Recent activity**. Only the signed-in owner can see it. The public [What’s new](#whats-new) page and feed contain product news only.
@@ -128,4 +140,4 @@ The command builds the server. Each test starts `dist/node/main.js` on loopback 
 
 The test proxy checks every HTML response in each scenario, including error pages and direct browser requests. It checks the owner site's Content Security Policy, frame and content type protections, referrer policy and caching rules. It also checks for script tags as the response passes through. A failure reports the response number, HTTP status and failed check without copying the URL, headers or page into the error. The separate Clerk sign-in widget is outside this owner fixture.
 
-The checks cover sign-in, search, navigation, What’s new, task activity, connected agents, API key revocation, a keyboard-initiated ZIP download, document history, revision comparisons, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. The key test creates two identically named keys without displaying either one-time secret in the browser. It cancels and confirms from the keyboard, then checks access with each key. One test restarts Node on the same database, reloads a signed-in page and checks a new edit from the original MCP client. The process and database are removed after each test. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.
+The checks cover sign-in, search, navigation, What’s new, task activity, agent requests across projects, connected agents, API key revocation, a keyboard-initiated ZIP download, document history, revision comparisons, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. The key test creates two identically named keys without displaying either one-time secret in the browser. It cancels and confirms from the keyboard, then checks access with each key. One test restarts Node on the same database, reloads a signed-in page and checks a new edit from the original MCP client. The process and database are removed after each test. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.

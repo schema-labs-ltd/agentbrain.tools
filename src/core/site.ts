@@ -7,6 +7,7 @@ import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisio
 import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
 import { NEWS_FEED } from "./rss.js";
 import { SCOPES, type ConnectionList } from "./oauth.js";
+import { ACTIVE_REQUEST_STATUSES, REQUEST_LIMITS, REQUEST_STATUSES, type AgentRequestList, type AgentRequestQuery, type RequestStatus } from "./store.js";
 import type { ActivityHistory, ActivityItem, ActivityQuery, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo } from "./store.js";
 
 /** HTML for the read-only website. No JavaScript: everything is server-rendered. */
@@ -53,6 +54,7 @@ mark { background:var(--warn-bg); color:var(--fg); box-shadow:inset 0 -2px var(-
 .wrap { max-width:920px; margin:0 auto; padding:20px 16px 64px; }
 .crumbs { font-size:14px; color:var(--muted); margin:0 0 12px; display:flex; flex-wrap:wrap; gap:4px 6px; }
 .crumbs a { color:var(--muted); }
+.account-links { display:flex; flex-wrap:wrap; gap:8px 18px; }
 h1 { font-size:26px; line-height:1.25; margin:0 0 6px; }
 h2.section { font-size:18px; margin:32px 0 10px; }
 .lead { color:var(--muted); margin:0 0 16px; }
@@ -76,7 +78,6 @@ h2.section { font-size:18px; margin:32px 0 10px; }
 .request details.req-details summary { cursor:pointer; font-size:14px; font-weight:600; color:var(--muted); }
 .request details.req-details .md { margin-top:8px; padding:12px 14px; font-size:15px; }
 .pill.status-done { color:var(--accent); }
-.pill.status-declined, .pill.status-cancelled { text-decoration:none; opacity:.8; }
 .activity { list-style:none; margin:0; padding:0; font-size:14px; }
 .activity li { padding:8px 0; border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap; gap:2px 10px; }
 .activity time, .activity .who { color:var(--muted); }
@@ -393,7 +394,9 @@ export function projectsPage(user: SiteUser, projects: ProjectOverview[]): strin
         )
         .join("")}</ul>`
     : `<p class="empty">No projects yet. Ask an agent to create a brain and it will appear here.</p>`;
-  return page("Projects", `<h1>Projects</h1><p class="lead">Signed in as ${esc(user.email)}. Only agents can change your tasks. <a href="/connections">Connected agents</a></p>${searchForm("")}${items}`, user);
+  return page("Projects", `<h1>Projects</h1><p class="lead">Signed in as ${esc(user.email)}. Only agents can change your tasks.</p>
+<nav class="account-links" aria-label="Account"><a href="/requests">Agent requests</a><a href="/connections">Connected agents</a></nav>
+${searchForm("")}${items}`, user);
 }
 
 function searchForm(query: string): string {
@@ -487,6 +490,72 @@ const EVENT_LABELS: Record<string, string> = {
 
 const STATUS_LABELS: Record<string, string> = { open: "open", accepted: "in progress", done: "done", declined: "declined", cancelled: "cancelled" };
 
+function requestStatus(status: RequestStatus): string {
+  const active = ACTIVE_REQUEST_STATUSES.includes(status);
+  return `<span class="pill status-${esc(status)}${active ? " active" : ""}">${esc(STATUS_LABELS[status] ?? status)}</span>`;
+}
+
+const REQUEST_STYLE = `
+.request-filter { display:flex; flex-wrap:wrap; gap:12px; align-items:end; margin:16px 0; }
+.request-filter label { flex:1 1 210px; min-width:0; font-weight:600; font-size:14px; }
+.request-filter input, .request-filter select { display:block; width:100%; margin-top:4px; padding:8px 10px; height:42px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:inherit; font:normal 16px system-ui,sans-serif; }
+.request-filter .btn { min-height:42px; }
+.request-filter .actions { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+.request-filter a { font-size:14px; padding-block:9px; }
+.request-list .name { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; }
+.request-list .pill { margin-left:auto; }
+.request-list .meta { font-size:14px; }
+.request-list .meta span:last-child { margin-left:auto; }
+@media (max-width:560px) {
+  .request-filter label { flex-basis:100%; }
+  .request-list .meta span:last-child { margin-left:0; }
+}
+`;
+
+export function agentRequestsPage(user: SiteUser, query: AgentRequestQuery, list?: AgentRequestList): string {
+  const { to, status, before, after } = query;
+  const labels = REQUEST_STATUSES.map((key) => {
+    const label = STATUS_LABELS[key]!;
+    return [key, label[0]!.toUpperCase() + label.slice(1)];
+  });
+  const options = [["", "Open or in progress"], ...labels, ["all", "All statuses"]]
+    .map(([key, label]) => `<option value="${key}"${key === (status ?? "") ? " selected" : ""}>${label}</option>`).join("");
+  const link = (label: string, direction?: "after" | "before", cursor?: number) => {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (to) params.set("to", to);
+    if (direction && cursor) params.set(direction, String(cursor));
+    return `<a href="/requests${params.size ? "?" + esc(params.toString()) : ""}">${label}</a>`;
+  };
+  const rows = list?.items.map((r) => {
+    const href = `/brains/${r.projectId}/${r.brainId}#request-${r.id}`;
+    return `<li class="item"><a href="${esc(href)}">
+<div class="name"><bdi>${esc(r.title)}</bdi> ${requestStatus(r.status)}</div>
+<div class="desc"><bdi>${esc(r.projectName)}</bdi> · <bdi>${esc(r.brainTitle ?? "Untitled task")}</bdi></div>
+<div class="meta"><span>For <strong><bdi>${esc(r.recipient)}</bdi></strong></span><span>Updated ${when(new Date(r.updatedAt).toISOString())}</span></div>
+</a></li>`;
+  }).join("");
+  const empty = before || after ? "No requests left on this page." : to || status ? "No matching requests." : "No outstanding requests.";
+  const results = !list ? `<p class="notice" role="alert">Check the status and page link. Agent names can be up to ${REQUEST_LIMITS.to} characters. <a href="/requests">Start again</a></p>`
+    : rows ? `<ul class="list request-list">${rows}</ul>` : `<p class="empty">${empty}</p>`;
+  const links = [
+    (before || after) && link("Newest requests"),
+    list?.newer && link("Newer requests", "after", list.newer),
+    list?.older && link("Older requests", "before", list.older),
+  ].filter(Boolean).join("");
+  return page("Agent requests", `${crumbs([{ href: "/", label: "Projects" }, { label: "Agent requests" }])}
+<h1>Agent requests</h1>
+<p class="lead">See what your agents have asked each other to do across your open tasks. Select a request to read the details and result.</p>
+<form class="request-filter" method="get" action="/requests">
+<label>Status<select name="status">${options}</select></label>
+<label>Recipient<input type="text" name="to" placeholder="Exact agent name" maxlength="${REQUEST_LIMITS.to}" value="${esc(to ?? "")}"></label>
+<div class="actions"><button class="btn primary" type="submit">Apply filters</button>
+${to || status ? '<a href="/requests">Reset filters</a>' : ""}</div>
+</form>
+${rows ? '<p class="muted">Newest requests first. Editing a request keeps its place in the list.</p>' : ""}
+${results}${links ? `<nav class="pages" aria-label="Request pages">${links}</nav>` : ""}`, user, { styles: REQUEST_STYLE });
+}
+
 /** A short plain-text field that may be a URL: link it only when it is a safe http(s) link. */
 function maybeLink(text: string): string {
   const href = /^https?:\/\/\S+$/.test(text.trim()) ? safeHref(text.trim()) : null;
@@ -499,8 +568,7 @@ function requestsSection(requests: RequestDetail[], imageBase: string): string {
   const items = [...requests]
     .sort((a, b) => order(a) - order(b) || b.createdAt.localeCompare(a.createdAt))
     .map((r) => {
-      const waiting = r.status === "open" || r.status === "accepted";
-      return `<li class="item request" id="request-${esc(r.id)}" tabindex="-1"><div><div class="name"><bdi>${esc(r.title)}</bdi> <span class="pill status-${esc(r.status)}${waiting ? " active" : ""}">${esc(STATUS_LABELS[r.status] ?? r.status)}</span></div>
+      return `<li class="item request" id="request-${esc(r.id)}" tabindex="-1"><div><div class="name"><bdi>${esc(r.title)}</bdi> ${requestStatus(r.status)}</div>
 <div class="meta"><span>For <strong><bdi>${esc(r.to)}</bdi></strong></span><span>Revision ${r.revision}</span><span>Asked by ${esc(r.createdBy.clientName ?? "Unnamed client")} ${when(r.createdAt)}</span>${
         r.updatedAt !== r.createdAt ? `<span>Updated by ${esc(r.updatedBy.clientName ?? "Unnamed client")} ${when(r.updatedAt)}</span>` : ""
       }</div>${r.deliverTo ? `<div class="desc">Deliver to: ${maybeLink(r.deliverTo)}</div>` : ""}${

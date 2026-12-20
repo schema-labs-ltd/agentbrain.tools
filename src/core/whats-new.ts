@@ -17,6 +17,14 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "requests-across-projects",
+    type: "new",
+    title: "See outstanding agent requests across projects",
+    text: "Choose Agent requests on Projects to see open and in-progress work across your tasks. Filter by status or agent name to catch up on reassigned and reopened requests. Select a request to read the details on its task.",
+    link: { label: "Review agent requests", href: "/requests" },
+  },
+  {
+    date: "2026-12-20",
     id: "request-activity",
     type: "fixed",
     title: "Follow a request after it changes hands",
