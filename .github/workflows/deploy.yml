@@ -116,7 +116,7 @@ jobs:
         run: npm run canary
       # Opt-in: add an Agent Brain API key (read and write, ideally limited to
       # the "Agent Brain smoke test" project) as the SMOKE_API_KEY secret. The
-      # run reuses one brain in that project and empties it again.
+      # run needs an empty test brain and removes only its own records.
       - name: Smoke test production with an API key when configured
         env:
           AGENTBRAIN_URL: https://agentbrain.tools
