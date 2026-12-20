@@ -76,6 +76,82 @@ const pathOf = (reference: string) => {
 };
 
 describe("website", () => {
+  it("pages through projects by recent activity and active work with one bounded query", async () => {
+    let now = 1_800_000_000_000;
+    const t = testInstance({}, { now: () => now });
+    const actor = { userId: await ready(t), clientId: "writer" };
+    const cookie = await session(t);
+    const list = Array.from({ length: 41 }, (_, i) => {
+      const name = "Station " + String(i).padStart(2, "0");
+      if (i === 1) return { token: t.store.openProject(actor.userId, name, true).token };
+      const { reference, project } = t.store.createBrain(actor, { project: name, title: "Private measurements" });
+      if (i % 2) t.store.closeBrain(actor, reference, false);
+      return { token: project.token, reference };
+    });
+    const other = { userId: t.store.upsertUser("another@example.test", "unused"), clientId: "unrelated" };
+    t.store.createBrain(other, { project: "Another account" });
+    const get = async (query = "") => {
+      const res = await t.fetch(BASE + "/" + query, { headers: { cookie, ...HTML } });
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).not.toMatch(/Another account|Private measurements/);
+      return html;
+    };
+    const tokens = (html: string) => Array.from(html.matchAll(/href="\/projects\/([a-z0-9]+)"/g), m => m[1]);
+    const reads = vi.spyOn(t.sql, "all");
+    const first = await get();
+    const rows = reads.mock.results.flatMap(r => r.type === "return" ? r.value : []);
+    const projectQueries = reads.mock.calls.filter(([q]) => q.includes("FROM projects "));
+    reads.mockRestore();
+    expect(tokens(first)).toEqual(list.slice(0, 20).map(p => p.token));
+    expect(projectQueries).toHaveLength(1);
+    expect(rows.filter(r => "name" in r)).toHaveLength(20);
+    expect(first).toContain("1–20 of 41");
+    expect(first).toContain('href="/?page=2"');
+    expect(tokens(await get("?page=2"))).toEqual(list.slice(20, 40).map(p => p.token));
+    expect(tokens(await get("?page=3"))).toEqual([list[40]!.token]);
+    const active = await get("?status=active");
+    expect(active).toContain('href="/?status=active&amp;page=2"');
+    const last = await get("?status=active&page=2");
+    expect(last).toContain("21 of 21");
+    expect(last).toContain('rel="prev" href="/?status=active"');
+    expect([...tokens(active), ...tokens(last)]).toEqual(list.filter((_, i) => i % 2 === 0).map(p => p.token));
+    const dormant = await get("?status=inactive");
+    expect(tokens(dormant)).toEqual(list.filter((_, i) => i % 2 === 1).map(p => p.token));
+    expect(dormant).not.toContain('rel="next"');
+    now += 1000;
+    const mixed = list[39]!;
+    t.store.createBrain(actor, { project: mixed.token, title: "Private measurements" });
+    const recent = await get();
+    expect(tokens(recent)[0]).toBe(mixed.token);
+    expect(recent).toContain("1 active task</span><span>1 closed");
+    t.store.closeBrain(actor, list[40]!.reference!, false);
+    t.store.closeBrain(actor, list[0]!.reference!, false);
+    const stale = await get("?status=active&page=2");
+    expect(stale).toContain("No projects on this page");
+    expect(stale).toContain('href="/?status=active">First page');
+  });
+
+  it("keeps project filters private, validates pages and distinguishes empty results", async () => {
+    const t = testInstance();
+    const userId = await ready(t);
+    const cookie = await session(t);
+    const read = (query = "") => t.fetch(BASE + "/" + query, { headers: { ...HTML, cookie } });
+    expect(await (await read()).text()).toContain("No projects yet.");
+    t.store.openProject(userId, "Water & land", true);
+    expect(await (await read("?status=active")).text()).toContain("No projects with active tasks");
+    expect(await (await read("?status=inactive")).text()).toContain("Water &amp; land");
+    for (const bad of ["page=0", "page=", "page=1.5", "page=1000001", "page=2&page=3", "status=closed", "status=active&status=all"]) {
+      const res = await read("?" + bad);
+      expect(res.status, bad).toBe(400);
+      expect(await res.text()).not.toContain("Water &amp; land");
+    }
+    const anonymous = await t.fetch(BASE + "/?status=inactive", { headers: HTML });
+    expect(anonymous.status).toBe(200);
+    expect(await anonymous.text()).not.toContain("Water &amp; land");
+    expect(await (await t.fetch(BASE + "/?page=2")).text()).toContain("This is an MCP server");
+  });
+
   it("pages through active and closed tasks in a single project and retains the selected status", async () => {
     const t = testInstance({}, { now: () => 1_800_000_000_000 });
     const actor = { userId: await ready(t), clientId: "editor" };

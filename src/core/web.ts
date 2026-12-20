@@ -48,6 +48,15 @@ function positiveInteger(values: string[]): number | undefined {
   return values.length === 1 && Number.isSafeInteger(n) && n > 0 && String(n) === values[0] ? n : undefined;
 }
 
+function listQuery<S extends "inactive" | "closed">(url: string, other: S) {
+  const params = new URL(url).searchParams;
+  const raw = params.get("status") ?? "all";
+  const status = (["all", "active", other] as const).find(value => value === raw);
+  const page = params.has("page") ? positiveInteger(params.getAll("page")) : 1;
+  if (params.getAll("status").length > 1 || !status || !page || page > 1_000_000) return undefined;
+  return { status, page };
+}
+
 function download(bytes: Uint8Array, contentType: string, filename: string): Response {
   return new Response(bytes as Uint8Array<ArrayBuffer>, {
     headers: {
@@ -190,7 +199,14 @@ export function registerWebsite(
 
   app.get("/", async (c) => {
     const user = await currentUser(c);
-    if (user) return html(projectsPage(user, store.projectsOverview(user.userId)));
+    if (user) {
+      const query = listQuery(c.req.url, "inactive");
+      if (!query) {
+        return html(messagePage("Invalid project list", "Open Projects again to choose a filter and page.", user), 400);
+      }
+      const { projects, total } = store.projectsOverview(user.userId, query);
+      return html(projectsPage(user, projects, total, query));
+    }
     // Agents and scripts that fetch the root still get the short plain-text answer.
     if (!(c.req.header("accept") ?? "").includes("text/html")) {
       return c.text(`Agent Brain ${SERVER_VERSION}\n\nThis is an MCP server. Connect your agent to ${base}/mcp\n`);
@@ -351,15 +367,12 @@ export function registerWebsite(
   app.get(
     "/projects/:token",
     signedIn((c, user) => {
-      const params = new URL(c.req.url).searchParams;
-      const status = params.get("status") ?? "all";
-      const page = params.has("page") ? positiveInteger(params.getAll("page")) : 1;
-      if (params.getAll("status").length > 1 || (status !== "all" && status !== "active" && status !== "closed") ||
-          !page || page > 1_000_000) {
+      const query = listQuery(c.req.url, "closed");
+      if (!query) {
         return html(messagePage("Invalid task list", "Open the project again to choose a task status and page.", user), 400);
       }
-      const { project, brains } = store.projectWithBrains(user.userId, c.req.param("token")!, { status, page });
-      return html(projectPage(user, project, brains, { status, page }));
+      const { project, brains } = store.projectWithBrains(user.userId, c.req.param("token")!, query);
+      return html(projectPage(user, project, brains, query));
     }),
   );
 

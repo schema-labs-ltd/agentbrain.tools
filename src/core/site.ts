@@ -8,7 +8,7 @@ import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisio
 import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
 import { NEWS_FEED } from "./rss.js";
 import { PROJECT_SCOPES, SCOPES, type ConnectionList } from "./oauth.js";
-import { ACTIVE_REQUEST_STATUSES, PROJECT_PAGE_SIZE, type ProjectQuery, REQUEST_LIMITS, REQUEST_STATUSES, type AgentRequestList, type AgentRequestQuery, type RequestStatus } from "./store.js";
+import { ACTIVE_REQUEST_STATUSES, PROJECT_PAGE_SIZE, type ProjectListQuery, type ProjectQuery, REQUEST_LIMITS, REQUEST_STATUSES, type AgentRequestList, type AgentRequestQuery, type RequestStatus } from "./store.js";
 import type { AccountActivity, ActivityHistory, ActivityItem, ActivityQuery, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo, SearchLocation, WebsiteRequest } from "./store.js";
 
 /** HTML for the read-only website. No JavaScript: everything is server-rendered. */
@@ -393,19 +393,60 @@ export function messagePage(title: string, message: string, user?: SiteUser): st
   return page(title, `<h1>${esc(title)}</h1><p class="lead">${esc(message)}</p><p><a href="/">Back to projects</a></p>`, user);
 }
 
-export function projectsPage(user: SiteUser, projects: ProjectOverview[]): string {
+const LIST_STYLE = FILTER_STYLE + `
+.account-links { gap:4px 14px; }
+@media (max-width:560px) { .account-links { gap:0 12px; font-size:14px; } }
+.account-links a { display:inline-flex; align-items:center; min-height:40px; }
+.filters { margin-bottom:16px; }
+.filters a { display:flex; min-height:40px; align-items:center; justify-content:center; }
+.pages { margin:10px 0; gap:6px 16px; }
+.pages span { margin-inline-end:auto; color:var(--muted); font-size:14px; }
+.pages a { display:inline-flex; align-items:center; min-height:40px; }`;
+
+function listControls(
+  path: string, label: "Project" | "Task", query: ProjectListQuery | ProjectQuery,
+  filters: [string, string][], count: number, total: number,
+) {
+  const { status, page: number } = query;
+  const href = (filter: string, n = 1) => {
+    const params = new URLSearchParams();
+    if (filter !== "all") params.set("status", filter);
+    if (n > 1) params.set("page", String(n));
+    return esc(params.size ? path + "?" + params : path);
+  };
+  const links = filters.map(([filter, text]) =>
+    `<a href="${href(filter)}"${filter === status ? ' aria-current="page"' : ""}>${text}</a>`
+  ).join("");
+  const tabs = `<nav class="filters" aria-label="${label} status">${links}</nav>`;
+  const start = (number - 1) * PROJECT_PAGE_SIZE + 1;
+  const end = start + count - 1;
+  const range = start === end ? String(start) : `${start}–${end}`;
+  const pages = count && total > PROJECT_PAGE_SIZE ? `<nav class="pages" aria-label="${label} pages">
+<span>${range} of ${total}</span>
+${number > 1 ? `<a rel="prev" href="${href(status, number - 1)}">Previous</a>` : ""}
+${end < total ? `<a rel="next" href="${href(status, number + 1)}">Next</a>` : ""}</nav>` : "";
+  return { tabs, pages, first: href(status) };
+}
+
+export function projectsPage(user: SiteUser, projects: ProjectOverview[], total: number, query: ProjectListQuery): string {
+  const { tabs, pages, first } = listControls("/", "Project", query,
+    [["all", "All"], ["active", "With active tasks"], ["inactive", "No active tasks"]], projects.length, total);
+  const empty = query.page > 1 ? `No projects on this page. <a href="${first}">First page</a>`
+    : query.status === "active" ? "No projects with active tasks."
+    : query.status === "inactive" ? "No projects match this filter."
+    : "No projects yet. Ask an agent to create a brain and it will appear here.";
   const items = projects.length
     ? `<ul class="list">${projects
         .map(
-          (p) => `<li class="item"><a href="/projects/${esc(p.token)}"><div class="name">${esc(p.name)}</div><div class="meta"><span>${plural(p.activeBrains, "active task")}</span>${
+          (p) => `<li class="item"><a href="/projects/${esc(p.token)}"><div class="name"><bdi>${esc(p.name)}</bdi></div><div class="meta"><span>${plural(p.activeBrains, "active task")}</span>${
             p.closedBrains ? `<span>${p.closedBrains} closed</span>` : ""
           }<span>Last activity ${when(p.lastActivityAt)}</span></div></a></li>`,
         )
         .join("")}</ul>`
-    : `<p class="empty">No projects yet. Ask an agent to create a brain and it will appear here.</p>`;
+    : `<p class="empty">${empty}</p>`;
   return page("Projects", `<h1>Projects</h1><p class="lead">Signed in as ${esc(user.email)}. Only agents can change your tasks.</p>
 <nav class="account-links" aria-label="Account"><a href="/activity">Recent activity</a><a href="/requests">Agent requests</a><a href="/connections">Connected agents</a></nav>
-${searchForm("")}${items}`, user);
+${searchForm("")}${tabs}${pages}${items}${pages}`, user, { styles: LIST_STYLE });
 }
 
 function searchFilter(location?: SearchLocation) {
@@ -509,24 +550,10 @@ ${location.task ? `<a href="${esc(searchUrl(phrase, { project: location.project 
 export function projectPage(user: SiteUser, project: ProjectOverview, brains: BrainListing[], query: ProjectQuery): string {
   const { status, page: number } = query;
   const path = "/projects/" + project.token;
-  const href = (filter: ProjectQuery["status"], n = 1) => {
-    const params = new URLSearchParams();
-    if (filter !== "all") params.set("status", filter);
-    if (n > 1) params.set("page", String(n));
-    return esc(params.size ? path + "?" + params : path);
-  };
-  const tabs = (["all", "active", "closed"] as const).map(filter =>
-    `<a href="${href(filter)}"${filter === status ? ' aria-current="page"' : ""}>${{ all: "All", active: "Active", closed: "Closed" }[filter]}</a>`
-  ).join("");
   const total = status === "active" ? project.activeBrains : status === "closed" ? project.closedBrains : project.activeBrains + project.closedBrains;
-  const start = (number - 1) * PROJECT_PAGE_SIZE + 1;
-  const end = start + brains.length - 1;
-  const range = start === end ? String(start) : `${start}–${end}`;
-  const pages = brains.length && total > PROJECT_PAGE_SIZE ? `<nav class="pages" aria-label="Task pages">
-<span>${range} of ${total}</span>
-${number > 1 ? `<a rel="prev" href="${href(status, number - 1)}">Previous</a>` : ""}
-${end < total ? `<a rel="next" href="${href(status, number + 1)}">Next</a>` : ""}</nav>` : "";
-  const empty = number > 1 ? `No tasks on this page. <a href="${href(status)}">First page</a>`
+  const { tabs, pages, first } = listControls(path, "Task", query,
+    [["all", "All"], ["active", "Active"], ["closed", "Closed"]], brains.length, total);
+  const empty = number > 1 ? `No tasks on this page. <a href="${first}">First page</a>`
     : status === "all" ? "This project has no tasks yet." : `No ${status} tasks in this project.`;
   const items = brains.length
     ? `<ul class="list">${brains
@@ -550,15 +577,10 @@ ${end < total ? `<a rel="next" href="${href(status, number + 1)}">Next</a>` : ""
 ${searchForm("", { project })}
 <nav class="account-links" aria-label="Project"><a href="${esc(path)}/activity">Project activity</a><a href="${esc(path)}/requests">Project requests</a></nav>
 <h2 class="section">Tasks</h2>
-<nav class="filters" aria-label="Task status">${tabs}</nav>
+${tabs}
 ${pages}${items}${pages}`,
     user,
-    { styles: FILTER_STYLE + `
-.account-links a { display:inline-flex; align-items:center; min-height:40px; }
-.filters { margin-bottom:16px; }
-.pages { margin:10px 0; gap:6px 16px; }
-.pages span { margin-inline-end:auto; color:var(--muted); font-size:14px; }
-.pages a { display:inline-flex; align-items:center; min-height:40px; }` },
+    { styles: LIST_STYLE },
   );
 }
 
