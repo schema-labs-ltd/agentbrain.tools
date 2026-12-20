@@ -39,6 +39,13 @@ const deliver = () => {
 
 const sql = openSqlite(join(dataDir, "agentbrain.db"));
 const instance = createInstance(sql, { ...env, PUBLIC_URL: publicUrl }, { events: { checkCallbackUrl }, afterMcpRequest: () => setImmediate(deliver), accessLog: env.ACCESS_LOG !== "off" });
+// Fail an invalid configuration before accepting traffic or delivering events.
+try {
+  await instance.ready();
+} catch (error) {
+  logError("startup failed", error);
+  process.exit(1);
+}
 events = instance.events;
 const { app } = instance;
 // Catch up on anything left from before a restart, and keep a slow safety sweep.

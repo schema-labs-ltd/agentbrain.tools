@@ -16,6 +16,7 @@
     "dev": "tsx src/node/main.ts",
     "typecheck": "tsc -p tsconfig.test.json",
     "test": "vitest run",
+    "test:docker": "tsx scripts/docker-check.ts",
     "canary": "node --experimental-strip-types scripts/canary.ts",
     "smoke": "tsx scripts/smoke.ts",
     "channel": "tsx src/channel/main.ts",

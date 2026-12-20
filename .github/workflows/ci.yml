@@ -24,34 +24,29 @@ jobs:
 
   docker:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
+      - uses: docker/setup-buildx-action@v4
       - name: Build the production image
-        run: docker build -t agentbrain:ci .
-      - name: Start it and check /healthz
-        run: |
-          docker run -d --name ab -p 8787:8787 -e PUBLIC_URL=http://localhost:8787 \
-            -e OWNER_EMAIL=ci@example.com -e OWNER_PASSWORD=ci-password-123456 agentbrain:ci
-          for _ in $(seq 1 30); do curl -sf http://localhost:8787/healthz && exit 0; sleep 1; done
-          docker logs ab; exit 1
-      - name: Check the container's public endpoints without credentials
-        env:
-          AGENTBRAIN_URL: http://localhost:8787
-        run: npm run canary
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: agentbrain:ci
+          cache-from: type=gha,scope=agentbrain-ci
+          cache-to: type=gha,scope=agentbrain-ci,mode=max
       - run: npm ci
-      - name: Smoke test against the container
-        env:
-          AGENTBRAIN_URL: http://localhost:8787
-          OWNER_EMAIL: ci@example.com
-          OWNER_PASSWORD: ci-password-123456
-        run: npm run smoke
-      - name: Container log
-        if: failure()
-        run: docker logs ab
+      - name: Check Compose, health, anonymous endpoints, two-client smoke test and persistence
+        run: npm run test:docker
 
   terraform:
     runs-on: ubuntu-latest

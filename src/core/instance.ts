@@ -12,7 +12,7 @@ import type { Sql } from "./sql.js";
 import { BrainStore, DEFAULT_LIMITS, type Limits } from "./store.js";
 import { WebSessionService } from "./websession.js";
 
-/** Runtime-independent configuration, read from environment variables or Worker bindings. */
+/** Server configuration read from environment variables. */
 export interface InstanceConfig {
   PUBLIC_URL?: string;
   OWNER_EMAIL?: string;
@@ -97,7 +97,7 @@ export function createInstance(
   sql: Sql,
   config: InstanceConfig,
   deps: InstanceDeps = {},
-): { app: Hono; store: BrainStore; oauth: OAuthService; events: EventService; accounts: AccountService; apiKeys: ApiKeyService } {
+): { app: Hono; ready: () => Promise<void>; store: BrainStore; oauth: OAuthService; events: EventService; accounts: AccountService; apiKeys: ApiKeyService } {
   if (!config.PUBLIC_URL) throw new Error("PUBLIC_URL must be set to the server's public base URL.");
   migrate(sql);
   const now = deps.now ?? Date.now;
@@ -114,5 +114,5 @@ export function createInstance(
   const sessions = new WebSessionService(sql, now);
   const apiKeys = new ApiKeyService(sql, now);
   const app = createApp({ publicUrl: config.PUBLIC_URL, store, oauth, events, sessions, ready, afterMcpRequest: deps.afterMcpRequest, fetch: deps.fetch, accounts, apiKeys, accessLog: deps.accessLog });
-  return { app, store, oauth, events, accounts, apiKeys };
+  return { app, ready, store, oauth, events, accounts, apiKeys };
 }
