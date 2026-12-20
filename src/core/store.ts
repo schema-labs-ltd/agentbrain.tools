@@ -414,17 +414,62 @@ export class BrainStore {
   }
 
   listProjects(userId: string, projects?: readonly string[] | null): { name: string; token: string; activeBrains: number }[] {
-    return this.sql
-      .all<{ id: string; name: string; active: number }>(
-        `SELECT p.id, p.name,
-           (SELECT COUNT(*) FROM brains b WHERE b.project_id = p.id AND b.status = 'active') AS active
-         FROM projects p WHERE p.user_id = ?
-         ${projects ? "AND p.id IN (SELECT value FROM json_each(?))" : ""}
-         ORDER BY p.name`,
-        userId,
-        ...(projects ? [JSON.stringify(projects)] : []),
-      )
-      .map((r) => ({ name: r.name, token: r.id, activeBrains: r.active }));
+    return this.projectRows(userId, projects);
+  }
+
+  listProjectPage(
+    userId: string,
+    input: { query?: string; limit?: number; cursor?: string; projects?: readonly string[] | null },
+  ) {
+    const { projects, cursor } = input;
+    const limit = input.limit ?? 20;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new BrainError("invalid_request", "limit must be an integer from 1 to 100.");
+    const query = input.query === undefined ? undefined : projectKey(input.query);
+    if (query !== undefined && (!query || query.length > 200)) {
+      throw new BrainError("invalid_request", "Give a project name fragment of 1 to 200 characters.");
+    }
+
+    // The previous project's public token points to a unique, stable name key
+    // within this account. Only resolve it within the current grant and filter.
+    let after: string | undefined;
+    if (cursor !== undefined) {
+      const invalid = () => new BrainError("invalid_request", "Invalid project list cursor. Start a new list with the current filter.");
+      if (!cursor || (projects && !projects.includes(cursor))) throw invalid();
+      const row = one<{ name_key: string }>(this.sql,
+        "SELECT name_key FROM projects WHERE id = ? AND user_id = ?" + (query ? " AND instr(name_key, ?) > 0" : ""),
+        cursor, userId, ...(query ? [query] : []));
+      if (!row) throw invalid();
+      after = row.name_key;
+    }
+
+    const rows = this.projectRows(userId, projects, { after, query, take: limit + 1 });
+    const hasMore = rows.length > limit;
+    return { projects: rows.slice(0, limit), hasMore, nextCursor: hasMore ? rows[limit - 1]!.token : null };
+  }
+
+  private projectRows(
+    userId: string, projects?: readonly string[] | null, page?: { after?: string; query?: string; take: number },
+  ) {
+    // Look up permitted tokens directly. An IN filter can walk thousands of
+    // unrelated names to serve a grant for just one or two projects.
+    const source = projects ? "json_each(?) allowed CROSS JOIN projects p ON p.id = allowed.value" : "projects p";
+    const params: SqlValue[] = projects ? [JSON.stringify([...new Set(projects)]), userId] : [userId];
+    const where = ["p.user_id = ?"];
+    if (page?.after !== undefined) {
+      where.push("p.name_key > ?");
+      params.push(page.after);
+    }
+    if (page?.query) {
+      where.push("instr(p.name_key, ?) > 0");
+      params.push(page.query);
+    }
+    return this.sql.all<{ name: string; token: string; activeBrains: number }>(
+      `SELECT p.name, p.id AS token,
+         (SELECT COUNT(*) FROM brains b WHERE b.project_id = p.id AND b.status = 'active') AS activeBrains
+       FROM ${source} WHERE ${where.join(" AND ")}
+       ORDER BY ${page ? "p.name_key LIMIT ?" : "p.name"}`,
+      ...params, ...(page ? [page.take] : []),
+    );
   }
 
   /** Permission checks and tools must resolve a name or token to the same project. */

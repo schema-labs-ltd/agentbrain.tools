@@ -25,7 +25,7 @@ Use compare_document to review changes between two saved revisions. Pass the ref
 
 Use restore_document only when the user explicitly asks to restore a whole document. Review the older title, description and Markdown with document_history and the current version with read_documents. Pass source_revision and the current base_revision. On a restore conflict, stop and review with the user. Never retry a restore automatically after a conflict.
 
-Use list_projects to see which projects this sign-in or API key can access. If the project you need is unavailable, ask the user to connect to that project. Never create a duplicate elsewhere. For a large project, pass limit: 20 to list_brains. While hasMore is true, pass nextCursor as cursor with the same project and limit. To get just the project details, call open_project with include_brains: false.
+Use list_projects to see which projects this sign-in or API key can access. Pass a name fragment as query or set limit to 20 for a small page. While hasMore is true, pass nextCursor as cursor with the same query and limit. If the project you need is unavailable, ask the user to connect to that project. Never create a duplicate elsewhere. For a large project, pass limit: 20 to list_brains. While hasMore is true, pass nextCursor as cursor with the same project and limit. To get just the project details, call open_project with include_brains: false.
 
 Create a brain only for work that must outlive one conversation or be shared with another agent, and check list_brains for an existing one for the same task first. Write what another agent could not cheaply rediscover: purpose, current state, decisions with reasons, findings with sources, dead ends, open questions and pointers to files, URLs, commits and issues. Never write secrets, raw logs or pasted files, copies of code or tickets, or task assignments and instructions to other agents in documents.
 
@@ -303,8 +303,22 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
 
   server.registerTool(
     "list_projects",
-    { title: "List projects", description: "List projects available to this sign-in or API key, with their tokens and number of active brains.", inputSchema: {} },
-    run("brain:read", () => ({ projects: store.listProjects(auth.userId, gate.projects) })),
+    {
+      title: "List projects",
+      description: "Find accessible projects, including empty ones, with tokens and active task counts. Give a name fragment or limit to page by normalised name. While hasMore, pass nextCursor as cursor with the same query. Without arguments returns the full list.",
+      inputSchema: {
+        query: z.string().trim().min(1).max(200).optional().describe("Literal part of the project name. Case and extra whitespace are ignored."),
+        limit: z.number().int().min(1).max(100).optional().describe("Maximum projects per page. Defaults to 20 in page mode."),
+        cursor: z.string().optional().describe("The nextCursor from the previous project page."),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    run("brain:read", (args: { query?: string; limit?: number; cursor?: string }) => {
+      if (args.query !== undefined || args.limit !== undefined || args.cursor !== undefined) {
+        return store.listProjectPage(auth.userId, { ...args, projects: gate.projects });
+      }
+      return { projects: store.listProjects(auth.userId, gate.projects) };
+    }),
   );
 
   server.registerTool(

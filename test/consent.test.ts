@@ -142,6 +142,9 @@ describe("project choice during OAuth sign-in", () => {
     const allowed = store.getIndex(userId, reference);
     const hidden = store.getIndex(userId, other.reference);
     expect((await call("list_projects")).body.projects).toEqual([project]);
+    expect((await call("list_projects", { limit: 1 })).body).toEqual({ projects: [project], hasMore: false, nextCursor: null });
+    expect((await call("list_projects", { query: "Out of scope" })).body.projects).toEqual([]);
+    expect((await call("list_projects", { cursor: other.project.token })).body.error.code).toBe("invalid_request");
     expect((await call("list_brains")).body.brains).toMatchObject([{ reference }]);
     expect((await call("open_project", { name: "archive" })).body.brains).toMatchObject([{ reference }]);
     expect((await call("list_requests")).body.requests).toMatchObject([{ reference }]);

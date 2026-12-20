@@ -10,7 +10,7 @@ describe("MCP scenarios", () => {
     expect(sql.all("SELECT kind FROM oauth_tokens WHERE revoked = 0")).toEqual([]);
   });
 
-  it.each(["tools/list", "resources/read", "update_brain", "list_brains", "list_requests", "search_brains", "patch_document", "patch_documents", "document_history", "compare_document", "restore_document"])("detects a broken %s and cleans up its grants and work", async (fault) => {
+  it.each(["tools/list", "resources/read", "update_brain", "list_projects", "list_brains", "list_requests", "search_brains", "patch_document", "patch_documents", "document_history", "compare_document", "restore_document"])("detects a broken %s and cleans up its grants and work", async (fault) => {
     const t = testInstance({ LIMIT_DOCUMENT_BYTES: "1000" });
     let injected = false;
     const check = checkMcpScenarios({
@@ -25,12 +25,12 @@ describe("MCP scenarios", () => {
         injected = true;
         if (fault === "tools/list") data.result.tools.pop();
         if (fault === "resources/read") data.result.contents[0].text += "Unpublished changes";
-        if (["list_brains", "list_requests", "search_brains", "document_history", "compare_document"].includes(fault)) data.result = { isError: true, content: [{ type: "text", text: '{"error":{"code":"forbidden"}}' }] };
+        if (["list_projects", "list_brains", "list_requests", "search_brains", "document_history", "compare_document"].includes(fault)) data.result = { isError: true, content: [{ type: "text", text: '{"error":{"code":"forbidden"}}' }] };
         if (["update_brain", "patch_document", "patch_documents", "restore_document"].includes(fault)) data.result = { isError: true, content: [{ type: "text", text: '{"error":{"code":"conflict"}}' }] };
         return Response.json(data);
       },
     }, OWNER);
-    await expect(check).rejects.toThrow(/tool inventory|guide resource|update_brain|list_brains|list_requests|search_brains|document_history|compare_document|patch_documents?|restore_document/);
+    await expect(check).rejects.toThrow(/tool inventory|guide resource|update_brain|list_projects|list_brains|list_requests|search_brains|document_history|compare_document|patch_documents?|restore_document/);
     expect(injected).toBe(true);
     if (fault === "patch_document" || fault === "patch_documents") expect(t.sql.all("SELECT status FROM brains")).toEqual([{ status: "closed" }]);
     expect(t.sql.all("SELECT id FROM brains WHERE status = 'active'")).toEqual([]);
