@@ -145,6 +145,37 @@ export async function temporarySignIn(target: Target, name: string, owner: Owner
   return grant;
 }
 
+/** Create the only API key in a disposable account through the website, with cleanup on failure. */
+export async function temporaryKey(
+  { base, fetch }: Target, owner: Owner, defer: Defer, fields: { name: string; access: "read" | "write"; projects?: string },
+) {
+  if (base !== "https://brain.test" && !/^http:\/\/127\.0\.0\.1:\d+$/.test(base)) throw new Error("Use a disposable test server.");
+  const post = async (path: string, values: Record<string, string>, status: number, cookie = "") => {
+    const response = await fetch(base + path, {
+      method: "POST", headers: { origin: base, cookie }, body: new URLSearchParams(values), redirect: "manual",
+    });
+    if (response.status !== status) throw new Error(`Test account form returned ${response.status}, expected ${status}.`);
+    return response;
+  };
+  const login = await post("/login", { ...owner, next: "/" }, 303);
+  const cookie = login.headers.get("set-cookie")?.split(";")[0];
+  if (!cookie) throw new Error("Missing browser session.");
+  defer(async () => { await post("/logout", {}, 303, cookie); });
+  const keys = await (await post("/keys", fields, 201, cookie)).text();
+  const key = /id="new-key">([^<]+)<\/code>/.exec(keys)?.[1];
+  const actions = [...keys.matchAll(/action="(\/keys\/[^/"]+\/revoke)"/g)];
+  const path = actions[0]?.[1];
+  if (!key || !path || actions.length !== 1) throw new Error("Expected exactly one disposable API key.");
+  let revoked = false;
+  const revoke = async () => {
+    if (revoked) return;
+    await post(path, {}, 303, cookie);
+    revoked = true;
+  };
+  defer(revoke);
+  return { cookie, key, revoke };
+}
+
 /** Also register rotated or directly exchanged grants before attempting further checks. */
 export function trackGrant(
   target: Target, name: string, grant: Awaited<ReturnType<typeof signIn>>, defer: Defer,

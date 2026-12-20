@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { ACCOUNT_RECHECK_MS } from "../src/core/accounts.js";
 import { frontendApiFromKey } from "../src/core/clerk.js";
 import { clerkFrom } from "../src/core/instance.js";
@@ -300,6 +301,52 @@ describe("MCP OAuth with Clerk", () => {
     });
     expect(res.status).toBe(401);
     expect(res.headers.get("www-authenticate")).toContain("invalid_token");
+  });
+
+  it("checks a pending key delivery after the Clerk cache expires without polling idle accounts", async () => {
+    const clerk = await fakeClerk();
+    const remote = clerk.fetch;
+    let clock = Date.now();
+    const url = "https://hooks.example/changes";
+    const deliveries: string[] = [];
+    clerk.fetch = async (input, init) => {
+      if (String(input) !== url) return remote(input, init);
+      const event = JSON.parse(String(init?.body));
+      if (event.type === "verification") return Response.json({ challenge: event.challenge });
+      deliveries.push(event.data.documentTitle);
+      return new Response(null, { status: 204 });
+    };
+    const t = clerkInstance(clerk, { now: () => clock });
+    clerk.users.set("user_a", { id: "user_a", email: "a@example.com" });
+    const owner = await agentFor(t, await clerk.token("user_a"));
+    const { reference } = (await owner.call("create_brain", { project: "P" })).body;
+    const userId = t.store.findUserByEmail("a@example.com")!.id;
+    const { key } = await t.apiKeys.create(userId, { name: "Receiver", access: "read" });
+    const bot = await connect(t.fetch, key);
+    await bot.client.request({
+      method: "events/subscribe",
+      params: {
+        name: "brain.changed", arguments: { reference },
+        delivery: { mode: "webhook", url, secret: "whsec_" + btoa("0123456789abcdef0123456789abcdef") },
+      },
+    } as never, z.object({ id: z.string() }));
+    await t.events.deliver();
+    const post = (title: string) => t.store.createDocument({ userId, clientId: "writer" }, reference, { title, markdown: "x" });
+    const lookups = clerk.state.userLookups;
+    post("Before");
+    await t.events.deliver();
+    expect(deliveries).toEqual(["Before"]);
+    clerk.users.delete("user_a");
+    clock += ACCOUNT_RECHECK_MS + 1;
+    await t.events.deliver();
+    expect(clerk.state.userLookups).toBe(lookups);
+    post("After");
+    await t.events.deliver();
+    expect(clerk.state.userLookups).toBe(lookups + 1);
+    expect(deliveries).toEqual(["Before"]);
+    expect(t.events.subscriptionCount()).toBe(0);
+    await bot.client.close();
+    await owner.client.close();
   });
 
   it("keeps the last known status when Clerk cannot be reached", async () => {

@@ -6,6 +6,8 @@ import { one, type Sql } from "./sql.js";
 
 /** Every API key starts with this, so the MCP endpoint can tell keys from OAuth access tokens. */
 export const API_KEY_PREFIX = "abk_";
+/** Only this client identifier, never the bearer key, is persisted for webhook delivery. */
+export const API_KEY_CLIENT_PREFIX = "apikey:";
 export const MAX_KEYS_PER_USER = 50;
 const MAX_NAME_LENGTH = 100;
 /** last_used_at is written at most this often per key, to keep reads cheap. */
@@ -118,6 +120,20 @@ export class ApiKeyService {
     if (!row) return false;
     this.sql.run(`UPDATE api_keys SET revoked_at = ? WHERE id = ?`, this.now(), id);
     return true;
+  }
+
+  /** Recheck a background delivery from the key ID without presenting or recording a bearer key. */
+  permitsWebhook(userId: string, id: string, brainId: string): boolean {
+    const row = one<{ access: KeyAccess; projects: string | null; project_id: string | null }>(
+      this.sql,
+      `SELECT k.access, k.projects, b.project_id FROM api_keys k
+       LEFT JOIN brains b ON b.id = ? AND b.user_id = k.user_id
+       WHERE k.id = ? AND k.user_id = ? AND k.revoked_at IS NULL`,
+      brainId, id, userId,
+    );
+    if (!row || !ACCESS_SCOPES[row.access]?.includes("brain:read")) return false;
+    if (row.projects === null) return true;
+    return !!row.project_id && (JSON.parse(row.projects) as string[]).includes(row.project_id);
   }
 
   /** Check a presented key on every request, and record when it was last used. */

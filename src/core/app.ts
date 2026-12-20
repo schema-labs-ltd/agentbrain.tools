@@ -1,7 +1,7 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { Hono, type Context } from "hono";
 import { CLERK_SIGN_IN_ERRORS, type AccountService } from "./accounts.js";
-import { API_KEY_PREFIX, type ApiKeyService } from "./apikeys.js";
+import { API_KEY_CLIENT_PREFIX, API_KEY_PREFIX, type ApiKeyService } from "./apikeys.js";
 import { FAVICON_CACHE, FAVICON_SVG, IMMUTABLE_CACHE, SPECULATION_RULES, SPECULATION_RULES_URL } from "./assets.js";
 import { CLERK_SIGNIN_JS, clerkPage } from "./clerkui.js";
 import { sha256Hex, verifyPassword } from "./crypto.js";
@@ -342,7 +342,7 @@ export function createApp(opts: AppOptions): Hono {
       }
       return {
         userId: key.userId,
-        clientId: `apikey:${key.id}`,
+        clientId: API_KEY_CLIENT_PREFIX + key.id,
         clientName: `API key "${key.name}"`,
         scopes: key.scopes,
         resource: null,

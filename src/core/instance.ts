@@ -101,9 +101,9 @@ export function createInstance(
   if (!config.PUBLIC_URL) throw new Error("PUBLIC_URL must be set to the server's public base URL.");
   migrate(sql);
   const now = deps.now ?? Date.now;
-  const store = new BrainStore(sql, limitsFrom(config), now, config.PUBLIC_URL.replace(/\/+$/, ""));
+  const base = config.PUBLIC_URL.replace(/\/+$/, "");
+  const store = new BrainStore(sql, limitsFrom(config), now, base);
   const oauth = new OAuthService(sql, now, deps.fetch);
-  const events = new EventService(sql, store, deps.fetch, now, deps.events);
   const clerk = clerkFrom(config, deps.fetch ?? ((input, init) => fetch(input, init)), now);
   const accounts = new AccountService(sql, clerk, now);
   let setup: Promise<void> | undefined;
@@ -113,6 +113,7 @@ export function createInstance(
   }));
   const sessions = new WebSessionService(sql, now);
   const apiKeys = new ApiKeyService(sql, now);
+  const events = new EventService(sql, store, { accounts, apiKeys, base }, deps.fetch, now, deps.events);
   const app = createApp({ publicUrl: config.PUBLIC_URL, store, oauth, events, sessions, ready, afterMcpRequest: deps.afterMcpRequest, fetch: deps.fetch, accounts, apiKeys, accessLog: deps.accessLog });
   return { app, ready, store, oauth, events, accounts, apiKeys };
 }
