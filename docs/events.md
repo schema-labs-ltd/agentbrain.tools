@@ -92,3 +92,18 @@ The bridge has five tools: `watch_brain`, `unwatch_brain`, `watch_requests`, `un
 | `AGENTBRAIN_CALLBACK_PORT` | `47823` | Local port for the OAuth sign-in redirect. |
 | `AGENTBRAIN_CHANNEL_HOME` | `~/.config/agentbrain` | Where the sign-in is stored. |
 | `AGENTBRAIN_NO_BROWSER` | unset | Set to stop the bridge opening a browser for sign-in. |
+
+The channel requests only `brain:read`. After upgrading an older bridge that saved a broader grant, expect to sign in again. Polling and repeated watch requests keep the same sign-in link while you decide. If you decline, ask to watch again when you want a fresh link. Revoking either token ends the grant, so the next connection needs your consent again.
+
+### Checking the built channel
+
+With Docker Compose installed and port 8787 free, run these commands from the repository root.
+
+```sh
+npm ci
+npm run build
+docker build -t agentbrain:ci .
+npm run test:channel
+```
+
+The `channel-stdio` check starts an isolated Compose project and a local MCP client. It launches the compiled channel with a temporary home and no browser, completes read-only consent on a loopback port, then exercises notifications, restart, revocation and closure. It uses synthetic credentials, revokes the grants and removes the temporary files and volume. No Claude account is needed.

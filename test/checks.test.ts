@@ -24,12 +24,23 @@ describe("CI selection", () => {
   it("does not launch a browser for changes to unrelated files", () => {
     expect(selectChecks(["src/channel/main.ts", "docs/website.md", "infra/README.md"]).browser).toBe(false);
   });
+
+  it.each(["src/channel/main.ts", "src/channel/bridge.ts", "src/core/events.ts", "src/core/oauth.ts", "src/core/mcp.ts",
+    "src/node/main.ts", "scripts/channel-stdio.ts", "scripts/test-client.ts", "compose.yaml", "scripts/compose.ts",
+    "package-lock.json", "tsconfig.build.json", ".github/workflows/ci.yml",
+  ])("checks the built channel for %s", (path) => {
+    expect(selectChecks([path]).channel).toBe(true);
+  });
+
+  it("does not start a bridge for a documentation or browser test change", () => {
+    expect(selectChecks(["docs/events.md", "test/website.browser.ts"]).channel).toBe(false);
+  });
 });
 
 describe("overall CI result", () => {
   const needs = {
-    changes: { result: "success", outputs: { upgrade: "true", browser: "true" } },
-    docker: { result: "success", outputs: { upgrade: "success" } },
+    changes: { result: "success", outputs: { upgrade: "true", browser: "true", channel: "true" } },
+    docker: { result: "success", outputs: { upgrade: "success", channel: "success" } },
     "website-browser": { result: "success" },
     test: { result: "success" },
     terraform: { result: "success" },
@@ -38,8 +49,8 @@ describe("overall CI result", () => {
   it("accepts a complete run or an intentional skip", () => {
     expect(() => verify(needs)).not.toThrow();
     expect(() => verify({
-      ...needs, changes: { result: "success", outputs: { upgrade: "false", browser: "false" } },
-      docker: { result: "success", outputs: { upgrade: "skipped" } },
+      ...needs, changes: { result: "success", outputs: { upgrade: "false", browser: "false", channel: "false" } },
+      docker: { result: "success", outputs: { upgrade: "skipped", channel: "skipped" } },
       "website-browser": { result: "skipped" },
     })).not.toThrow();
   });
@@ -49,11 +60,13 @@ describe("overall CI result", () => {
     expect(() => verify({ ...needs, terraform: { result } })).toThrow("terraform");
     expect(() => verify({ ...needs, "website-browser": { result } })).toThrow("website-browser");
     expect(() => verify({ ...needs, docker: { result: "success", outputs: { upgrade: result } } })).toThrow("upgrade");
+    expect(() => verify({ ...needs, docker: { result: "success", outputs: { upgrade: "success", channel: result } } })).toThrow("channel-stdio");
   });
 
   it("fails closed on missing jobs, selectors or step results", () => {
     expect(() => verify({})).toThrow("changes");
     expect(() => verify({ ...needs, changes: { result: "success" } })).toThrow("upgrade");
     expect(() => verify({ ...needs, docker: { result: "success" } })).toThrow("upgrade");
+    expect(() => verify({ ...needs, docker: { result: "success", outputs: { upgrade: "success" } } })).toThrow("channel-stdio");
   });
 });

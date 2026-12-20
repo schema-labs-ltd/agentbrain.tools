@@ -17,6 +17,7 @@ jobs:
       base: ${{ steps.select.outputs.base }}
       upgrade: ${{ steps.select.outputs.upgrade }}
       browser: ${{ steps.select.outputs.browser }}
+      channel: ${{ steps.select.outputs.channel }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -82,6 +83,7 @@ jobs:
       contents: read
     outputs:
       upgrade: ${{ steps.upgrade.outcome }}
+      channel: ${{ steps.channel.outcome }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -102,6 +104,12 @@ jobs:
       - run: npm ci
       - name: Check Compose, health, anonymous endpoints, two-client smoke test and persistence
         run: npm run test:docker
+      - id: channel
+        name: channel-stdio (built bridge and loopback OAuth)
+        if: needs.changes.outputs.channel == 'true'
+        run: |
+          npm run build
+          npm run test:channel
       # Use the candidate image already loaded above. The base checkout stays
       # out of the candidate build context and gets no persisted credentials.
       - name: Check out the previous server
