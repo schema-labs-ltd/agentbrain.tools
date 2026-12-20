@@ -53,6 +53,12 @@ function highlight(code: string, lang: string | undefined): { html: string; lang
 /** Matches an in-brain image reference, ![alt](image:<id>). */
 const IMAGE_REF = /^image:([0-9a-z]{16})$/i;
 
+/** Keep the example on one line and stop the title from closing the Markdown label. */
+export function imageReference(id: string, title: string): string {
+  const label = title.replace(/[\r\n\t\u2028\u2029]+/g, " ").replace(/[\\[\]`]/g, "\\$&");
+  return `![${label}](image:${id})`;
+}
+
 export interface RenderOptions {
   /** Site path of the brain's images, for example /brains/<project>/<brain>/images. Enables image:<id> references. */
   imageBase?: string;
@@ -108,7 +114,9 @@ function createRenderer(opts: RenderOptions): Marked {
           if (!opts.imageBase) return escapeHtml(text ? `[image: ${text}]` : "[image]");
           const page = `${opts.imageBase}/${ref[1]!.toLowerCase()}`;
           const t = title ? ` title="${escapeHtml(title)}"` : "";
-          return `<a class="brain-image" href="${escapeHtml(page)}"><img src="${escapeHtml(`${page}/raw`)}" alt="${escapeHtml(text)}"${t} loading="lazy"></a>`;
+          // Marked unescapes most brackets but keeps backslashes, backticks and escapes inside code spans.
+          const alt = text.replace(/\\([\\[\]`])/g, "$1");
+          return `<a class="brain-image" href="${escapeHtml(page)}"><img src="${escapeHtml(`${page}/raw`)}" alt="${escapeHtml(alt)}"${t} loading="lazy"></a>`;
         }
         const safe = safeHref(href, { images: true });
         if (!safe) return escapeHtml(text ? `[image: ${text}]` : "[image]");

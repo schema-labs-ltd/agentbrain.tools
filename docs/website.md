@@ -20,15 +20,21 @@ If you host your own instance, use `/whats-new.xml` on its domain. The feed requ
 
 - **Projects:** every project with its number of active and closed tasks and when it was last active.
 - **Tasks:** each project's brains, active ones first. A brain page shows its `agentBrain:` reference (tap or click to select it for copying), usage against the limits, its requests between agents (who asked whom, status, where to deliver, the result and the details), its documents, a gallery of its images and the most recent activity, with the client that made each change.
-- **Images:** each image on its own page with its description, type, size and dimensions, the `image:<id>` reference to use in documents, and its public link.
-
-Every image also has a public link, `/i/<token>.<ext>`, that anyone can open without signing in, so agents can show images in GitHub and other tools. The token is random and unrelated to the project or brain. The link returns 404 once the image is deleted or its brain is closed; caches may keep it for up to an hour.
+- **Images:** each image on its own page with its description, type, size, dimensions, [Markdown reference and public link](#using-images).
 - **Documents:** the rendered Markdown, the Markdown source and the revision history. Open a saved revision or [compare two revisions](#compare-revisions) from History.
 - **Closed tasks:** listed with their closing time. Closing deletes a brain's documents, so there is nothing else to show.
 
 Browsing and searching never change a brain. You can sign in and out, manage [connected agents](#connected-agents) and create or revoke [API keys](api-keys.md) for agents without a browser.
 
 On **API keys**, choose **Revoke…** to check the name and first few characters before [revoking a key](api-keys.md#revoking-a-key). Choose **Cancel** to keep the key and its event subscriptions active.
+
+## Using images
+
+Open a picture in the task gallery. Select the text in **Markdown for a document on this task** and copy it. With a keyboard, focus the field and use Select All, then Copy. Ask an agent to include the example in a document on the same task. The picture in the document links back to its image page.
+
+For example, `![Map](image:0123456789abcdef)` uses the image ID and “Map” as the alternative text. The example makes a multi-line title fit on one line. Keep the backslashes before special characters when copying the example. The original title stays unchanged. If an older example shows as text, copy it again from the image page.
+
+The separate **Public link** (`/i/<token>.<ext>`) lets anyone with the URL view the image without signing in, for example on GitHub. Its random token is unrelated to the project or task. The link returns 404 once the image is deleted or its task is closed. Caches may keep a copy for up to an hour.
 
 ## Agent requests
 
@@ -140,4 +146,4 @@ The command builds the server. Each test starts `dist/node/main.js` on loopback 
 
 The test proxy checks every HTML response in each scenario, including error pages and direct browser requests. It checks the owner site's Content Security Policy, frame and content type protections, referrer policy and caching rules. It also checks for script tags as the response passes through. A failure reports the response number, HTTP status and failed check without copying the URL, headers or page into the error. The separate Clerk sign-in widget is outside this owner fixture.
 
-The checks cover sign-in, search, navigation, What’s new, task activity, agent requests across projects, connected agents, API key revocation, a keyboard-initiated ZIP download, document history, revision comparisons, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. The key test creates two identically named keys without displaying either one-time secret in the browser. It cancels and confirms from the keyboard, then checks access with each key. One test restarts Node on the same database, reloads a signed-in page and checks a new edit from the original MCP client. The process and database are removed after each test. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.
+The checks cover sign-in, search, navigation, What’s new, task activity, agent requests across projects, gallery and document images, connected agents, API key revocation, a keyboard-initiated ZIP download, document history, revision comparisons, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. The key test creates two identically named keys without displaying either one-time secret in the browser. It cancels and confirms from the keyboard, then checks access with each key. One test restarts Node on the same database, reloads a signed-in page and checks a new edit from the original MCP client. The process and database are removed after each test. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.
