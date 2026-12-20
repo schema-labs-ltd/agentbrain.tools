@@ -6,6 +6,35 @@ import { pathToFileURL } from "node:url";
 
 type Send = (request: Request) => Promise<Response>;
 
+const MAX_RESPONSE_BYTES = 256 * 1024;
+
+/** Discard error pages and count decoded bytes even when the server omits or understates the length. */
+async function readPage(response: Response, expected: number): Promise<string | null> {
+  if (response.status !== expected || Number(response.headers.get("content-length")) > MAX_RESPONSE_BYTES) {
+    void response.body?.cancel().catch(() => {});
+    return null;
+  }
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) return text + decoder.decode();
+      size += value.byteLength;
+      if (size > MAX_RESPONSE_BYTES) {
+        void reader.cancel().catch(() => {});
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function checkDeployment(target: string, send: Send = fetch): Promise<string> {
   const url = URL.parse(target);
   if (!url || !["http:", "https:"].includes(url.protocol) || url.href !== url.origin + "/") {
@@ -26,14 +55,15 @@ export async function checkDeployment(target: string, send: Send = fetch): Promi
       ...(method === "POST" ? { headers: { "content-type": "application/json" }, body: "{}" } : {}),
     });
     let response: Response;
-    let text: string;
+    let text: string | null;
     try {
       response = await send(request);
-      text = await response.text();
+      text = await readPage(response, expected);
     } catch {
       throw new Error(route + (request.signal.aborted ? " — timed out" : " — request failed"));
     }
     require(response.status === expected, "expected HTTP " + expected + ", got HTTP " + response.status);
+    if (text === null) throw new Error(route + " — response exceeds 256 KiB");
     const json = (): Record<string, unknown> => {
       try {
         const value: unknown = JSON.parse(text);
@@ -49,7 +79,7 @@ export async function checkDeployment(target: string, send: Send = fetch): Promi
   const health = await check("/healthz");
   const { ok, version } = health.json();
   health.require(ok === true, "service is unhealthy");
-  health.require(typeof version === "string" && /^\d+\.\d+\.\d+([+-][\w.-]+)?$/.test(version), "missing or invalid version");
+  health.require(typeof version === "string" && version.length <= 128 && /^\d+\.\d+\.\d+([+-][\w.-]+)?$/.test(version), "missing or invalid version");
 
   const protectedResource = "/.well-known/oauth-protected-resource";
   for (const path of [protectedResource, protectedResource + "/mcp"]) {

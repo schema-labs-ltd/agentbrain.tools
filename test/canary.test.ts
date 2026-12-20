@@ -63,6 +63,72 @@ describe("anonymous deployment check", () => {
     await expect(checkDeployment(BASE, async () => { throw new Error("upstream details"); })).rejects.toThrow("GET /healthz");
   });
 
+  it("keeps the HTTP status even when the error body cannot be read", async () => {
+    const failure = checkDeployment(BASE, async () => new Response(new ReadableStream({
+      start(controller) { controller.error(new Error("private upstream diagnostics")); },
+    }), { status: 503 }));
+    await expect(failure).rejects.toThrow("GET /healthz — expected HTTP 200, got HTTP 503");
+    await expect(failure).rejects.not.toThrow("private");
+  });
+
+  it.each([
+    [502, null, "HTTP 502", 0],
+    [200, 262145, "256 KiB", 0],
+    [200, null, "256 KiB", 2],
+    [200, 24, "256 KiB", 2],
+  ] as const)("cancels status %i, declared length %s before buffering excess bytes", async (status, length, reason, expectedReads) => {
+    let reads = 0;
+    let cancelled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        reads++;
+        if (reads > 2) controller.close();
+        else controller.enqueue(new Uint8Array(reads === 1 ? 256 * 1024 : 1).fill(32));
+      },
+      cancel() { cancelled = true; },
+    }, { highWaterMark: 0 });
+    const headers = length === null ? undefined : { "content-length": String(length) };
+    await expect(checkDeployment(BASE, async () => new Response(stream, { status, headers }))).rejects.toThrow(reason);
+    expect(reads).toBe(expectedReads);
+    expect(cancelled).toBe(true);
+  });
+
+  it("accepts exactly 256 KiB across split UTF-8 sequences", async () => {
+    const app = testInstance();
+    const bytes = new Uint8Array(256 * 1024).fill(32);
+    bytes.set(new TextEncoder().encode('\uFEFF{"note":"☕","ok":true,"version":"1.2.3"}'));
+    const body = new ReadableStream({
+      start(controller) {
+        for (let i = 0; i < 24; i++) controller.enqueue(bytes.subarray(i, i + 1));
+        controller.enqueue(bytes.subarray(24));
+        controller.close();
+      },
+    });
+    const version = await checkDeployment(BASE, (req) => new URL(req.url).pathname === "/healthz"
+      ? Promise.resolve(new Response(body, { headers: { "content-length": String(bytes.length) } }))
+      : app.fetch(req));
+    expect(version).toBe("1.2.3");
+  });
+
+  it("withholds errors from a failed response stream", async () => {
+    const body = new ReadableStream({
+      start(controller) { controller.enqueue(new TextEncoder().encode("private response")); },
+      pull(controller) { controller.error(new Error("private diagnostics")); },
+    });
+    const check = checkDeployment(BASE, async () => new Response(body));
+    await expect(check).rejects.toThrow("GET /healthz — request failed");
+    await expect(check).rejects.not.toThrow("private");
+  });
+
+  it("refuses an excessive version string before reporting success", async () => {
+    const app = testInstance();
+    const version = "1.0.0-" + "private".repeat(100);
+    const check = checkDeployment(BASE, (req) => new URL(req.url).pathname === "/healthz"
+      ? Promise.resolve(Response.json({ ok: true, version })) : app.fetch(req));
+    await expect(check).rejects.toThrow("GET /healthz — missing or invalid version");
+    await expect(check).rejects.not.toThrow("private");
+  });
+
   it.each(["https://user:pass@brain.test", "https://brain.test/?key=secret", "https://brain.test/other", "file:///"])(
     "rejects an invalid origin before sending requests",
     async (url) => {

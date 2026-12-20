@@ -1,5 +1,14 @@
 # Manual release checks
 
+## Failed production checks
+
+1. Read the failed Deploy step. Record the UTC time, commit, run link, route and short failure reason. Treat a failure of the optional signed-in smoke test separately from an anonymous check.
+2. From a network that can reach the public site, run `AGENTBRAIN_URL=https://agentbrain.tools npm run canary` from the same revision. This [anonymous check](self-hosting.md#checking-a-deployment) needs no credentials. A network restriction or a failed runner alone leaves service health unverified. Check the deployment result and existing monitoring before declaring an outage.
+3. For a confirmed production incident, search GitHub with `is:issue is:open label:p1` and check Change Request for the same incident. Update the existing issue with new observations. If none exists, open one `p1` issue, assign the responder and link it in Change Request as In progress. Keep repeated failures together until recovery.
+4. Verify recovery with a successful anonymous check and the expected healthy image. Record the recovery time and evidence on the issue, then close it and confirm the board has updated.
+
+These are manual steps. Keep raw logs, response bodies, credentials and customer data out of public reports.
+
 ## Weekly link review
 
 From a trusted checkout of `main`, run `npm ci` and `npm run check:links`. This is a manual network check. It is separate from the offline documentation checks that gate pull requests.

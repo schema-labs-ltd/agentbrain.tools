@@ -86,9 +86,11 @@ SQLite serialises writes and keeps each change transactional, which is plenty fo
 
 Run `AGENTBRAIN_URL=https://brain.example.com npm run canary` to check a running server without signing in. Use the public origin, with no path or query. The default is `http://localhost:8787`. This command needs Node 22.12 or later and no installed npm packages.
 
-The check reads the health and version, OAuth discovery documents, plain-text home page and sign-in page. It checks that `GET /mcp` advertises POST and that an anonymous POST receives the right authentication challenge. It never follows redirects, sends credentials or calls a tool. Each request has a ten-second timeout. A failure reports the route and exits non-zero.
+The check reads the health and version, OAuth discovery documents, plain-text home page and sign-in page. It checks that `GET /mcp` advertises POST and that an anonymous POST receives the right authentication challenge. It never follows redirects, sends credentials or calls a tool.
 
-CI runs this check against the Docker image. Deploy runs it against https://agentbrain.tools after every rollout, even without an API key.
+Each request has a ten-second timeout and a 256 KiB response limit. The check discards unexpected HTTP responses without reading their bodies. It checks both the declared length and the number of bytes received after decompression. The version string is limited to 128 characters. A failure reports the route and exits non-zero without printing the response body.
+
+CI runs this check against the Docker image. Deploy runs it against https://agentbrain.tools after every rollout, even without an API key. See the [production incident procedure](release-checklist.md#failed-production-checks) for a failed rollout check.
 
 ### Testing the image locally
 
