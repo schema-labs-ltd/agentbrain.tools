@@ -3,6 +3,8 @@ dist/
 data/
 .env
 coverage/
+test-results/
+playwright-report/
 .terraform/
 *.tfstate
 *.tfstate.*

@@ -18,6 +18,7 @@
     "test": "vitest run",
     "test:docker": "tsx scripts/docker-check.ts",
     "test:upgrade": "tsx scripts/upgrade.ts",
+    "test:browser": "playwright test",
     "canary": "node --experimental-strip-types scripts/canary.ts",
     "smoke": "tsx scripts/smoke.ts",
     "channel": "tsx src/channel/main.ts",
@@ -33,6 +34,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.1",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^26.6.12",
     "tsx": "^4.23.15",

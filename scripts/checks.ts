@@ -12,6 +12,9 @@ export function selectChecks(paths: string[]) {
   const client = paths.includes("scripts/test-client.ts");
   return {
     upgrade: all || server || docker || client || paths.includes("scripts/upgrade.ts") || paths.includes("test/upgrade.test.ts"),
+    browser: all || server || client || paths.some((p) =>
+      ["playwright.config.ts", "test/helpers.ts", "test/browser-fixture.ts"].includes(p) || p.endsWith(".browser.ts"),
+    ),
   };
 }
 
@@ -22,10 +25,13 @@ export function verify(needs: Record<string, Job>) {
   for (const name of ["changes", "test", "docker", "terraform"]) {
     if (needs[name]?.result !== "success") throw new Error(`${name}: ${needs[name]?.result ?? "missing job"}`);
   }
-  const selected = needs.changes?.outputs?.upgrade;
-  if (selected !== "true" && selected !== "false") throw new Error("Missing upgrade selection.");
-  const result = needs.docker?.outputs?.upgrade;
-  if (result !== (selected === "true" ? "success" : "skipped")) throw new Error(`upgrade: ${result ?? "missing outcome"}`);
+  function selected(key: string, result: string | undefined, label = key) {
+    const value = needs.changes?.outputs?.[key];
+    if (value !== "true" && value !== "false") throw new Error(`Missing ${key} selection.`);
+    if (result !== (value === "true" ? "success" : "skipped")) throw new Error(`${label}: ${result ?? "missing outcome"}`);
+  }
+  selected("upgrade", needs.docker?.outputs?.upgrade);
+  selected("browser", needs["website-browser"]?.result, "website-browser");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

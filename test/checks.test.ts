@@ -14,12 +14,23 @@ describe("CI selection", () => {
   it("skips an unrelated upgrade for docs, client and hosting changes", () => {
     expect(selectChecks(["docs/events.md", "src/channel/main.ts", "infra/README.md"]).upgrade).toBe(false);
   });
+
+  it.each(["src/core/site.ts", "src/core/app.ts", "src/core/websession.ts", "src/node/main.ts", "scripts/test-client.ts",
+    "playwright.config.ts", "test/browser-fixture.ts", "test/website.browser.ts", "test/helpers.ts", "package-lock.json", ".github/workflows/ci.yml"
+  ])("runs the browser for %s", (path) => {
+    expect(selectChecks([path]).browser).toBe(true);
+  });
+
+  it("does not launch a browser for changes to unrelated files", () => {
+    expect(selectChecks(["src/channel/main.ts", "docs/website.md", "infra/README.md"]).browser).toBe(false);
+  });
 });
 
 describe("overall CI result", () => {
   const needs = {
-    changes: { result: "success", outputs: { upgrade: "true" } },
+    changes: { result: "success", outputs: { upgrade: "true", browser: "true" } },
     docker: { result: "success", outputs: { upgrade: "success" } },
+    "website-browser": { result: "success" },
     test: { result: "success" },
     terraform: { result: "success" },
   };
@@ -27,14 +38,16 @@ describe("overall CI result", () => {
   it("accepts a complete run or an intentional skip", () => {
     expect(() => verify(needs)).not.toThrow();
     expect(() => verify({
-      ...needs, changes: { result: "success", outputs: { upgrade: "false" } },
+      ...needs, changes: { result: "success", outputs: { upgrade: "false", browser: "false" } },
       docker: { result: "success", outputs: { upgrade: "skipped" } },
+      "website-browser": { result: "skipped" },
     })).not.toThrow();
   });
 
   it.each(["skipped", "failure", "cancelled"])("rejects a %s required check", (result) => {
     expect(() => verify({ ...needs, docker: { result } })).toThrow("docker");
     expect(() => verify({ ...needs, terraform: { result } })).toThrow("terraform");
+    expect(() => verify({ ...needs, "website-browser": { result } })).toThrow("website-browser");
     expect(() => verify({ ...needs, docker: { result: "success", outputs: { upgrade: result } } })).toThrow("upgrade");
   });
 

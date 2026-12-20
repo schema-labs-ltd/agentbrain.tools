@@ -28,7 +28,8 @@ const STYLE = `
   --k:#f08bb0; --s:#9fd08a; --n:#f0b86a; --c:#8d8d87; --t:#8fb6f2; --a:#c6a3f0; } }
 * { box-sizing:border-box; }
 html { -webkit-text-size-adjust:100%; }
-body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; overflow-wrap:break-word; }
+/* Allow unbroken names to shrink inside breadcrumbs, activity rows and card grids. */
+body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; overflow-wrap:anywhere; }
 a { color:var(--accent); }
 .top { position:sticky; top:0; z-index:5; background:var(--card); border-bottom:1px solid var(--line); }
 .top-in { max-width:920px; margin:0 auto; padding:10px 16px; display:flex; align-items:center; gap:12px; }
