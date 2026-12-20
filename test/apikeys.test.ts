@@ -233,6 +233,7 @@ describe("API keys", () => {
     expect(res.isError).toBe(true);
     expect(res.body.error.code).toBe("forbidden");
     expect(res.body.error.message).toContain('"Reader" is read-only');
+    expect((await call(t, key!, "restore_document", { reference, document_id: "x", source_revision: 1, base_revision: 2 })).status).toBe(403);
     // A read-only key cannot create a project through open_project either.
     expect((await call(t, key!, "open_project", { name: "Brand new" })).isError).toBe(true);
   });
@@ -297,6 +298,7 @@ describe("API keys", () => {
     for (const [name, args] of [
       ["read_index", { reference: b.reference }],
       ["create_document", { reference: b.reference, title: "x", markdown: "x" }],
+      ["restore_document", { reference: b.reference, document_id: "x", source_revision: 1, base_revision: 2 }],
       ["read_image", { reference: b.reference, image_id: "x" }],
       ["list_brains", { project: "Beta" }],
       ["search_brains", { query: "needle", project: "Beta" }],

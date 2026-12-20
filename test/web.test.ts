@@ -726,8 +726,19 @@ describe("website", () => {
     expect(rename).not.toMatch(/<Next>|<this>|<editor>/);
     expect(t.store.getIndex(actor.userId, reference)).toEqual(before);
     expect(t.store.readRevision(actor.userId, reference, docId, 2)).toEqual({
-      id: docId, revision: 2, title: "Overview", markdown: "Second **version**",
+      id: docId, revision: 2, title: "Overview", description: "Start here", markdown: "Second **version**",
     });
+    t.store.restoreDocument({ ...actor, clientName: "Rae <editor>" }, reference, {
+      id: docId, sourceRevision: 1, baseRevision: 3, summary: "Bring back <Overview>",
+    });
+    const history = await (await get()).text();
+    expect(history).toContain("Restored revision 1. Bring back &lt;Overview&gt;");
+    expect(history).toContain("Rae &lt;editor&gt;");
+    expect(history).toContain(`href="${base}/compare?from=3&amp;to=4"`);
+    const restored = await (await get("/compare?from=1&to=4")).text();
+    expect(restored).toContain("No changes to the Markdown source.");
+    expect(restored).toContain("Restored revision 1. Bring back &lt;Overview&gt;");
+    expect(restored).not.toContain("<Overview>");
   });
 
   it("requires a valid pair and the same account, task and document for both revisions", async () => {

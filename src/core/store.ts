@@ -588,6 +588,26 @@ export class BrainStore {
     });
   }
 
+  /** Copy one retained snapshot into a new revision of the same live document. */
+  restoreDocument(
+    actor: Actor,
+    reference: string,
+    input: { id: string; sourceRevision: number; baseRevision: number; summary?: string },
+  ): WriteResult & { restoredFrom: number } {
+    return this.sql.transaction(() => {
+      const brain = this.loadActiveBrain(actor.userId, reference);
+      const doc = this.checkRevision(brain.id, input.id, input.baseRevision, "restore");
+      const source = input.sourceRevision;
+      if (!Number.isSafeInteger(source) || source < 1 || source >= doc.revision) {
+        throw new BrainError("invalid_request", "Choose a retained revision older than the current one.");
+      }
+      const saved = this.revisionSnapshot(brain.id, doc.id, source);
+      const summary = ("Restored revision " + source + ". " + (input.summary?.trim() ?? "")).trimEnd();
+      const result = this.writeBody(brain, doc, saved.markdown, summary, actor, saved);
+      return { ...result, restoredFrom: source };
+    });
+  }
+
   deleteDocument(
     actor: Actor,
     reference: string,
@@ -639,17 +659,16 @@ export class BrainStore {
     };
   }
 
-  readRevision(userId: string, reference: string, id: string, revision: number): { id: string; revision: number; title: string; markdown: string } {
-    const { title, markdown } = this.savedRevision(userId, reference, id, revision);
-    return { id, revision, title, markdown };
+  readRevision(userId: string, reference: string, id: string, revision: number) {
+    const brain = this.loadActiveBrain(userId, reference);
+    return this.revisionSnapshot(brain.id, id, revision);
   }
 
-  savedRevision(userId: string, reference: string, id: string, revision: number) {
-    const brain = this.loadActiveBrain(userId, reference);
+  private revisionSnapshot(brainId: string, id: string, revision: number) {
     const row = one<{ title: string; description: string; body: string }>(
       this.sql,
       `SELECT title, description, body FROM revisions WHERE brain_id = ? AND document_id = ? AND revision = ?`,
-      brain.id,
+      brainId,
       id,
       revision,
     );
@@ -1468,13 +1487,15 @@ export class BrainStore {
     return one<DocRow>(this.sql, `SELECT * FROM documents WHERE brain_id = ? AND id = ? AND deleted = 0`, brainId, id);
   }
 
-  private checkRevision(brainId: string, id: string, baseRevision: number): DocRow {
+  private checkRevision(brainId: string, id: string, baseRevision: number, action: "edit" | "restore" = "edit"): DocRow {
     const doc = this.findDoc(brainId, id);
     if (!doc) throw new BrainError("not_found", `Document ${id} does not exist in this brain (it may have been deleted).`);
     if (doc.revision !== baseRevision) {
       throw new BrainError(
         "conflict",
-        `Document ${id} has changed since revision ${baseRevision}. Read the current version below, reapply your change to it and retry with baseRevision ${doc.revision}.`,
+        `Document ${id} has changed since revision ${baseRevision}. ` + (action === "restore"
+          ? "Stop and review the latest changes with the user. Do not retry the restore automatically."
+          : `Read the current version below, reapply your change to it and retry with baseRevision ${doc.revision}.`),
         {
           current: {
             ...docSummary(doc),
@@ -1487,13 +1508,20 @@ export class BrainStore {
     return doc;
   }
 
-  private writeBody(brain: BrainRow, doc: DocRow, body: string, summary: string | undefined, actor: Actor): WriteResult {
+  private writeBody(
+    brain: BrainRow, doc: DocRow, body: string, summary: string | undefined, actor: Actor,
+    restored?: { title: string; description: string },
+  ): WriteResult {
+    const { title, description } = restored ?? doc;
     const bytes = byteLength(body);
     const usage = this.usage(brain.id);
     this.checkLimits(usage, { addDocuments: 0, deltaBytes: bytes - doc.bytes, documentBytes: bytes });
     const revision = doc.revision + 1;
     this.sql.run(
-      `UPDATE documents SET body = ?, bytes = ?, revision = ?, updated_at = ?, updated_by = ? WHERE brain_id = ? AND id = ?`,
+      `UPDATE documents SET title = ?, description = ?, body = ?, bytes = ?, revision = ?, updated_at = ?, updated_by = ?
+       WHERE brain_id = ? AND id = ?`,
+      title,
+      description,
       body,
       bytes,
       revision,
@@ -1502,7 +1530,7 @@ export class BrainStore {
       brain.id,
       doc.id,
     );
-    this.recordRevision(brain.id, doc.id, revision, "updated", doc.title, doc.description, body, summary, actor);
+    this.recordRevision(brain.id, doc.id, revision, restored ? "restored" : "updated", title, description, body, summary, actor);
     return this.finishWrite(brain, doc.id, "document.updated", actor);
   }
 
