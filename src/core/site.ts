@@ -1,7 +1,7 @@
 import { FAVICON_LINK } from "./assets.js";
 import type { AccountActivityQuery } from "./activity.js";
 import { clerkScripts, type ClerkPage } from "./clerkui.js";
-import { SEARCH_MAX_LENGTH, type SearchHit, type SearchResults } from "./search.js";
+import { SEARCH_MAX_LENGTH, SEARCH_TYPES, type SearchHit, type SearchResults, type SearchType } from "./search.js";
 import { escapeHtml as esc, imageReference, renderMarkdown, safeHref } from "./markdown.js";
 import { KEY_LIFETIMES, type ApiKeySummary } from "./apikeys.js";
 import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisions.js";
@@ -414,20 +414,23 @@ function searchFilter(location?: SearchLocation) {
     : { name: "project", value: location.project.token, label: "Search this project" };
 }
 
-function searchUrl(query: string, location?: SearchLocation, number?: number): string {
+function searchUrl(query: string, location?: SearchLocation, type: SearchType = "work", number?: number): string {
   const filter = searchFilter(location);
   const args: string[] = [];
   if (query) args.push("q=" + encodeURIComponent(query));
   if (number) args.push("page=" + number);
+  if (type !== "work") args.push("type=" + type);
   if (filter) args.push(filter.name + "=" + encodeURIComponent(filter.value));
   return "/search" + (args.length ? "?" + args.join("&") : "");
 }
 
-function searchForm(query: string, location?: SearchLocation): string {
+function searchForm(query: string, location?: SearchLocation, type: SearchType = "work"): string {
   const filter = searchFilter(location);
+  const label = type === "images" ? "Search images" : type === "requests" ? "Search agent requests" : filter?.label;
   return `<form class="search" role="search" method="get" action="/search">
 ${filter ? `<input type="hidden" name="${filter.name}" value="${esc(filter.value)}">` : ""}
-<input type="search" name="q" aria-label="${filter?.label ?? "Search projects, tasks and documents"}" placeholder="${filter?.label ?? "Search your work"}" value="${esc(query)}" maxlength="${SEARCH_MAX_LENGTH}" required>
+${type !== "work" ? `<input type="hidden" name="type" value="${type}">` : ""}
+<input type="search" name="q" aria-label="${label ?? "Search projects, tasks and documents"}" placeholder="${label ?? "Search your work"}" value="${esc(query)}" maxlength="${SEARCH_MAX_LENGTH}" required>
 <button class="btn primary" type="submit">Search</button></form>`;
 }
 
@@ -444,50 +447,62 @@ function highlightAt(text: string, start: number, length: number): string {
 }
 
 function searchItem(hit: SearchHit, query: string): string {
-  const { projectId, projectName, brainId, documentId, documentTitle, excerpt } = hit;
+  const { projectId, projectName, brainId, documentId, documentTitle, excerpt, item } = hit;
   const task = brainTitle({ title: hit.brainTitle });
-  const kind = documentId ? "Document" : brainId ? "Task" : "Project";
-  const title = documentTitle ?? (brainId ? task : projectName);
+  const kind = item?.kind === "image" ? "Image" : item ? "Request" : documentId ? "Document" : brainId ? "Task" : "Project";
+  const title = item?.title ?? documentTitle ?? (brainId ? task : projectName);
   const path = brainId ? `/brains/${projectId}/${brainId}` : `/projects/${projectId}`;
-  const href = documentId ? `${path}/documents/${documentId}` : path;
-  const location = documentId ? `${projectName} / ${task}` : brainId ? projectName : "";
+  const href = item?.kind === "image" ? `${path}/images/${item.id}`
+    : item ? `${path}#request-${item.id}` : documentId ? `${path}/documents/${documentId}` : path;
+  const location = item || documentId ? `${projectName} / ${task}` : brainId ? projectName : "";
   return `<li class="item"><a href="${esc(href)}">
-<div class="name">${highlight(title, query)} <span class="pill">${kind}</span></div>
+<div class="name"><bdi>${highlight(title, query)}</bdi> <span class="pill">${kind}</span></div>
+${item?.kind === "request" ? `<div class="meta"><span>For <bdi>${highlight(item.recipient, query)}</bdi></span>${requestStatus(item.status)}</div>` : ""}
 ${excerpt ? `<div class="desc">${highlight(excerpt, query)}</div>` : ""}
 ${location ? `<div class="meta">${esc(location)}</div>` : ""}
 </a></li>`;
 }
 
-export function searchPage(user: SiteUser, query: string, number: number, results?: SearchResults, location?: SearchLocation): string {
+export function searchPage(user: SiteUser, options: {
+  query: string; number: number; results?: SearchResults; location?: SearchLocation; type: SearchType;
+}): string {
+  const { query, number, results, location, type } = options;
   const long = query.length > SEARCH_MAX_LENGTH;
   const phrase = long ? "" : query;
   const trail = [{ href: "/", label: "Projects" }];
   if (location) trail.push({ href: "/projects/" + location.project.token, label: location.project.name });
   if (location?.task) trail.push({ href: brainPath(location.task.reference), label: brainTitle(location.task) });
   const title = searchFilter(location)?.label ?? "Search";
-  const hint = location?.task ? "Find text in this task’s details and current documents."
+  const labels = { work: "Tasks &amp; docs", images: "Images", requests: "Agent requests" };
+  const tabs = SEARCH_TYPES.map(value =>
+    `<a href="${esc(searchUrl(phrase, location, value))}"${value === type ? ' aria-current="page"' : ""}>${labels[value]}</a>`
+  ).join("");
+  const hint = type === "images" ? "Find images by title or description."
+    : type === "requests" ? "Find requests by title, recipient, details or result, including completed requests."
+    : location?.task ? "Find text in this task’s details and current documents."
     : location ? "Find active tasks and current documents in this project."
     : "Find a project, active task or document. Enter a phrase or paste a brain reference.";
   let body = `${crumbs([...trail, { label: "Search" }])}<h1>${title}</h1>
 <p class="lead">${hint}</p>
-${searchForm(phrase, location)}`;
+<nav class="filters" aria-label="Search category">${tabs}</nav>
+${searchForm(phrase, location, type)}`;
   if (long) body += `<p class="notice" role="alert">Use up to ${SEARCH_MAX_LENGTH} characters.</p>`;
   if (location) {
     body += `<nav class="account-links widen" aria-label="Widen search">
-${location.task ? `<a href="${esc(searchUrl(phrase, { project: location.project }))}">Search this project</a>` : ""}
-<a href="${esc(searchUrl(phrase))}">Search all projects</a></nav>`;
+${location.task ? `<a href="${esc(searchUrl(phrase, { project: location.project }, type))}">Search this project</a>` : ""}
+<a href="${esc(searchUrl(phrase, undefined, type))}">Search all projects</a></nav>`;
   }
   if (results) {
     body += results.hits.length
       ? `<ul class="list">${results.hits.map((hit) => searchItem(hit, query)).join("")}</ul>`
-      : `<p class="empty">No matches${number > 1 ? " on this page" : ""}. Try a shorter phrase or check the reference.</p>`;
+      : `<p class="empty">No matches${number > 1 ? " on this page" : ""}. Try a shorter phrase or a different category.</p>`;
     if (number > 1 || results.hasMore) {
-      const link = (n: number, label: string) => `<a href="${esc(searchUrl(query, location, n))}">${label}</a>`;
+      const link = (n: number, label: string) => `<a href="${esc(searchUrl(query, location, type, n))}">${label}</a>`;
       body += `<nav class="pages" aria-label="Search results">${number > 1 ? link(number - 1, "Previous") : ""}<span>Page ${number}</span>${results.hasMore ? link(number + 1, "Next") : ""}</nav>`;
     }
   }
   // HTML cannot represent an embedded zero. Substitute only after highlighting.
-  return page(title, body.replaceAll("\0", "\uFFFD"), user);
+  return page(title, body.replaceAll("\0", "\uFFFD"), user, { styles: FILTER_STYLE });
 }
 
 export function projectPage(user: SiteUser, project: ProjectOverview, brains: BrainListing[]): string {

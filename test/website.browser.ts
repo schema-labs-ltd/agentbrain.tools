@@ -813,6 +813,52 @@ test("keeps unbroken project, task and document names inside the page", async ({
   await checkPage(page);
 });
 
+test.describe("Search categories without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("switches between image and request matches from the keyboard", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const { reference } = (await call("create_brain", { project: "Fieldwork", title: "Early spring" })).body;
+    const task = base + "/brains/" + reference.slice("agentBrain:".length).replace(".", "/");
+    const phrase = "river + ford";
+    const { image } = (await call("upload_image", {
+      reference, title: "Bankside view", description: "The " + phrase + " at first light.",
+      data_base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    })).body;
+    const { request } = (await call("create_request", { reference, to: "Survey team", title: "Check the width" })).body;
+    const result = "We measured the " + phrase + " again in April.";
+    await call("update_request", { reference, request_id: request.id, base_revision: 1, status: "done", result });
+    await page.goto(task);
+    await signIn(page);
+    await page.getByRole("link", { name: "Search this task" }).press("Enter");
+    const nav = page.getByRole("navigation", { name: "Search category" });
+    await nav.getByRole("link", { name: "Images" }).press("Enter");
+    const field = page.getByRole("searchbox", { name: "Search images" });
+    await field.fill(phrase);
+    await field.press("Enter");
+    await expect(page.getByRole("listitem")).toHaveCount(1);
+    await expect(page.locator("mark")).toHaveText(phrase);
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("image-search.png"), fullPage: true });
+    await page.getByRole("link", { name: /Bankside view Image/ }).press("Enter");
+    await expect(page).toHaveURL(task + "/images/" + image.id);
+    await page.goBack();
+    await nav.getByRole("link", { name: "Agent requests" }).press("Enter");
+    const requests = page.getByRole("searchbox", { name: "Search agent requests" });
+    await expect(requests).toHaveValue(phrase);
+    await page.getByRole("link", { name: "Search all projects" }).press("Enter");
+    await expect(requests).toHaveValue(phrase);
+    await expect(nav.getByRole("link", { name: "Agent requests" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("listitem")).toContainText("Survey team");
+    await expect(page.locator("mark")).toHaveText(phrase);
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("request-search.png"), fullPage: true });
+    await page.getByRole("link", { name: /Check the width Request/ }).press("Enter");
+    await expect(page).toHaveURL(task + "#request-" + request.id);
+    await expect(page.locator("#request-" + request.id)).toContainText(result);
+  });
+});
+
 test("search within one task or project, refine and widen with the keyboard", async ({ page, site }, info) => {
   const project = "Tides & currents";
   const phrase = "drift + tide";

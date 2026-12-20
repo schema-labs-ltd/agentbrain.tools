@@ -3,7 +3,7 @@ import { API_KEY_CLIENT_PREFIX, keyAccess } from "./apikeys.js";
 import { BrainError } from "./errors.js";
 import { formatReference, newDocumentId, newOpaqueId, parseReference, type ParsedReference } from "./ids.js";
 import { detectImage, extensionFor, IMAGE_TYPES } from "./images.js";
-import { searchLive, type SearchResults } from "./search.js";
+import { searchLive, type SearchResults, type SearchType } from "./search.js";
 import { one, toBytes, type Sql, type SqlValue } from "./sql.js";
 
 /** Errors for references and project tokens that exist but belong to another account. */
@@ -1325,8 +1325,9 @@ export class BrainStore {
 
   // ---------------------------------------------------------------- website (read-only)
 
-  search(userId: string, query: string, page: number, location?: SearchLocation): SearchResults {
+  search(userId: string, query: string, page: number, location?: SearchLocation, type: SearchType = "work"): SearchResults {
     return searchLive(this.sql, userId, query, page, {
+      type,
       includeProjects: !location,
       projectId: location?.project.token,
       brainId: location?.task ? this.requireReference(location.task.reference).brainId : undefined,
