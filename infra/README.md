@@ -31,7 +31,9 @@ The domain is registered with Cloudflare Registrar, which requires Cloudflare na
 
 ## Deploys
 
-A push to `main` runs **Deploy**. It first runs the whole **CI** workflow (tests, build, the Docker image with its smoke test, and Terraform checks). Only if that passes does it run `terraform apply`, build and push the image tagged with the commit SHA, then `agentbrain-deploy <image>` on the instance through SSM, which waits for `/healthz`. Then it smoke-tests production if the `SMOKE_API_KEY` secret is set (see [Checking a deployment](../docs/self-hosting.md#checking-a-deployment)). To redeploy without a change, run the workflow by hand.
+A push to `main` runs **Deploy**. It first runs the whole **CI** workflow (tests, build, the Docker image with its smoke test, and Terraform checks). Only if that passes does it run `terraform apply`, build and push the image tagged with the commit SHA, then `agentbrain-deploy <image>` on the instance through SSM, which waits for `/healthz`.
+
+The runner then checks the public HTTPS endpoints anonymously. If `SMOKE_API_KEY` is set, a separate smoke test exercises writes (see [Checking a deployment](../docs/self-hosting.md#checking-a-deployment)). A failed public check marks the run as failed after rollout. It does not roll back the image. To redeploy without a change, run the workflow by hand.
 
 On a PR, CI plans production and **fails if the plan deletes or replaces any resource**. For example, editing `templates/user-data.sh.tftpl` replaces the instance, because `user_data_replace_on_change` is set. When the replacement is intended, add the `infra-replace-ok` label to the PR; CI runs again and passes, still listing what will be replaced.
 

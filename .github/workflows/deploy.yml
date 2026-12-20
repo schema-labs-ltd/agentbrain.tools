@@ -3,7 +3,8 @@ name: Deploy
 # Every push to main first runs the whole CI workflow (tests, build, the Docker
 # image with a smoke test, Terraform checks). Only if it passes does it apply
 # infra/production, build the image, push it to ECR and deploy it to the
-# instance through SSM, then smoke-test production when SMOKE_API_KEY is set.
+# instance through SSM, then check the public endpoints. A separate write
+# test runs when SMOKE_API_KEY is set.
 # Runs one at a time.
 on:
   push:
@@ -101,22 +102,28 @@ jobs:
   smoke:
     needs: deploy
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
+      - name: Check the public service without credentials
+        env:
+          AGENTBRAIN_URL: https://agentbrain.tools
+        run: npm run canary
       # Opt-in: add an Agent Brain API key (read and write, ideally limited to
       # the "Agent Brain smoke test" project) as the SMOKE_API_KEY secret. The
       # run reuses one brain in that project and empties it again.
-      - name: Smoke test production
+      - name: Smoke test production with an API key when configured
         env:
           AGENTBRAIN_URL: https://agentbrain.tools
           AGENTBRAIN_API_KEY: ${{ secrets.SMOKE_API_KEY }}
         run: |
           if [ -z "$AGENTBRAIN_API_KEY" ]; then
-            echo "SMOKE_API_KEY is not set, so production is not smoke-tested." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "Anonymous checks passed. SMOKE_API_KEY is not set, so the authenticated smoke test was skipped." | tee -a "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           npm ci
