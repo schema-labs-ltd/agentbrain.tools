@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "project-task-filters",
+    type: "new",
+    title: "Show active or closed tasks in a project",
+    text: "Choose Active or Closed under Tasks to narrow the list. Large projects now open 20 tasks at a time. The end of each closed task’s reference helps you tell entries apart.",
+  },
+  {
+    date: "2026-12-20",
     id: "task-list-pages",
     type: "improved",
     title: "Browse a large project a few tasks at a time",

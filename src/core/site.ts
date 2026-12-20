@@ -8,7 +8,7 @@ import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisio
 import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
 import { NEWS_FEED } from "./rss.js";
 import { PROJECT_SCOPES, SCOPES, type ConnectionList } from "./oauth.js";
-import { ACTIVE_REQUEST_STATUSES, REQUEST_LIMITS, REQUEST_STATUSES, type AgentRequestList, type AgentRequestQuery, type RequestStatus } from "./store.js";
+import { ACTIVE_REQUEST_STATUSES, PROJECT_PAGE_SIZE, type ProjectQuery, REQUEST_LIMITS, REQUEST_STATUSES, type AgentRequestList, type AgentRequestQuery, type RequestStatus } from "./store.js";
 import type { AccountActivity, ActivityHistory, ActivityItem, ActivityQuery, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo, SearchLocation } from "./store.js";
 
 /** HTML for the read-only website. No JavaScript: everything is server-rendered. */
@@ -505,7 +505,28 @@ ${location.task ? `<a href="${esc(searchUrl(phrase, { project: location.project 
   return page(title, body.replaceAll("\0", "\uFFFD"), user, { styles: FILTER_STYLE });
 }
 
-export function projectPage(user: SiteUser, project: ProjectOverview, brains: BrainListing[]): string {
+export function projectPage(user: SiteUser, project: ProjectOverview, brains: BrainListing[], query: ProjectQuery): string {
+  const { status, page: number } = query;
+  const path = "/projects/" + project.token;
+  const href = (filter: ProjectQuery["status"], n = 1) => {
+    const params = new URLSearchParams();
+    if (filter !== "all") params.set("status", filter);
+    if (n > 1) params.set("page", String(n));
+    return esc(params.size ? path + "?" + params : path);
+  };
+  const tabs = (["all", "active", "closed"] as const).map(filter =>
+    `<a href="${href(filter)}"${filter === status ? ' aria-current="page"' : ""}>${{ all: "All", active: "Active", closed: "Closed" }[filter]}</a>`
+  ).join("");
+  const total = status === "active" ? project.activeBrains : status === "closed" ? project.closedBrains : project.activeBrains + project.closedBrains;
+  const start = (number - 1) * PROJECT_PAGE_SIZE + 1;
+  const end = start + brains.length - 1;
+  const range = start === end ? String(start) : `${start}–${end}`;
+  const pages = brains.length && total > PROJECT_PAGE_SIZE ? `<nav class="pages" aria-label="Task pages">
+<span>${range} of ${total}</span>
+${number > 1 ? `<a rel="prev" href="${href(status, number - 1)}">Previous</a>` : ""}
+${end < total ? `<a rel="next" href="${href(status, number + 1)}">Next</a>` : ""}</nav>` : "";
+  const empty = number > 1 ? `No tasks on this page. <a href="${href(status)}">First page</a>`
+    : status === "all" ? "This project has no tasks yet." : `No ${status} tasks in this project.`;
   const items = brains.length
     ? `<ul class="list">${brains
         .map((b) => {
@@ -513,20 +534,28 @@ export function projectPage(user: SiteUser, project: ProjectOverview, brains: Br
           const meta = active
             ? `<span>${plural(b.documents, "document")}</span><span>${size(b.bytes)}</span><span>Updated ${when(b.updatedAt)}</span>`
             : `<span>Closed ${b.closedAt ? when(b.closedAt) : ""}</span>`;
-          const inner = `<div class="name">${esc(brainTitle(b))} <span class="pill${active ? " active" : ""}">${active ? "active" : "closed"}</span></div>${
+          const label = active ? brainTitle(b) : "Task · " + b.reference.slice(-8);
+          const inner = `<div class="name"><bdi>${esc(label)}</bdi> <span class="pill${active ? " active" : ""}">${active ? "active" : "closed"}</span></div>${
             b.description ? `<div class="desc">${esc(b.description)}</div>` : ""
           }<div class="meta">${meta}</div>`;
           return `<li class="item"><a href="${esc(brainPath(b.reference))}">${inner}</a></li>`;
         })
         .join("")}</ul>`
-    : `<p class="empty">This project has no tasks yet.</p>`;
+    : `<p class="empty">${empty}</p>`;
   return page(
     project.name,
     `${crumbs([{ href: "/", label: "Projects" }, { label: project.name }])}<h1>${esc(project.name)}</h1>
 <div class="meta"><span>${plural(project.activeBrains, "active task")}</span>${project.closedBrains ? `<span>${project.closedBrains} closed</span>` : ""}<span>Created ${when(project.createdAt)}</span></div>
 ${searchForm("", { project })}
-<h2 class="section">Tasks</h2>${items}`,
+<h2 class="section">Tasks</h2>
+<nav class="filters" aria-label="Task status">${tabs}</nav>
+${pages}${items}${pages}`,
     user,
+    { styles: FILTER_STYLE + `
+.filters { margin-bottom:16px; }
+.pages { margin:10px 0; gap:6px 16px; }
+.pages span { margin-inline-end:auto; color:var(--muted); font-size:14px; }
+.pages a { display:inline-flex; align-items:center; min-height:40px; }` },
   );
 }
 

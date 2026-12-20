@@ -348,8 +348,15 @@ export function registerWebsite(
   app.get(
     "/projects/:token",
     signedIn((c, user) => {
-      const { project, brains } = store.projectWithBrains(user.userId, c.req.param("token")!);
-      return html(projectPage(user, project, brains));
+      const params = new URL(c.req.url).searchParams;
+      const status = params.get("status") ?? "all";
+      const page = params.has("page") ? positiveInteger(params.getAll("page")) : 1;
+      if (params.getAll("status").length > 1 || (status !== "all" && status !== "active" && status !== "closed") ||
+          !page || page > 1_000_000) {
+        return html(messagePage("Invalid task list", "Open the project again to choose a task status and page.", user), 400);
+      }
+      const { project, brains } = store.projectWithBrains(user.userId, c.req.param("token")!, { status, page });
+      return html(projectPage(user, project, brains, { status, page }));
     }),
   );
 

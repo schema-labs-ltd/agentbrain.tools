@@ -17,6 +17,51 @@ const notes = [
   "[Unsafe link](javascript:void) [Data link](data:text/plain,hello) ![Remote image](http://example.invalid/sample.png)",
 ].join("\n\n");
 
+test.describe("Project tasks without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("filters and pages through a project by keyboard", async ({ page, site }, info) => {
+    const project = "Coastal surveys";
+    const { reference, project: { token } } = (await site.call("create_brain", { project, title: "Old survey" })).body;
+    await site.call("close_brain", { reference, export: false });
+    for (let n = 1; n <= 21; n++) {
+      await site.call("create_brain", { project, title: "Survey station " + n, description: "Compare wind and tide observations." });
+    }
+    const url = site.base + "/projects/" + token;
+    await page.goto(url + "?status=active&page=2");
+    await signIn(page);
+    const tabs = page.getByRole("navigation", { name: "Task status" });
+    const pages = page.getByRole("navigation", { name: "Task pages" });
+    const items = page.locator(".list .item");
+    await expect(page).toHaveURL(url + "?status=active&page=2");
+    await expect(tabs.getByRole("link", { name: "Active" })).toHaveAttribute("aria-current", "page");
+    await expect(items).toHaveCount(1);
+    await expect(items.first()).toContainText("Survey station");
+    await checkPage(page);
+    await pages.first().getByRole("link", { name: "Previous" }).press("Enter");
+    await expect(page).toHaveURL(url + "?status=active");
+    await expect(items).toHaveCount(20);
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("project-tasks.png") });
+    await pages.last().getByRole("link", { name: "Next" }).press("Enter");
+    await expect(page).toHaveURL(url + "?status=active&page=2");
+    await tabs.getByRole("link", { name: "Closed" }).press("Enter");
+    await expect(page).toHaveURL(url + "?status=closed");
+    await expect(items).toHaveCount(1);
+    await expect(items.first()).toContainText(reference.slice(-8));
+    await expect(pages).toHaveCount(0);
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("closed-tasks.png") });
+    await items.getByRole("link").press("Enter");
+    await expect(page.getByText(/This task was closed/)).toBeVisible();
+    await page.goBack();
+    await tabs.getByRole("link", { name: "All" }).press("Enter");
+    await expect(page).toHaveURL(url);
+    await expect(pages.first()).toContainText("1–20 of 22");
+    await expect(page.getByRole("searchbox")).toHaveAccessibleName("Search this project");
+  });
+});
+
 test.describe("Document navigation without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 

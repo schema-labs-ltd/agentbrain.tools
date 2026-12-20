@@ -1470,29 +1470,37 @@ export class BrainStore {
     return { token: project.id, name: project.name, createdAt: iso(project.created_at) };
   }
 
-  /** One project and all its brains, active and closed. */
-  projectWithBrains(userId: string, token: string): { project: ProjectOverview; brains: BrainListing[] } {
+  /** Project totals and a page of task details, active first and newest within each status. */
+  projectWithBrains(
+    userId: string, token: string, query: ProjectQuery = { status: "all", page: 1 },
+  ): { project: ProjectOverview; brains: BrainListing[] } {
     const project = this.describeProject(userId, token);
+    const totals = one<{ active: number; total: number; last: number | null }>(this.sql,
+      `SELECT COUNT(*) FILTER (WHERE status = 'active') AS active, COUNT(*) AS total, MAX(updated_at) AS last
+       FROM brains WHERE user_id = ? AND project_id = ?`, userId, project.token)!;
+    const offset = (query.page - 1) * PROJECT_PAGE_SIZE;
+    // Most default pages are entirely active. Use the ordered active index
+    // for those too, without dropping closed tasks on a mixed page.
+    const status = query.status === "all" && offset + PROJECT_PAGE_SIZE <= totals.active ? "active" : query.status;
+    // Select the page before joining documents. Off-page tasks need neither
+    // description text nor a scan of their documents to calculate sizes.
     const rows = this.sql.all<BrainRow & { docs: number; bytes: number }>(
-      `SELECT b.*, ? AS project_name, COUNT(d.id) AS docs, COALESCE(SUM(d.bytes), 0) AS bytes
-       FROM brains b LEFT JOIN documents d ON d.brain_id = b.id AND d.deleted = 0
-       WHERE b.user_id = ? AND b.project_id = ?
+      `WITH selected AS MATERIALIZED (
+         SELECT rowid AS pos FROM brains WHERE user_id = ? AND project_id = ?
+           ${status === "all" ? "" : "AND status = ?"}
+         ORDER BY status, updated_at DESC, rowid LIMIT ? OFFSET ?
+       )
+       SELECT b.*, ? AS project_name, COUNT(d.id) AS docs, COALESCE(SUM(d.bytes), 0) AS bytes
+       FROM selected JOIN brains b ON b.rowid = selected.pos
+       LEFT JOIN documents d ON d.brain_id = b.id AND d.deleted = 0
        GROUP BY b.rowid
-       ORDER BY CASE b.status WHEN 'active' THEN 0 ELSE 1 END, b.updated_at DESC`,
-      project.name,
-      userId,
-      project.token,
+       ORDER BY b.status, b.updated_at DESC, b.rowid`,
+      userId, project.token, ...(status === "all" ? [] : [status]), PROJECT_PAGE_SIZE, offset, project.name,
     );
-    let activeBrains = 0;
-    let last: number | undefined;
-    for (const row of rows) {
-      if (row.status === "active") activeBrains++;
-      if (last === undefined || row.updated_at > last) last = row.updated_at;
-    }
     return {
       project: {
-        ...project, activeBrains, closedBrains: rows.length - activeBrains,
-        lastActivityAt: last === undefined ? project.createdAt : iso(last),
+        ...project, activeBrains: totals.active, closedBrains: totals.total - totals.active,
+        lastActivityAt: totals.last === null ? project.createdAt : iso(totals.last),
       },
       brains: rows.map((r) => ({ ...this.summary(r), closedAt: r.closed_at ? iso(r.closed_at) : null, documents: r.docs, bytes: r.bytes })),
     };
@@ -2074,6 +2082,12 @@ export class BrainStore {
 export interface SearchLocation {
   project: BrainSummary["project"];
   task?: Pick<BrainSummary, "reference" | "title">;
+}
+
+export const PROJECT_PAGE_SIZE = 20;
+export interface ProjectQuery {
+  status: "all" | BrainSummary["status"];
+  page: number;
 }
 
 export interface ProjectOverview {
