@@ -48,19 +48,21 @@ CI runs this check against the Docker image. Deploy runs it against https://agen
 
 `scripts/smoke.ts` runs two MCP clients against a deployment: they share a brain, force and resolve an edit conflict, and pass images between them. It has two modes:
 
-- **Password** (instances without Clerk): signs two OAuth clients in as the owner and closes the brain with an export, so nothing is left behind. CI runs this against the Docker image on every PR.
+- **Password** works on instances without Clerk. Use a disposable server. Each run registers two OAuth clients, creates a unique test project, closes the brain with an export and revokes the tokens. Client registrations, closed records and the empty project remain. CI runs this against the Docker image on every PR.
 
   ```sh
-  AGENTBRAIN_URL=https://brain.example.com OWNER_EMAIL=... OWNER_PASSWORD=... npm run smoke
+  AGENTBRAIN_URL=http://localhost:8787 OWNER_EMAIL=... OWNER_PASSWORD=... npm run smoke
   ```
 
-- **API key** (works with Clerk sign-in): both clients use one [API key](api-keys.md). Keys cannot close brains, so the run reuses one brain titled "Smoke test (API key)" in the "Agent Brain smoke test" project and deletes everything it added. Create a read-and-write key, limited to that project once it exists.
+- **API key** works with Clerk sign-in. Both clients use one read-and-write [API key](api-keys.md). Keys cannot close brains, so the run creates or reuses a brain titled "Smoke test (API key)" in the "Agent Brain smoke test" project. Limit the key to that project once it exists. The supplied key stays active.
 
   ```sh
   AGENTBRAIN_URL=https://brain.example.com AGENTBRAIN_API_KEY=abk_... npm run smoke
   ```
 
-On agentbrain.tools, Deploy also runs the API key mode when the repository has a `SMOKE_API_KEY` secret. Use a dedicated project for this test.
+Use a dedicated project and run one check at a time. The test stops before writing if several brains match or the matching brain has documents, images or pending requests. Cleanup deletes only the documents and images that this run created, at the revisions it wrote. If a run stops abruptly or another agent edits a test record, inspect the brain before retrying. A subsequent run never clears it for you.
+
+On agentbrain.tools, Deploy runs the API key mode only when the repository has a `SMOKE_API_KEY` secret.
 
 ## Connecting agents
 

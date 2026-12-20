@@ -1,166 +1,151 @@
 /**
- * End-to-end smoke test against a running deployment.
- *
- *   AGENTBRAIN_URL=http://localhost:8787 OWNER_EMAIL=... OWNER_PASSWORD=... npx tsx scripts/smoke.ts
- *   AGENTBRAIN_URL=https://agentbrain.tools AGENTBRAIN_API_KEY=abk_... npx tsx scripts/smoke.ts
- *
- * Password mode (no Clerk): registers two OAuth clients, signs both in as the
- * owner, shares a brain between them, forces an edit conflict, recovers from
- * it, then closes the brain with an export so nothing is left behind.
- *
- * API key mode (works with Clerk sign-in, used against production): two MCP
- * clients share one key. Keys cannot close brains, so the run reuses a single
- * brain in the "Agent Brain smoke test" project and deletes every document and
- * image it made, leaving that one empty brain behind.
+ * End-to-end writes against an isolated server, or a dedicated API key project.
+ * See docs/self-hosting.md for credentials, cleanup and the read-only canary.
  */
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { sha256Base64Url } from "../src/core/crypto.js";
-import { newSecret } from "../src/core/ids.js";
+import { pathToFileURL } from "node:url";
+import { newOpaqueId } from "../src/core/ids.js";
+import { connect, liveTarget, temporarySignIn, withCleanup, type Defer, type Owner, type Target } from "./test-client.js";
 
-const base = (process.env.AGENTBRAIN_URL ?? "http://localhost:8787").replace(/\/+$/, "");
-const apiKey = process.env.AGENTBRAIN_API_KEY;
-const email = process.env.OWNER_EMAIL!;
-const password = process.env.OWNER_PASSWORD!;
-if (!apiKey && !(email && password)) throw new Error("Set AGENTBRAIN_API_KEY, or OWNER_EMAIL and OWNER_PASSWORD.");
 const PROJECT = "Agent Brain smoke test";
 const KEY_BRAIN_TITLE = "Smoke test (API key)";
-const redirect = "http://127.0.0.1:53682/callback";
+const MERGED_TEXT = "# Findings\n- from A\n- from B\n";
+type Call = Awaited<ReturnType<typeof connect>>["call"];
+type Credentials = Owner | { apiKey: string };
 
-function check(condition: unknown, message: string): asserts condition {
-  if (!condition) throw new Error(`FAILED: ${message}`);
-  console.log(`ok - ${message}`);
+async function required(call: Call, tool: string, args: Record<string, unknown>) {
+  const result = await call(tool, args);
+  if (result.isError) throw new Error(`${tool} failed: ${result.body.error?.code ?? "unexpected response"}`);
+  return result.body;
 }
 
-async function signIn(name: string): Promise<string> {
-  const reg = await fetch(`${base}/register`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ client_name: name, redirect_uris: [redirect], token_endpoint_auth_method: "none" }),
-  });
-  const client = (await reg.json()) as { client_id: string };
-  const verifier = newSecret();
-  const url = new URL(`${base}/authorize`);
-  url.search = new URLSearchParams({
-    response_type: "code",
-    client_id: client.client_id,
-    redirect_uri: redirect,
-    code_challenge: await sha256Base64Url(verifier),
-    code_challenge_method: "S256",
-    state: "smoke",
-    resource: `${base}/mcp`,
-  }).toString();
-  const html = await (await fetch(url)).text();
-  const requestId = /name="request_id" value="([^"]+)"/.exec(html)?.[1];
-  check(requestId, `${name}: consent page shown`);
-  const consent = await fetch(`${base}/authorize`, {
-    method: "POST",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ request_id: requestId, email, password, decision: "allow" }).toString(),
-    redirect: "manual",
-  });
-  const code = new URL(consent.headers.get("location") ?? "http://x/").searchParams.get("code");
-  check(code, `${name}: signed in and received an authorization code`);
-  const tokens = (await (
-    await fetch(`${base}/token`, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: redirect, client_id: client.client_id, resource: `${base}/mcp` }).toString(),
-    })
-  ).json()) as { access_token: string };
-  check(tokens.access_token, `${name}: exchanged code for tokens`);
-  return tokens.access_token;
+async function ensureEmpty(call: Call, reference: string) {
+  const index = await required(call, "read_index", { reference });
+  if (index.documents.length || index.images.length || index.requests.length) {
+    throw new Error("Smoke test brain is not empty. Inspect it before retrying. Existing records will not be cleared.");
+  }
 }
 
-async function agent(name: string) {
-  const token = apiKey ?? (await signIn(name));
-  const client = new Client({ name, version: "smoke" });
-  await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${token}` } } }));
-  return async (tool: string, args: Record<string, unknown>) => {
-    const r = (await client.callTool({ name: tool, arguments: args })) as { isError?: boolean; content: { text: string }[] };
-    return { isError: !!r.isError, body: JSON.parse(r.content[0]!.text) };
-  };
-}
-
-const unauth = await fetch(`${base}/mcp`, { method: "POST", body: "{}" });
-check(unauth.status === 401 && unauth.headers.get("www-authenticate")?.includes("resource_metadata"), "unauthenticated MCP request is challenged");
-
-const a = await agent("Smoke agent A");
-const b = await agent("Smoke agent B");
-type Call = Awaited<ReturnType<typeof agent>>;
-
-/** API key mode: find the one reusable brain (or create it) and empty it. */
 async function reusableBrain(call: Call): Promise<string> {
   const listed = await call("list_brains", { project: PROJECT });
-  const existing = listed.isError ? undefined : (listed.body.brains as { reference: string; title: string | null }[]).find((b) => b.title === KEY_BRAIN_TITLE);
-  const ref = existing?.reference ?? (await call("create_brain", { project: PROJECT, title: KEY_BRAIN_TITLE })).body.reference;
-  check(typeof ref === "string", `agent A uses ${ref}`);
-  await empty(call, ref);
-  return ref;
+  if (listed.isError && listed.body.error?.code !== "not_found") throw new Error("Cannot list the smoke test project.");
+  const matches = listed.isError ? [] : listed.body.brains.filter((b: { title: string | null }) => b.title === KEY_BRAIN_TITLE);
+  if (matches.length > 1) throw new Error("Multiple smoke test brains share the same title.");
+  const brain = matches[0] ?? await required(call, "create_brain", { project: PROJECT, title: KEY_BRAIN_TITLE });
+  await ensureEmpty(call, brain.reference);
+  return brain.reference;
 }
 
-async function empty(call: Call, ref: string) {
-  const index = (await call("read_index", { reference: ref })).body as { documents: { id: string; revision: number }[]; images?: { id: string; revision: number }[] };
-  for (const img of index.images ?? []) await call("delete_image", { reference: ref, image_id: img.id, base_revision: img.revision });
-  for (const doc of index.documents) await call("delete_document", { reference: ref, document_id: doc.id, base_revision: doc.revision });
+async function agent(target: Target, credentials: Credentials, name: string, defer: Defer) {
+  const token = "apiKey" in credentials ? credentials.apiKey : (await temporarySignIn(target, name, credentials, defer)).access_token;
+  const agent = await connect(target, token, name);
+  defer(() => agent.client.close());
+  return agent.call;
 }
 
-let ref: string;
-if (apiKey) {
-  ref = await reusableBrain(a);
-} else {
-  const brain = await a("create_brain", { project: PROJECT, title: "Smoke test" });
-  check(!brain.isError, `agent A created ${brain.body.reference}`);
-  ref = brain.body.reference;
-}
-const doc = await a("create_document", { reference: ref, title: "Findings", markdown: "# Findings\n" });
-const id = doc.body.document.id;
-const index = await b("read_index", { reference: ref });
-check(index.body.documents[0]?.id === id, "agent B reads the index through the reference");
-await a("replace_document", { reference: ref, document_id: id, base_revision: 1, markdown: "# Findings\n- from A\n" });
-const stale = await b("replace_document", { reference: ref, document_id: id, base_revision: 1, markdown: "# Findings\n- from B\n" });
-check(stale.isError && stale.body.error.code === "conflict", "agent B's stale write is rejected");
-const merged = await b("patch_document", { reference: ref, document_id: id, base_revision: 2, edits: [{ find: "- from A\n", replace: "- from A\n- from B\n" }] });
-check(!merged.isError, "agent B reapplies its change on the latest revision");
-const read = await a("read_documents", { reference: ref, document_ids: [id] });
-check(read.body.documents[0].markdown === "# Findings\n- from A\n- from B\n", "both contributions are preserved");
+export async function runSmoke(target: Target, credentials: Credentials, log: (message: string) => void = () => {}) {
+  const { base, fetch } = target;
+  function check(condition: unknown, message: string): asserts condition {
+    if (!condition) throw new Error(`FAILED: ${message}`);
+    log(`ok - ${message}`);
+  }
 
-// Images: a multi-chunk upload through a one-time link, read back by the other agent.
-const picture = new Uint8Array(1_500_000);
-picture.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 1, 0, 0, 0, 0, 200]);
-for (let i = 24; i < picture.length; i++) picture[i] = (i * 31) & 0xff;
-const upload = await a("create_image_upload", { reference: ref, title: "Smoke picture", description: "Synthetic PNG header with filler" });
-const put = await fetch(upload.body.uploadUrl, { method: "PUT", body: picture });
-const uploaded = (await put.json()) as { image: { id: string; width: number; height: number } };
-check(put.status === 201 && uploaded.image.width === 256 && uploaded.image.height === 200, "agent A uploads an image through a one-time link");
-const link = await b("read_image", { reference: ref, image_id: uploaded.image.id, as: "url" });
-const bytes = new Uint8Array(await (await fetch(link.body.downloadUrl)).arrayBuffer());
-check(bytes.length === picture.length && bytes.every((v, i) => v === picture[i]), "agent B downloads the identical image");
-const tiny = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
-const inline = await b("upload_image", { reference: ref, title: "Pixel", data_base64: tiny });
-check(!inline.isError && inline.body.image.mimeType === "image/png", "agent B uploads a small image inline");
-const pub = await fetch(inline.body.image.url);
-check(pub.status === 200 && pub.headers.get("content-type") === "image/png", "the image's public URL works without signing in");
-const listed = await a("read_index", { reference: ref });
-check(listed.body.images?.length === 2, "the index lists both images");
+  const unauth = await fetch(base + "/mcp", { method: "POST", body: "{}" });
+  check(unauth.status === 401 && unauth.headers.get("www-authenticate")?.includes("resource_metadata"), "unauthenticated MCP request is challenged");
 
-if (apiKey) {
-  // The server answers with HTTP 403, which the MCP client raises as an error.
-  const refused = await a("close_brain", { reference: ref, export: true }).then(
-    (r) => (r.isError ? JSON.stringify(r.body) : ""),
-    (e: unknown) => String(e),
-  );
-  check(refused.includes("forbidden") && refused.includes("brain:close"), "an API key cannot close a brain");
-  await empty(a, ref);
-  check((await fetch(inline.body.image.url)).status === 404, "the public URL stops working after the image is deleted");
-  const left = await b("read_index", { reference: ref });
-  check(left.body.documents.length === 0 && (left.body.images ?? []).length === 0, "the reusable brain is left empty");
-} else {
-  const closed = await a("close_brain", { reference: ref, export: true });
-  check(closed.body.export?.documents?.length === 1, "brain closed with an export");
-  check(closed.body.export?.images?.length === 2, "the export lists the images");
-  check((await fetch(inline.body.image.url)).status === 404, "the public URL stops working after close");
-  const gone = await b("read_index", { reference: ref });
-  check(gone.body.error?.code === "brain_closed", "closed brain no longer serves content");
+  await withCleanup(async (defer) => {
+    const a = await agent(target, credentials, "Smoke agent A", defer);
+    const b = await agent(target, credentials, "Smoke agent B", defer);
+    const reusable = "apiKey" in credentials;
+    const project = `${PROJECT} ${process.env.GITHUB_RUN_ID ?? "local"}-${newOpaqueId()}`;
+    const ref: string = reusable ? await reusableBrain(a) : (await required(a, "create_brain", { project, title: "Smoke test" })).reference;
+    check(typeof ref === "string", "agent A has a test brain");
+
+    let publicUrl: string | undefined;
+    let complete = false;
+    defer(async () => {
+      if (reusable) {
+        await ensureEmpty(b, ref);
+        log("ok - the reusable brain is left empty");
+      } else {
+        const closed = await required(a, "close_brain", { reference: ref, export: true });
+        check(closed.export?.reference === ref, "brain closed with an export");
+        if (complete) {
+          check(closed.export.documents.length === 1 && closed.export.documents[0].markdown === MERGED_TEXT, "the export contains both edits");
+          check(closed.export.images.length === 2, "the export lists the images");
+        }
+        const gone = await b("read_index", { reference: ref });
+        check(gone.body.error?.code === "brain_closed", "closed brain no longer serves content");
+      }
+      if (publicUrl) check((await fetch(publicUrl)).status === 404, "the deleted image's public URL stops working");
+    });
+
+    // Only delete IDs returned to this run, at the exact revision this run wrote.
+    // A concurrent edit must produce a cleanup conflict, never a blind deletion.
+    const trackImage = (image: { id: string; revision: number }) => {
+      if (reusable) defer(async () => {
+        await required(a, "delete_image", { reference: ref, image_id: image.id, base_revision: image.revision });
+      });
+    };
+    const { document } = await required(a, "create_document", { reference: ref, title: "Findings", markdown: "# Findings\n" });
+    const id = document.id;
+    let revision = document.revision;
+    if (reusable) defer(async () => {
+      await required(a, "delete_document", { reference: ref, document_id: id, base_revision: revision });
+    });
+    const index = await required(b, "read_index", { reference: ref });
+    check(index.documents[0]?.id === id, "agent B reads the index through the reference");
+    const edit = await required(a, "replace_document", { reference: ref, document_id: id, base_revision: 1, markdown: "# Findings\n- from A\n" });
+    revision = edit.document.revision;
+    const stale = await b("replace_document", { reference: ref, document_id: id, base_revision: 1, markdown: "# Findings\n- from B\n" });
+    check(stale.isError && stale.body.error.code === "conflict", "agent B's stale write is rejected");
+    const merged = await required(b, "patch_document", {
+      reference: ref, document_id: id, base_revision: 2, edits: [{ find: "- from A\n", replace: "- from A\n- from B\n" }],
+    });
+    revision = merged.document.revision;
+    const read = await required(a, "read_documents", { reference: ref, document_ids: [id] });
+    check(revision === 3 && read.documents[0].markdown === MERGED_TEXT, "both contributions are preserved");
+
+    // Images: a multi-chunk upload through a one-time link, read back by the other agent.
+    const picture = new Uint8Array(1_500_000);
+    picture.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 1, 0, 0, 0, 0, 200]);
+    for (let i = 24; i < picture.length; i++) picture[i] = (i * 31 + (i >>> 20)) & 0xff;
+    const upload = await required(a, "create_image_upload", { reference: ref, title: "Smoke picture", description: "Synthetic PNG header with filler" });
+    const put = await fetch(upload.uploadUrl, { method: "PUT", body: picture });
+    if (put.status !== 201) throw new Error(`Upload failed: HTTP ${put.status}`);
+    const uploaded = (await put.json()) as { image: { id: string; revision: number; width: number; height: number } };
+    trackImage(uploaded.image);
+    check(uploaded.image.width === 256 && uploaded.image.height === 200, "agent A uploads an image through a one-time link");
+    const link = await required(b, "read_image", { reference: ref, image_id: uploaded.image.id, as: "url" });
+    const download = await fetch(link.downloadUrl);
+    check(download.ok && Buffer.from(await download.arrayBuffer()).equals(picture), "agent B downloads the identical image");
+    const tiny = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const inline = await required(b, "upload_image", { reference: ref, title: "Pixel", data_base64: tiny });
+    trackImage(inline.image);
+    check(inline.image.mimeType === "image/png", "agent B uploads a small image inline");
+    publicUrl = inline.image.url;
+    const pub = await fetch(inline.image.url);
+    check(pub.status === 200 && pub.headers.get("content-type") === "image/png", "the image's public URL works without signing in");
+    const listed = await required(a, "read_index", { reference: ref });
+    check(listed.images.length === 2, "the index lists both images");
+
+    if (reusable) {
+      // The scope check precedes lookup. Never aim a destructive probe at an existing brain.
+      const unused = `agentBrain:${newOpaqueId()}.${newOpaqueId()}`;
+      const refused = await a("close_brain", { reference: unused, export: true }).then(
+        (r) => (r.isError ? JSON.stringify(r.body) : ""),
+        (e: unknown) => String(e),
+      );
+      check(refused.includes("forbidden") && refused.includes("brain:close"), "an API key cannot close a brain");
+    }
+    complete = true;
+  });
 }
-console.log("Smoke test passed.");
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { AGENTBRAIN_URL, AGENTBRAIN_API_KEY: apiKey, OWNER_EMAIL: email, OWNER_PASSWORD: password } = process.env;
+  const base = (AGENTBRAIN_URL ?? "http://localhost:8787").replace(/\/+$/, "");
+  const credentials = apiKey ? { apiKey } : email && password ? { email, password } : undefined;
+  if (!credentials) throw new Error("Set AGENTBRAIN_API_KEY, or OWNER_EMAIL and OWNER_PASSWORD.");
+  await runSmoke(liveTarget(base), credentials, console.log);
+  console.log("Smoke test passed.");
+}
