@@ -71,6 +71,30 @@ export async function checkOAuthScenarios(server: Target, owner: Owner) {
       return grant;
     }
 
+    // Submit the corrected form twice as two overlapping requests to the shipped handler.
+    const retry = await authorize(server, client_id, { ...owner, password: "mistyped", scope: "brain:read" });
+    assert.equal(retry.res.status, 401);
+    await retry.res.body?.cancel();
+    const submit = () => fetch(base + "/authorize", {
+      method: "POST", redirect: "manual",
+      body: new URLSearchParams({ ...owner, decision: "allow", request_id: retry.requestId }),
+    });
+    const decisions = await Promise.all([submit(), submit()]);
+    assert.deepEqual(decisions.map((r) => r.status).sort(), [302, 400], "One form must produce one decision.");
+    const stale = decisions.find((r) => r.status === 400)!;
+    assert(!stale.headers.has("location"));
+    assert((await stale.text()).includes("Start again from your agent"));
+    const location = decisions.find((r) => r.status === 302)!.headers.get("location");
+    assert(location && location.startsWith(retry.redirect + "?"));
+    const params = new URL(location).searchParams;
+    const code = params.get("code");
+    assert(code && params.get("state") === "xyz");
+    const corrected = await exchange({
+      grant_type: "authorization_code", client_id, code, code_verifier: retry.verifier,
+      redirect_uri: retry.redirect, resource: base + "/mcp",
+    });
+    await checkAccess(server, corrected.access_token, 200, "Accepted decision after a repeated submit");
+
     const mismatch = await codeRequest();
     await exchange({ ...mismatch, code_verifier: "z".repeat(43) }, "invalid_grant");
     await exchange(mismatch, "invalid_grant");

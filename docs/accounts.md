@@ -16,6 +16,8 @@ Without Clerk settings, an instance has a single owner who signs in with `OWNER_
 
 You can review permissions and end a single sign-in from [Connected agents](website.md#connected-agents) on the website. Disconnecting ends that grant and its renewals, even if a client refreshed since you opened the page. A newer, independent sign-in stays connected.
 
+Each consent form accepts one decision. If you press **Allow** twice, only one response can return a code to the agent. If you deny access while sign-in is being checked, the pending check cannot grant access afterwards. The **Request expired** page also appears if the form was already answered. Check whether your agent connected before starting a new sign-in.
+
 An agent receives an access token and a refresh token together. The server saves both in one database transaction. A sign-in code is single-use, even if the exchange fails. Start a new sign-in to get another code.
 
 Refreshing rotates the refresh token. The server saves both replacements and retires the previous refresh token in one transaction. If the database rejects a write, the transaction rolls back and the old refresh token remains usable. If the client lost the response, the transaction may already have committed. In that case sign in again.

@@ -208,12 +208,18 @@ export function createApp(opts: AppOptions): Hono {
     const form = await c.req.parseBody();
     const requestId = String(form.request_id ?? "");
     const request = oauth.getPendingRequest(requestId);
-    if (!request) return html(errorPage("Request expired", "This sign-in request has expired. Start again from your agent."), 400);
+    const expired = () => html(errorPage("Request expired", "This sign-in request has expired or was already answered. Start again from your agent."), 400);
+    if (!request) return expired();
     if (form.decision !== "allow") {
-      oauth.consumeRequest(request.id);
+      if (!oauth.consumeRequest(request.id)) return expired();
       return redirectWith(request.redirect_uri, { error: "access_denied", error_description: "The user denied access.", state: request.state, iss: base });
     }
     const retry = (status: number, error: string, email?: string) => {
+      const result = oauth.recordFailedAttempt(request.id);
+      if (result === "expired") return expired();
+      if (result === "exhausted") {
+        return html(errorPage("Too many attempts", "Sign-in failed too many times. Start again from your agent."), 429);
+      }
       const client = oauth.getClient(request.client_id);
       return html(
         consentPage({
@@ -228,41 +234,23 @@ export function createApp(opts: AppOptions): Hono {
         status,
       );
     };
+    const approve = async (userId: string) => {
+      const code = await oauth.issueCode(request, userId);
+      if (!code) return expired();
+      return redirectWith(request.redirect_uri, { code, state: request.state, iss: base });
+    };
     if (accounts.clerk) {
       const result = await accounts.signInWithClerk(String(form.clerk_token ?? ""));
-      if (!result.ok) {
-        if (!oauth.recordFailedAttempt(request.id)) {
-          return html(errorPage("Too many attempts", "Sign-in failed too many times. Start again from your agent."), 429);
-        }
-        return retry(result.reason === "unavailable" ? 503 : 401, CLERK_SIGN_IN_ERRORS[result.reason]);
-      }
-      const code = await oauth.issueCode(request, result.userId);
-      return redirectWith(request.redirect_uri, { code, state: request.state, iss: base });
+      if (!result.ok) return retry(result.reason === "unavailable" ? 503 : 401, CLERK_SIGN_IN_ERRORS[result.reason]);
+      return approve(result.userId);
     }
     const email = String(form.email ?? "");
     const password = String(form.password ?? "");
     const user = store.findUserByEmail(email);
     // Always run a hash comparison so response time does not reveal whether the email exists.
     const valid = await verifyPassword(password, user?.password_hash ?? "pbkdf2-sha256$100000$00$00");
-    if (!user || !valid) {
-      const client = oauth.getClient(request.client_id);
-      if (!oauth.recordFailedAttempt(request.id)) {
-        return html(errorPage("Too many attempts", "Sign-in failed too many times. Start again from your agent."), 429);
-      }
-      return html(
-        consentPage({
-          requestId: request.id,
-          clientName: client?.client_name ?? "An unnamed client",
-          redirectHost: new URL(request.redirect_uri).host || request.redirect_uri,
-          scopes: request.scopes.split(" ") as Scope[],
-          error: "That email and password do not match.",
-          email,
-        }),
-        401,
-      );
-    }
-    const code = await oauth.issueCode(request, user.id);
-    return redirectWith(request.redirect_uri, { code, state: request.state, iss: base });
+    if (!user || !valid) return retry(401, "That email and password do not match.", email);
+    return approve(user.id);
   });
 
   // ------------------------------------------------------------------ tokens

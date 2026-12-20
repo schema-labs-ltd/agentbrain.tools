@@ -226,6 +226,55 @@ describe("website sign-in with Clerk", () => {
 });
 
 describe("MCP OAuth with Clerk", () => {
+  it.each(["denied", "expired", "locked", "cancelled during a failed check"])("discards a late result when consent was %s", async (reason) => {
+    const clerk = await fakeClerk();
+    let now = Date.now();
+    const t = clerkInstance(clerk, { now: () => now });
+    clerk.users.set("user_a", { id: "user_a", email: "a@example.com" });
+    const { client_id } = await registerClient(t.fetch, "Consent");
+    const start = () => t.oauth.startAuthorization(new URLSearchParams({
+      response_type: "code", client_id, code_challenge_method: "S256", code_challenge: "x".repeat(43), state: "state",
+    })).request;
+    const first = start();
+    let entered!: () => void;
+    let release!: () => void;
+    const checking = new Promise<void>((resolve) => { entered = resolve; });
+    const resume = new Promise<void>((resolve) => { release = resolve; });
+    const signIn = t.accounts.signInWithClerk.bind(t.accounts);
+    t.accounts.signInWithClerk = async (token) => {
+      const result = await signIn(token);
+      entered();
+      await resume;
+      return result;
+    };
+    const decide = (decision: string, token = "") => t.fetch(BASE + "/authorize", {
+      method: "POST", redirect: "manual", body: new URLSearchParams({ decision, request_id: first.id, clerk_token: token }),
+    });
+    const token = reason.startsWith("cancelled") ? "" : await clerk.token("user_a");
+    const allow = decide("allow", token);
+    await checking;
+    if (reason === "expired") now = first.expires_at;
+    else if (reason === "locked") {
+      for (let i = 0; i < 5; i++) t.oauth.recordFailedAttempt(first.id);
+    } else {
+      const denied = await decide("deny");
+      const location = new URL(denied.headers.get("location")!);
+      expect(location.searchParams.get("error")).toBe("access_denied");
+      expect(location.searchParams.get("state")).toBe(first.state);
+    }
+    const independent = start();
+    release();
+    const late = await allow;
+    expect(late.status).toBe(400);
+    expect(late.headers.has("location")).toBe(false);
+    const body = await late.text();
+    expect(body).toContain("Start again from your agent");
+    if (token) expect(body.includes(token)).toBe(false);
+    expect(t.sql.all("SELECT client_id FROM oauth_codes")).toEqual([]);
+    expect(t.oauth.getPendingRequest(first.id)).toBeUndefined();
+    expect(t.oauth.getPendingRequest(independent.id)).toEqual(independent);
+  });
+
   it("signs in on the consent page with Clerk and keeps every agent to its own account", async () => {
     const clerk = await fakeClerk();
     const t = clerkInstance(clerk);

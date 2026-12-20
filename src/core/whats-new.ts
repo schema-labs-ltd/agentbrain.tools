@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "one-sign-in-decision",
+    type: "fixed",
+    title: "One decision per sign-in form",
+    text: "If you press Allow twice, only one approval can reach your agent. Choosing Deny while a sign-in check is running stops it from granting access later. If you see “Request expired”, check whether the agent connected before trying again.",
+  },
+  {
+    date: "2026-12-20",
     id: "retire-notifications",
     type: "fixed",
     title: "Keep old notifications off after reconnecting",

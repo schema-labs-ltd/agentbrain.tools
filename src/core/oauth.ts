@@ -456,7 +456,7 @@ export class OAuthService {
       attempts: 0,
       expires_at: this.now() + REQUEST_TTL_MS,
     };
-    this.sql.run(`DELETE FROM oauth_requests WHERE expires_at < ?`, this.now());
+    this.sql.run(`DELETE FROM oauth_requests WHERE expires_at <= ?`, this.now());
     this.sql.run(
       `INSERT INTO oauth_requests (id, client_id, redirect_uri, code_challenge, state, scopes, resource, attempts, expires_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`,
@@ -474,42 +474,44 @@ export class OAuthService {
 
   getPendingRequest(id: string): PendingRequest | undefined {
     const row = one<PendingRequest>(this.sql, `SELECT * FROM oauth_requests WHERE id = ?`, id);
-    if (!row || row.expires_at < this.now()) return undefined;
+    if (!row || row.expires_at <= this.now() || row.attempts >= MAX_LOGIN_ATTEMPTS) return undefined;
     return row;
   }
 
-  /** Count a failed sign-in. Returns false once the request has used all its attempts. */
-  recordFailedAttempt(id: string): boolean {
-    this.sql.run(`UPDATE oauth_requests SET attempts = attempts + 1 WHERE id = ?`, id);
-    const row = one<{ attempts: number }>(this.sql, `SELECT attempts FROM oauth_requests WHERE id = ?`, id);
-    if (!row || row.attempts >= MAX_LOGIN_ATTEMPTS) {
+  /** A failed account check can also finish after the user has made a decision. */
+  recordFailedAttempt(id: string): "retry" | "exhausted" | "expired" {
+    return this.sql.transaction(() => {
+      const row = one<{ attempts: number }>(this.sql,
+        "UPDATE oauth_requests SET attempts = attempts + 1 WHERE id = ? AND expires_at > ? RETURNING attempts",
+        id, this.now());
+      if (!row) return "expired";
+      if (row.attempts < MAX_LOGIN_ATTEMPTS) return "retry";
       this.sql.run(`DELETE FROM oauth_requests WHERE id = ?`, id);
-      return false;
-    }
-    return true;
+      return "exhausted";
+    });
   }
 
-  consumeRequest(id: string): void {
-    this.sql.run(`DELETE FROM oauth_requests WHERE id = ?`, id);
+  /** Only the first decision on a live form can be returned to the client. */
+  consumeRequest(id: string): boolean {
+    return this.sql.run("DELETE FROM oauth_requests WHERE id = ? AND expires_at > ? AND attempts < ?",
+      id, this.now(), MAX_LOGIN_ATTEMPTS) === 1;
   }
 
-  async issueCode(request: PendingRequest, userId: string): Promise<string> {
+  async issueCode(request: PendingRequest, userId: string): Promise<string | undefined> {
     const code = newSecret();
-    this.sql.run(`DELETE FROM oauth_codes WHERE expires_at < ?`, this.now());
-    this.sql.run(
-      `INSERT INTO oauth_codes (code_hash, client_id, user_id, redirect_uri, code_challenge, scopes, resource, expires_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      await sha256Hex(code),
-      request.client_id,
-      userId,
-      request.redirect_uri,
-      request.code_challenge,
-      request.scopes,
-      request.resource,
-      this.now() + CODE_TTL_MS,
-    );
-    this.consumeRequest(request.id);
-    return code;
+    const hash = await sha256Hex(code);
+    return this.sql.transaction(() => {
+      // Recheck after account verification and hashing. A failed insert restores the form.
+      if (!this.consumeRequest(request.id)) return undefined;
+      const now = this.now();
+      this.sql.run(`DELETE FROM oauth_codes WHERE expires_at < ?`, now);
+      this.sql.run(
+        `INSERT INTO oauth_codes (code_hash, client_id, user_id, redirect_uri, code_challenge, scopes, resource, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        hash, request.client_id, userId, request.redirect_uri, request.code_challenge, request.scopes, request.resource, now + CODE_TTL_MS,
+      );
+      return code;
+    });
   }
 
   // ------------------------------------------------------------ tokens
