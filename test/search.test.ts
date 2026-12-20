@@ -72,6 +72,47 @@ describe("website search", () => {
     expect(await view("requests", "review")).not.toContain(anchor);
   });
 
+  it("opens the current section from a busy task’s request matches without loading the full requests", async () => {
+    const { store, actor, path, reference, get } = await fixture();
+    const { request } = store.createRequest(actor, reference, {
+      title: "Sample <plot> & dunes", to: "Field team", details: "Private instruction for **high water**.", deliverTo: "Notebook",
+    });
+    store.updateRequest(actor, reference, { id: request.id, baseRevision: 1, status: "done", result: "At 14:35 on Friday" });
+    for (let i = 0; i < 5; i++) store.createRequest(actor, reference, { title: "Older draft", to: "Archive", details: "A".repeat(15000) });
+    const card = await (await get(path)).text();
+    expect(card).toContain("Open request and result");
+    expect(card).not.toMatch(/high water|14:35 on Friday/);
+    const url = path + "/requests/" + request.id;
+    const preview = vi.spyOn(store, "requestForWebsite");
+    try {
+      for (const [q, target, label] of [
+        ["dunes", "", "Open request"], ["field team", "", "Open request"],
+        ["high water", "#details", "Open details"], ["Friday", "#result", "Open result"],
+      ] as const) {
+        const response = await get("/search?" + new URLSearchParams({ q, type: "requests", reference }));
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        const html = await response.text();
+        expect(html).toContain(`href="${path}#request-${request.id}"`);
+        expect(html).toContain(`href="${url}${target}" aria-label="${label} · Sample &lt;plot&gt; &amp; dunes · Coastal Survey / Spring tides">${label}</a>`);
+        expect(html).not.toContain("Notebook");
+      }
+      expect(preview).not.toHaveBeenCalled();
+    } finally {
+      preview.mockRestore();
+    }
+    const single = await (await get(url)).text();
+    expect(single).toContain('id="details" tabindex="-1">Details</h2>');
+    expect(single).toContain('id="result" tabindex="-1">Result</h2>');
+    expect(single).toContain("14:35 on Friday");
+    store.updateRequest(actor, reference, { id: request.id, baseRevision: 2, status: "open", details: "New place" });
+    const current = await (await get(url)).text();
+    expect(current).toContain("New place");
+    expect(current).toContain("No result recorded.");
+    expect(current).not.toMatch(/high water|14:35 on Friday/);
+    store.closeBrain(actor, reference, false);
+    expect((await get(url)).status).toBe(410);
+  });
+
   it("applies request and image scope before paging and keeps the category while widening", async () => {
     const { store, get, actor, reference, token, path } = await fixture();
     const near = store.createBrain(actor, { project: token, title: "Sibling" });

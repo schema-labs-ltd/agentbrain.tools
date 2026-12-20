@@ -80,7 +80,7 @@ Enter the full agent name in **Recipient** and choose **Apply filters**. Matchin
 
 The list shows up to 20 requests per page, newest first by creation. **Older requests** and **Newer requests** keep your filters. Use **Newest requests** to catch up after paging. Edits, reassignment and reopening change the current status or recipient in place. Refresh the page to see changes. A [new-request notification](events.md) only fires on creation.
 
-Choose a request to open its card on the task. Select **Open request** to read the latest instructions, revision, delivery address and any result on a private page. You can bookmark this page. **Back to this request on the task** returns you to the same card.
+Choose the request title to see its card on the task. Choose **Open request** in either list or on the card to read the latest instructions, revision, delivery address and any result on a private page. From the list, use your browser’s Back button to return to the same filters and page. You can bookmark this page. **Back to this request on the task** returns you to the same card.
 
 Small tasks also show results and expandable **Details** on the cards. To keep busy tasks quick to open, the task page shows up to 64 KiB of instructions and results inline, starting with work in progress and then open requests. Every card stays available. Use **Open request and result** when the result is on the separate page.
 
@@ -188,7 +188,7 @@ Use the search box on **Projects** or choose **Search** from the header. Enter a
 
 - **Tasks & docs** searches project names, active task titles and descriptions, and current document titles, descriptions and Markdown source. This is the default.
 - **Images** searches image titles and descriptions. Open a match to see the image. Search skips image bytes and text inside the picture.
-- **Agent requests** searches current titles, recipients, details and results in all statuses, including completed requests. A match opens the request on its task. Search skips delivery addresses.
+- **Agent requests** searches current titles, recipients, details and results in all statuses, including completed requests. Choose the title to see the request on its task. Use **Open request** to read it on its own. For a match in the body, **Open details** or **Open result** takes you to that section. Each link opens the current request, so the text can change and reopening a request can clear its result. Search skips delivery addresses.
 
 Switching category keeps the last phrase you submitted. Press Enter in the box before switching if you have just edited it.
 
