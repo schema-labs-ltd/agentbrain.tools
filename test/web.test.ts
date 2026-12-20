@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { strFromU8, unzipSync } from "fflate";
+import { testPicture } from "../scripts/test-client.js";
+import { checkArchiveSize } from "../src/core/store.js";
 import { renderMarkdown, safeHref } from "../src/core/markdown.js";
 import { hashPassword } from "../src/core/crypto.js";
 import { CLERK_SIGNIN_URL } from "../src/core/clerkui.js";
@@ -72,6 +75,144 @@ const pathOf = (reference: string) => {
 };
 
 describe("website", () => {
+  it("offers an active task as a private ZIP without closing or changing it", async () => {
+    const t = testInstance();
+    const { brain, userId } = await seed(t);
+    const cookie = await session(t);
+    const path = pathOf(brain.reference);
+    const before = t.store.getIndex(userId, brain.reference);
+    const page = await t.fetch(BASE + path, { headers: { cookie } });
+    const html = await page.text();
+    expect(html).toContain(`action="${path}/archive"`);
+    expect(html).toContain("Download ZIP");
+    const download = await t.fetch(BASE + path + "/archive", { method: "POST", headers: { origin: BASE, cookie } });
+    expect(download.status).toBe(200);
+    expect(download.headers.get("content-type")).toBe("application/zip");
+    expect(download.headers.get("content-disposition")).toMatch(/^attachment; filename="agentbrain-[\w-]+\.zip"$/);
+    expect(download.headers.get("cache-control")).toContain("no-store");
+    expect(download.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(new Uint8Array(await download.arrayBuffer()).slice(0, 4)).toEqual(Uint8Array.of(80, 75, 3, 4));
+    expect(t.store.getIndex(userId, brain.reference)).toEqual(before);
+  });
+
+  it("saves current files and requests at one cursor, with distinct portable paths and no public links", async () => {
+    const t = testInstance();
+    const { brain: { reference }, actor, docId } = await seed(t);
+    const cookie = await session(t);
+    const title = "../..\\CON.txt: 漢字\n\u202e";
+    const data = testPicture();
+    const picture = t.store.createImage(actor, reference, { title, data }).image;
+    t.store.updateImage(actor, reference, { id: picture.id, baseRevision: 1, description: "Current version" });
+    const tiny = data.slice(0, 100);
+    const removedImage = t.store.createImage(actor, reference, { title: "Deleted image", data: tiny }).image;
+    t.store.deleteImage(actor, reference, { id: removedImage.id, baseRevision: 1 });
+    t.store.createImage(actor, reference, { title, data: tiny });
+    const body = `### Notes 🎋\r\n\r\n![view](image:${picture.id})\n`;
+    t.store.createDocument(actor, reference, { title, markdown: body });
+    t.store.createDocument(actor, reference, { title, markdown: "Different" });
+    const gone = t.store.createDocument(actor, reference, { title: "Deleted document", markdown: "Gone" });
+    t.store.deleteDocument(actor, reference, { id: gone.document.id, baseRevision: 1 });
+    const { request } = t.store.createRequest({ ...actor, clientId: "private-client-id" }, reference, {
+      title: "🍐", to: "Editor", details: "Review **this**", deliverTo: "Field notes",
+    });
+    t.store.updateRequest(actor, reference, { id: request.id, baseRevision: 1, status: "done", result: "Looks good ✓" });
+    t.store.createRequest(actor, reference, { title: "🍐", to: "Sam" });
+    const before = t.store.getIndex(actor.userId, reference);
+    const download = () => t.fetch(BASE + pathOf(reference) + "/archive", { method: "POST", headers: { cookie, origin: BASE } });
+    const res = await download();
+    expect(res.status).toBe(200);
+    await (await download()).body!.cancel();
+    expect(t.store.getIndex(actor.userId, reference)).toEqual(before);
+    // Editing and deleting after the response starts must not change the copy being read.
+    t.store.replaceDocument(actor, reference, { id: docId, baseRevision: 2, markdown: "Newer than this copy" });
+    t.store.deleteImage(actor, reference, { id: picture.id, baseRevision: 2 });
+    const zip = unzipSync(new Uint8Array(await res.arrayBuffer()));
+    const read = (path: string) => strFromU8(zip[path]!);
+    const meta = JSON.parse(read("manifest.json"));
+    expect(meta).toMatchObject({
+      format: "agentbrain-archive/1", reference, project: before.project, cursor: before.cursor, title: before.title, description: before.description,
+      documents: [{ id: docId, revision: 2, description: "Start here" }, { title }, { title }],
+      images: [{ title, id: picture.id, revision: 2, description: "Current version", width: 256, height: 200, mimeType: "image/png" }, { title }],
+      requests: [
+        { id: request.id, title: "🍐", to: "Editor", deliverTo: "Field notes", status: "done", revision: 2 },
+        { title: "🍐", status: "open", resultPath: null },
+      ],
+    });
+    expect(Object.keys(zip).sort()).toEqual([
+      "documents/001-overview.md", "documents/002-con-txt.md", "documents/003-con-txt.md",
+      "images/001-con-txt.png", "images/002-con-txt.png", "index.txt", "manifest.json",
+      "requests/001-result.md", "requests/001.md", "requests/002.md",
+    ]);
+    expect(meta.documents.map((d: { path: string }) => read(d.path))).toEqual(["Second **version**", body, "Different"]);
+    expect(Buffer.from(data).equals(zip[meta.images[0].path]!)).toBe(true);
+    expect(zip[meta.images[1].path]).toEqual(tiny);
+    expect(read(meta.requests[0].path)).toBe("Review **this**");
+    expect(read(meta.requests[0].resultPath)).toBe("Looks good ✓");
+    expect(read(meta.requests[1].path)).toBe("");
+    const index = read("index.txt");
+    expect(index).toContain(`image:${picture.id}`);
+    expect(index).toContain(meta.requests[0].resultPath);
+    expect(index).not.toContain("\u202e");
+    const text = index + read("manifest.json");
+    for (const image of before.images) expect(text).not.toContain(image.url.split("/i/")[1]!.split(".")[0]!);
+    for (const hidden of [actor.userId, cookie, "private-client-id", removedImage.id, gone.document.id, "Newer than this copy"]) {
+      expect(text).not.toContain(hidden);
+    }
+  });
+
+  it("requires a same-origin owner POST and never serves a closed task or an incorrect reference", async () => {
+    const t = testInstance();
+    const { brain, actor } = await seed(t);
+    const path = pathOf(brain.reference);
+    const cookie = await session(t);
+    const post = (at: string, headers: Record<string, string>) => t.fetch(BASE + at + "/archive", { method: "POST", headers });
+    const signedOut = await post(path, { origin: BASE });
+    expect(signedOut.status).toBe(303);
+    expect(signedOut.headers.get("location")).toBe("/login?next=" + encodeURIComponent(path));
+    expect((await t.fetch(BASE + path + "/archive", { headers: { cookie } })).status).toBe(404);
+    const other = t.store.upsertUser("another@example.com", "unused");
+    const theirBrain = t.store.createBrain({ ...actor, userId: other }, { project: "Theirs" });
+    const wrong = path.replace(brain.project.token, theirBrain.project.token);
+    const denied = async (at: string, headers: Record<string, string>, status: number) => {
+      const res = await post(at, { cookie, ...headers });
+      expect(res.status).toBe(status);
+      expect(res.headers.get("cache-control")).toContain("no-store");
+      expect(res.headers.has("content-disposition")).toBe(false);
+      expect(await res.text()).not.toContain("Second **version**");
+    };
+    await denied(pathOf(theirBrain.reference), { origin: BASE }, 403);
+    await denied(wrong, { origin: BASE }, 404);
+    await denied(path, { origin: "https://elsewhere.example" }, 403);
+    await denied(path, { origin: "null" }, 403);
+    await denied(path, { "sec-fetch-site": "same-site" }, 403);
+    await denied(path, {}, 403);
+    expect((await post(path, { cookie, "sec-fetch-site": "same-origin" })).status).toBe(200);
+    t.store.closeBrain(actor, brain.reference, false);
+    await denied(path, { origin: BASE }, 410);
+    expect(await (await t.fetch(BASE + path, { headers: { cookie } })).text()).not.toContain("Download ZIP");
+  });
+
+  it("packages empty tasks and refuses oversized copies without a write", async () => {
+    const t = testInstance();
+    const { brain, userId, actor, docId } = await seed(t);
+    const cookie = await session(t);
+    const download = (ref: string) => t.fetch(BASE + pathOf(ref) + "/archive", { method: "POST", headers: { cookie, origin: BASE } });
+    const empty = t.store.createBrain(actor, { project: "Empty" });
+    const zip = unzipSync(new Uint8Array(await (await download(empty.reference)).arrayBuffer()));
+    expect(Object.keys(zip).sort()).toEqual(["index.txt", "manifest.json"]);
+    expect(() => checkArchiveSize(64 * 1024 * 1024, 1_000)).not.toThrow();
+    expect(() => checkArchiveSize(0, 1_001)).toThrow(/1,000/);
+    // Simulate the recorded size on a self-hosted instance with raised limits.
+    t.sql.run("UPDATE documents SET bytes = ? WHERE id = ?", 64 * 1024 * 1024, docId);
+    t.store.createRequest(actor, brain.reference, { title: "One more byte", to: "Editor", details: "x" });
+    const before = t.store.getIndex(userId, brain.reference);
+    const res = await download(brain.reference);
+    expect(res.status).toBe(413);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    expect(await res.text()).toContain("64 MiB");
+    expect(t.store.getIndex(userId, brain.reference)).toEqual(before);
+  });
+
   it("keeps the plain-text root for agents and shows a landing page to browsers", async () => {
     const t = testInstance();
     expect(await (await t.fetch(`${BASE}/`)).text()).toContain("This is an MCP server");

@@ -2,11 +2,13 @@ import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { CLERK_SIGN_IN_ERRORS, type AccountService } from "./accounts.js";
 import type { ApiKeyService, KeyAccess } from "./apikeys.js";
+import { taskArchive } from "./archive.js";
 import { clerkCsp, clerkPage } from "./clerkui.js";
 import { SPECULATION_RULES_URL } from "./assets.js";
 import { sha256Hex, verifyPassword } from "./crypto.js";
 import { extensionFor, imageHeaders } from "./images.js";
 import { BrainError } from "./errors.js";
+import { parseReference } from "./ids.js";
 import { renderMarkdown } from "./markdown.js";
 import { SERVER_VERSION } from "./mcp.js";
 import { SEARCH_MAX_LENGTH } from "./search.js";
@@ -32,7 +34,7 @@ import { WEB_SESSION_TTL_MS, type WebSessionService } from "./websession.js";
 /**
  * The read-only website: each person signs in (through Clerk, or with the owner
  * password when Clerk is not configured) and browses their own projects, brains and documents.
- * Nothing here changes a brain. The only POSTs are sign-in, sign-out and managing API keys.
+ * Nothing here changes a brain. POSTs handle sign-in, sign-out, task downloads and API keys.
  */
 export function registerWebsite(
   app: Hono,
@@ -99,12 +101,12 @@ export function registerWebsite(
   };
 
   /** Reject cross-site form posts. Browsers send Origin on POST; Sec-Fetch-Site covers the rest. */
-  const sameOrigin = (c: Context): boolean => {
+  const sameOrigin = (c: Context, requireSource = false): boolean => {
     const o = c.req.header("origin");
     if (o && o !== "null") return o === origin;
     if (o === "null") return false;
     const site = c.req.header("sec-fetch-site");
-    return !site || site === "same-origin" || site === "none";
+    return site === "same-origin" || (!requireSource && (!site || site === "none"));
   };
 
   const clientKey = (c: Context) => c.req.header("x-real-ip") ?? "direct";
@@ -115,7 +117,9 @@ export function registerWebsite(
     if (!user) {
       const url = new URL(c.req.url);
       // Search terms are private. Resume at the form without copying them into the sign-in URL.
-      const next = url.pathname === "/search" ? "/search" : url.pathname + url.search;
+      let next = url.pathname === "/search" ? "/search" : url.pathname + url.search;
+      // After signing back in, resume at the task. A download always takes a fresh button press.
+      if (c.req.method === "POST" && url.pathname.endsWith("/archive")) next = url.pathname.slice(0, -"/archive".length);
       return redirect(`/login?next=${encodeURIComponent(next)}`);
     }
     try {
@@ -242,6 +246,32 @@ export function registerWebsite(
       if (summary.status !== "active") return html(closedBrainPage(user, summary));
       const requests = store.requestsForWebsite(user.userId, reference);
       return html(brainPage(user, store.getIndex(user.userId, reference), store.recentActivity(user.userId, reference), requests));
+    }),
+  );
+
+  app.post(
+    "/brains/:project/:brain/archive",
+    signedIn((c, user) => {
+      if (!sameOrigin(c, true)) return html(messagePage("Download blocked", "Start the download from the task page.", user), 403);
+      try {
+        const data = store.archiveSnapshot(user.userId, referenceOf(c));
+        const { reference, finalCursor } = data.snapshot;
+        const filename = `agentbrain-${parseReference(reference)!.brainId}-${finalCursor}.zip`;
+        return new Response(taskArchive(data) as Uint8Array<ArrayBuffer>, {
+          headers: {
+            "content-type": "application/zip",
+            "content-disposition": `attachment; filename="${filename}"`,
+            "cache-control": "private, no-store",
+            "x-content-type-options": "nosniff",
+            "content-security-policy": "default-src 'none'; sandbox",
+            "cross-origin-resource-policy": "same-origin",
+          },
+        });
+      } catch (e) {
+        if (e instanceof BrainError && e.code === "brain_closed") return html(messagePage("Task closed", e.message, user), 410);
+        if (e instanceof BrainError && e.code === "limit_exceeded") return html(messagePage("Task too large to download", e.message, user), 413);
+        throw e;
+      }
     }),
   );
 

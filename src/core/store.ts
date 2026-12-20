@@ -46,6 +46,13 @@ export const DEFAULT_LIMITS: Limits = {
 /** Size limits for one request. */
 export const REQUEST_LIMITS = { to: 100, title: 200, details: 16 * 1024, deliverTo: 500, result: 4000 } as const;
 
+/** The website assembles a single download in memory, even on hosts with raised storage limits. */
+export function checkArchiveSize(bytes: number, items: number) {
+  if (bytes > 64 * 1024 * 1024 || items > 1_000) {
+    throw new BrainError("limit_exceeded", "ZIP downloads support up to 64 MiB of files and 1,000 documents, images and requests in total.");
+  }
+}
+
 export const REQUEST_STATUSES = ["open", "accepted", "done", "declined", "cancelled"] as const;
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 /** Statuses that still need someone to act. */
@@ -1046,7 +1053,28 @@ export class BrainStore {
     });
   }
 
-  private buildExport(brain: BrainRow): BrainExport {
+  /** Read the manifest and image bytes at one cursor. Release SQLite before building or sending the ZIP. */
+  archiveSnapshot(userId: string, reference: string) {
+    return this.sql.transaction(() => {
+      const brain = this.loadActiveBrain(userId, reference);
+      const docs = this.usage(brain.id);
+      const images = this.imageUsage(brain.id);
+      const requests = one<{ count: number; bytes: number }>(
+        this.sql,
+        `SELECT COUNT(*) AS count, COALESCE(SUM(length(CAST(details AS BLOB)) + length(CAST(COALESCE(result, '') AS BLOB))), 0) AS bytes
+         FROM requests WHERE brain_id = ?`,
+        brain.id,
+      )!;
+      checkArchiveSize(docs.bytes + images.bytes + requests.bytes, docs.documents + images.images + requests.count);
+      const rows = this.liveImages(brain.id);
+      return {
+        snapshot: this.buildExport(brain, rows),
+        files: rows.map((row) => this.imageBytes(brain.id, row)),
+      };
+    });
+  }
+
+  private buildExport(brain: BrainRow, images = this.liveImages(brain.id)): BrainExport {
     const docs = this.sql.all<DocRow>(
       `SELECT * FROM documents WHERE brain_id = ? AND deleted = 0 ORDER BY created_at, rowid`,
       brain.id,
@@ -1061,7 +1089,7 @@ export class BrainStore {
       exportedAt: iso(this.now()),
       finalCursor: String(brain.last_seq),
       documents: docs.map((d) => ({ ...docSummary(d), markdown: d.body })),
-      images: this.liveImages(brain.id).map((r) => this.imageSummary(r)),
+      images: images.map((r) => this.imageSummary(r)),
       requests: this.sql
         .all<RequestRow>(`SELECT * FROM requests WHERE brain_id = ? ORDER BY created_at, rowid`, brain.id)
         .map((r) => this.requestDetail(brain, r)),

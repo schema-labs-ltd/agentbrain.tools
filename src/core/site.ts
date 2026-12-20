@@ -38,6 +38,9 @@ a { color:var(--accent); }
 .top form { margin:0; }
 .btn { display:inline-block; padding:8px 14px; min-height:40px; border-radius:8px; border:1px solid var(--line); background:transparent; color:var(--fg); font:inherit; font-size:14px; font-weight:600; cursor:pointer; text-decoration:none; }
 .btn.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); }
+.archive { display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; margin:16px 0; }
+.archive .btn:hover { background:var(--soft); }
+.archive span { font-size:14px; color:var(--muted); }
 .search { display:flex; gap:8px; margin:16px 0 20px; }
 .search input { flex:1; min-width:0; padding:9px 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:inherit; font:inherit; }
 .pages { display:flex; flex-wrap:wrap; align-items:center; gap:18px; margin:20px 0; }
@@ -444,6 +447,10 @@ ${brain.description ? `<p class="lead">${esc(brain.description)}</p>` : ""}
 <div class="meta"><span>${plural(brain.usage.documents, "document")} of ${brain.usage.limits.brainDocuments}</span><span>${size(brain.usage.bytes)} of ${size(brain.usage.limits.brainBytes)}</span>${
       brain.usage.images ? `<span>${plural(brain.usage.images, "image")} (${size(brain.usage.imageBytes)})</span>` : ""
     }<span>Created ${when(brain.createdAt)}</span><span>Updated ${when(brain.updatedAt)}</span></div>
+<form class="archive" method="post" action="${esc(`${base}/archive`)}">
+<button type="submit" class="btn" aria-describedby="archive-note">Download ZIP</button>
+<span id="archive-note">Save documents, images and requests. The task stays open.</span>
+</form>
 ${requestsSection(requests, `${base}/images`)}
 <h2 class="section">Documents</h2>${docs}
 ${images ? `<h2 class="section">Images</h2>${images}` : ""}
