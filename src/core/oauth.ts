@@ -9,6 +9,11 @@ export const SCOPES = {
   "brain:close": "Close tasks and permanently delete their content, with an optional export",
 } as const;
 export type Scope = keyof typeof SCOPES;
+export const PROJECT_SCOPES: Record<Scope, string> = {
+  "brain:read": "Read tasks, documents, images, requests and history",
+  "brain:write": "Create tasks, manage requests and edit or delete documents and images",
+  "brain:close": SCOPES["brain:close"],
+};
 export const ALL_SCOPES = Object.keys(SCOPES) as Scope[];
 
 /** Consent can remove permissions, never add a scope the client didn't ask for. */
@@ -94,6 +99,8 @@ export interface TokenInfo {
   clientId: string;
   /** The grant behind this OAuth sign-in. API keys do not have one. */
   connectionId?: string;
+  /** A single project chosen by the owner for this OAuth sign-in. */
+  projectId?: string;
   clientName?: string;
   scopes: Scope[];
   resource: string | null;
@@ -111,8 +118,47 @@ export interface TokenResponse {
 }
 
 export interface ConnectionList {
-  items: { id: string; name: string; host: string | null; scopes: Scope[]; expiresAt: string }[];
+  items: { id: string; name: string; host: string | null; scopes: Scope[]; expiresAt: string; project?: { token: string; name: string } }[];
   hasMore: boolean;
+}
+
+// Older servers look up the plain digest and count brain:read as an account-wide
+// callback grant. Neither must match a credential restricted to one project.
+export function projectHash(hash: string): string {
+  return "project:" + hash;
+}
+
+function storedHash(hash: string, projectId: string | null): string {
+  return projectId === null ? hash : projectHash(hash);
+}
+
+function storedScopes(scopes: string, projectId: string | null): string {
+  return projectId === null ? scopes : scopes.replaceAll("brain:", "project:");
+}
+
+function grantedScopes(row: { scopes: string; project_id: string | null }): string {
+  return row.project_id === null ? row.scopes : row.scopes.replaceAll("project:", "brain:");
+}
+
+type TokenRow = {
+  token_hash: string; kind: string; family_id: string; client_id: string; user_id: string;
+  scopes: string; resource: string | null; expires_at: number; revoked: number; project_id: string | null;
+};
+
+/** A project-scoped webhook belongs to just one sign-in, including all its rotations. */
+export const PROJECT_GRANT_PREFIX = "project-grant:";
+
+export function hasProjectGrant(
+  sql: Sql, userId: string, familyId: string, brainId: string, scope: Scope, base: string, now: number,
+): boolean {
+  return !!one(sql,
+    `SELECT 1 FROM oauth_tokens t JOIN brains b ON b.project_id = t.project_id AND b.user_id = t.user_id
+     JOIN users u ON u.id = t.user_id AND u.disabled = 0
+     WHERE t.user_id = ? AND t.family_id = ? AND b.id = ? AND t.revoked = 0 AND t.expires_at > ?
+       AND instr(' ' || t.scopes || ' ', ?) > 0
+       AND (t.resource IS NULL OR rtrim(t.resource, '/') IN (?, ?)) LIMIT 1`,
+    userId, familyId, brainId, now, " " + scope.replace("brain:", "project:") + " ", base, base + "/mcp",
+  );
 }
 
 /** Whether this app can still receive updates on this owner's behalf. */
@@ -120,7 +166,7 @@ export function hasReadGrant(sql: Sql, userId: string, clientId: string, base: s
   return !!one(
     sql,
     `SELECT 1 AS x FROM oauth_tokens
-     WHERE user_id = ? AND client_id = ? AND revoked = 0 AND expires_at > ?
+     WHERE user_id = ? AND client_id = ? AND project_id IS NULL AND revoked = 0 AND expires_at > ?
      AND (? IS NULL OR family_id = ?)
      AND instr(' ' || scopes || ' ', ' brain:read ') > 0
      AND (resource IS NULL OR rtrim(resource, '/') IN (?, ?)) LIMIT 1`,
@@ -473,6 +519,7 @@ export class OAuthService {
       expires_at: this.now() + REQUEST_TTL_MS,
     };
     this.sql.run(`DELETE FROM oauth_requests WHERE expires_at <= ?`, this.now());
+    this.sql.run("DELETE FROM oauth_project_choices WHERE expires_at <= ?", this.now());
     this.sql.run(
       `INSERT INTO oauth_requests (id, client_id, redirect_uri, code_challenge, state, scopes, resource, attempts, expires_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)`,
@@ -519,15 +566,54 @@ export class OAuthService {
     return this.sql.transaction(() => {
       // Recheck after account verification and hashing. A failed insert restores the form.
       if (!this.consumeRequest(request.id)) return undefined;
-      const now = this.now();
-      this.sql.run(`DELETE FROM oauth_codes WHERE expires_at < ?`, now);
-      this.sql.run(
-        `INSERT INTO oauth_codes (code_hash, client_id, user_id, redirect_uri, code_challenge, scopes, resource, expires_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-        hash, request.client_id, userId, request.redirect_uri, request.code_challenge, request.scopes, request.resource, now + CODE_TTL_MS,
-      );
+      this.saveCode(hash, request, userId, null);
       return code;
     });
+  }
+
+  /** Replace the original form with a one-use decision after verifying the owner. */
+  async startProjectChoice(request: PendingRequest, userId: string): Promise<string | undefined> {
+    const id = newSecret();
+    const digest = await sha256Hex(id);
+    return this.sql.transaction(() => {
+      if (!this.consumeRequest(request.id)) return undefined;
+      this.sql.run(
+        "INSERT INTO oauth_project_choices (choice_hash, user_id, consent, expires_at) VALUES (?, ?, ?, ?)",
+        digest, userId, JSON.stringify(request), request.expires_at,
+      );
+      return id;
+    });
+  }
+
+  /** A null project is a denial. Never infer an account-wide grant from this form. */
+  async finishProjectChoice(choice: string, projectId: string | null) {
+    const code = newSecret();
+    const [digest, hash] = await Promise.all([sha256Hex(choice), sha256Hex(code)]);
+    return this.sql.transaction(() => {
+      const row = one<{ user_id: string; consent: string }>(this.sql,
+        "DELETE FROM oauth_project_choices WHERE choice_hash = ? AND expires_at > ? RETURNING user_id, consent",
+        digest, this.now(),
+      );
+      if (!row) return undefined;
+      const request = JSON.parse(row.consent) as PendingRequest;
+      const redirect = { uri: request.redirect_uri, state: request.state };
+      if (projectId === null) return { ...redirect, code: null };
+      if (!one(this.sql, `SELECT 1 FROM projects p JOIN users u ON u.id = p.user_id
+        WHERE u.id = ? AND p.id = ? AND u.disabled = 0`, row.user_id, projectId)) return undefined;
+      this.saveCode(hash, request, row.user_id, projectId);
+      return { ...redirect, code };
+    });
+  }
+
+  private saveCode(hash: string, request: PendingRequest, userId: string, projectId: string | null): void {
+    const now = this.now();
+    this.sql.run("DELETE FROM oauth_codes WHERE expires_at < ?", now);
+    this.sql.run(
+      `INSERT INTO oauth_codes (code_hash, client_id, user_id, redirect_uri, code_challenge, scopes, resource, expires_at, project_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      storedHash(hash, projectId), request.client_id, userId, request.redirect_uri, request.code_challenge,
+      request.scopes, request.resource, now + CODE_TTL_MS, projectId,
+    );
   }
 
   // ------------------------------------------------------------ tokens
@@ -541,12 +627,15 @@ export class OAuthService {
   ): Promise<TokenResponse> {
     const codeHash = await sha256Hex(code);
     // Claim the code once, even across database connections. It stays consumed if validation or saving the pair fails.
-    const row = one<{ client_id: string; user_id: string; redirect_uri: string; code_challenge: string; scopes: string; resource: string | null; expires_at: number }>(
+    const row = one<{
+      code_hash: string; client_id: string; user_id: string; redirect_uri: string; code_challenge: string;
+      scopes: string; resource: string | null; expires_at: number; project_id: string | null;
+    }>(
       this.sql,
-      `DELETE FROM oauth_codes WHERE code_hash = ? RETURNING client_id, user_id, redirect_uri, code_challenge, scopes, resource, expires_at`,
-      codeHash,
+      "DELETE FROM oauth_codes WHERE code_hash IN (?, ?) RETURNING *",
+      codeHash, projectHash(codeHash),
     );
-    if (!row || row.expires_at < this.now() || row.client_id !== clientId) {
+    if (!row || row.code_hash !== storedHash(codeHash, row.project_id) || row.expires_at < this.now() || row.client_id !== clientId) {
       throw new OAuthError("invalid_grant", "The authorization code is invalid or has expired.");
     }
     if (redirectUri && redirectUri !== row.redirect_uri) throw new OAuthError("invalid_grant", "redirect_uri does not match.");
@@ -559,7 +648,7 @@ export class OAuthService {
       // Do not revive a callback whose last read grant lapsed between delivery passes.
       // Only do this before a fresh sign-in. A rotation replaces a live pair.
       this.retireCallbacksWithoutAccess(row.user_id, row.client_id);
-      return this.saveTokens(pair, row.client_id, row.user_id, row.scopes, resource ?? row.resource, newOpaqueId());
+      return this.saveTokens(pair, row.client_id, row.user_id, row.scopes, resource ?? row.resource, newOpaqueId(), row.project_id);
     });
   }
 
@@ -571,12 +660,13 @@ export class OAuthService {
     return tokens;
   }
 
+  private tokenRow(hash: string): TokenRow | undefined {
+    const row = one<TokenRow>(this.sql, "SELECT * FROM oauth_tokens WHERE token_hash IN (?, ?)", hash, projectHash(hash));
+    return row && row.token_hash === storedHash(hash, row.project_id) ? row : undefined;
+  }
+
   private rotateTokens(pair: TokenPair, hash: string, clientId: string, scope: string | null, resource: string | null): TokenResponse | undefined {
-    const row = one<{ kind: string; family_id: string; client_id: string; user_id: string; scopes: string; resource: string | null; expires_at: number; revoked: number }>(
-      this.sql,
-      `SELECT * FROM oauth_tokens WHERE token_hash = ?`,
-      hash,
-    );
+    const row = this.tokenRow(hash);
     if (!row || row.kind !== "refresh" || row.client_id !== clientId) throw new OAuthError("invalid_grant", "The refresh token is invalid.");
     if (row.revoked) {
       // A rotated refresh token was replayed: revoke the whole family.
@@ -584,26 +674,29 @@ export class OAuthService {
       return undefined;
     }
     if (row.expires_at < this.now()) throw new OAuthError("invalid_grant", "The refresh token has expired.");
-    let scopes = row.scopes;
+    let scopes = grantedScopes(row);
     if (scope) {
-      const granted = new Set(row.scopes.split(" "));
+      const granted = new Set(scopes.split(" "));
       const requested = parseScopes(scope);
       if (requested.some((s) => !granted.has(s))) throw new OAuthError("invalid_scope", "Cannot widen scopes on refresh.");
       scopes = requested.join(" ");
     }
     if (resource && row.resource && resource !== row.resource) throw new OAuthError("invalid_target", "resource does not match the original grant.");
-    this.sql.run(`UPDATE oauth_tokens SET revoked = 1 WHERE token_hash = ?`, hash);
-    return this.saveTokens(pair, row.client_id, row.user_id, scopes, resource ?? row.resource, row.family_id);
+    this.sql.run(`UPDATE oauth_tokens SET revoked = 1 WHERE token_hash = ?`, row.token_hash);
+    return this.saveTokens(pair, row.client_id, row.user_id, scopes, resource ?? row.resource, row.family_id, row.project_id);
   }
 
   /** Called in the transaction that issues or rotates the grant. */
-  private saveTokens(pair: TokenPair, clientId: string, userId: string, scopes: string, resource: string | null, familyId: string): TokenResponse {
+  private saveTokens(
+    pair: TokenPair, clientId: string, userId: string, scopes: string, resource: string | null, familyId: string, projectId: string | null,
+  ): TokenResponse {
     const now = this.now();
     this.sql.run(`DELETE FROM oauth_tokens WHERE expires_at < ?`, now);
-    const insert = `INSERT INTO oauth_tokens (token_hash, kind, family_id, client_id, user_id, scopes, resource, expires_at, revoked)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`;
-    this.sql.run(insert, pair.accessHash, "access", familyId, clientId, userId, scopes, resource, now + ACCESS_TOKEN_TTL_MS);
-    this.sql.run(insert, pair.refreshHash, "refresh", familyId, clientId, userId, scopes, resource, now + REFRESH_TOKEN_TTL_MS);
+    const insert = `INSERT INTO oauth_tokens (token_hash, kind, family_id, client_id, user_id, scopes, resource, project_id, expires_at, revoked)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`;
+    const grant = [familyId, clientId, userId, storedScopes(scopes, projectId), resource, projectId];
+    this.sql.run(insert, storedHash(pair.accessHash, projectId), "access", ...grant, now + ACCESS_TOKEN_TTL_MS);
+    this.sql.run(insert, storedHash(pair.refreshHash, projectId), "refresh", ...grant, now + REFRESH_TOKEN_TTL_MS);
     return {
       access_token: pair.access,
       token_type: "Bearer",
@@ -615,21 +708,22 @@ export class OAuthService {
 
   /** Check an access token on every request, so revocation takes effect immediately. */
   async verifyAccessToken(token: string): Promise<TokenInfo | undefined> {
-    const row = one<{ kind: string; family_id: string; client_id: string; user_id: string; scopes: string; resource: string | null; expires_at: number; revoked: number }>(
-      this.sql,
-      `SELECT * FROM oauth_tokens WHERE token_hash = ?`,
-      await sha256Hex(token),
-    );
+    const row = this.tokenRow(await sha256Hex(token));
     if (!row || row.kind !== "access" || row.revoked || row.expires_at < this.now()) return undefined;
-    const user = one<{ id: string }>(this.sql, `SELECT id FROM users WHERE id = ?`, row.user_id);
+    const user = one<{ id: string }>(this.sql,
+      `SELECT id FROM users WHERE id = ? AND (? IS NULL OR EXISTS (
+         SELECT 1 FROM projects p WHERE p.id = ? AND p.user_id = users.id))`,
+      row.user_id, row.project_id, row.project_id,
+    );
     if (!user) return undefined;
     const client = this.getClient(row.client_id);
     return {
       userId: row.user_id,
       clientId: row.client_id,
       connectionId: row.family_id,
+      projectId: row.project_id ?? undefined,
       clientName: client?.client_name,
-      scopes: row.scopes.split(" ") as Scope[],
+      scopes: grantedScopes(row).split(" ") as Scope[],
       resource: row.resource,
       expiresAt: row.expires_at,
     };
@@ -638,10 +732,14 @@ export class OAuthService {
   /** A sign-in can have several still-valid access tokens as well as its current refresh token. */
   listConnections(userId: string, page = 1): ConnectionList {
     const size = 20;
-    const rows = this.sql.all<{ family_id: string; client_id: string; name: string | null; scopes: string; until: number }>(
-      `SELECT t.family_id, t.client_id, json_extract(c.metadata, '$.client_name') AS name,
+    const rows = this.sql.all<{
+      family_id: string; client_id: string; name: string | null; scopes: string; until: number;
+      project_id: string | null; project_name: string | null;
+    }>(
+      `SELECT t.family_id, t.client_id, t.project_id, p.name AS project_name, json_extract(c.metadata, '$.client_name') AS name,
               group_concat(DISTINCT t.scopes) AS scopes, max(t.expires_at) AS until
        FROM oauth_tokens t LEFT JOIN oauth_clients c ON t.client_id = c.client_id
+       LEFT JOIN projects p ON p.id = t.project_id AND p.user_id = t.user_id
        WHERE t.user_id = ? AND t.revoked = 0 AND t.expires_at >= ?
        GROUP BY t.family_id, t.client_id
        ORDER BY until DESC, t.family_id DESC LIMIT ? OFFSET ?`,
@@ -650,10 +748,11 @@ export class OAuthService {
     return {
       hasMore: rows.length > size,
       items: rows.slice(0, size).map((row) => {
-        const scopes = new Set(row.scopes.split(/[ ,]+/));
+        const scopes = new Set(grantedScopes(row).split(/[ ,]+/));
         return {
           id: row.family_id,
           name: row.name?.trim() || "Unnamed client",
+          project: row.project_id === null ? undefined : { token: row.project_id, name: row.project_name ?? "Unavailable project" },
           host: isMetadataDocumentClientId(row.client_id) ? URL.parse(row.client_id)?.host ?? null : null,
           scopes: ALL_SCOPES.filter((s) => scopes.has(s)),
           expiresAt: new Date(row.until).toISOString(),
@@ -682,15 +781,16 @@ export class OAuthService {
   async revoke(clientId: string, token: string): Promise<void> {
     const hash = await sha256Hex(token);
     this.sql.transaction(() => {
-      const row = one<{ user_id: string; family_id: string }>(this.sql,
-        "SELECT user_id, family_id FROM oauth_tokens WHERE token_hash = ? AND client_id = ?", hash, clientId);
-      if (row) this.endGrant(row.user_id, clientId, row.family_id);
+      const row = this.tokenRow(hash);
+      if (row?.client_id === clientId) this.endGrant(row.user_id, clientId, row.family_id);
     });
   }
 
   /** Part of the same transaction as a disconnect, token revocation or refresh reuse. */
   private endGrant(userId: string, clientId: string, familyId: string): void {
     this.sql.run("UPDATE oauth_tokens SET revoked = 1 WHERE user_id = ? AND client_id = ? AND family_id = ?", userId, clientId, familyId);
+    this.sql.run("DELETE FROM event_subscriptions WHERE user_id = ? AND client_id = ?", userId, PROJECT_GRANT_PREFIX + familyId);
+    this.sql.run("DELETE FROM image_links WHERE user_id = ? AND project_grant = ?", userId, familyId);
     this.retireCallbacksWithoutAccess(userId, clientId);
   }
 

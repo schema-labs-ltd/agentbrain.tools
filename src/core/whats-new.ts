@@ -17,6 +17,14 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "one-project-sign-ins",
+    type: "new",
+    title: "Connect an agent to one project",
+    text: "Choose one project when you sign in to give an agent access to just that project’s current and future tasks. You can review the project and permissions in Connected agents.",
+    link: { label: "Review connected agents", href: "/connections" },
+  },
+  {
+    date: "2026-12-20",
     id: "closed-task-pictures",
     type: "fixed",
     title: "Old picture links explain when a task has closed",

@@ -4,7 +4,7 @@ import { API_KEY_CLIENT_PREFIX, keyAccess } from "./apikeys.js";
 import { sha256Hex, timingSafeEqual } from "./crypto.js";
 import { BrainError } from "./errors.js";
 import { formatReference, newOpaqueId } from "./ids.js";
-import { hasReadGrant, privateHost, type FetchFn } from "./oauth.js";
+import { hasProjectGrant, hasReadGrant, privateHost, PROJECT_GRANT_PREFIX, type FetchFn } from "./oauth.js";
 import { one, type Sql } from "./sql.js";
 import { agentKey, type BrainStore } from "./store.js";
 
@@ -235,8 +235,12 @@ export interface EventPrincipal {
   clientId: string;
   connectionId?: string;
   canRead: boolean;
-  /** An API key's project limit, if any. */
+  /** The project limit on this sign-in or API key, if any. */
   projects?: readonly string[] | null;
+}
+
+function subscriptionOwner(principal: EventPrincipal): string {
+  return principal.projects && principal.connectionId ? PROJECT_GRANT_PREFIX + principal.connectionId : principal.clientId;
 }
 
 export class EventService {
@@ -282,8 +286,8 @@ export class EventService {
     if (!principal.canRead) throw eventError(EVENT_ERRORS.Forbidden, "This connection was not granted the brain:read permission.");
     const start = this.feedFor(principal, name, args).last;
     if (principal.projects && !args.reference) {
-      // A project-limited API key cannot hold a subscription that spans every brain.
-      throw eventError(EVENT_ERRORS.Forbidden, "This API key is limited to some projects, so request.opened needs a reference to one brain.");
+      const type = principal.connectionId ? "sign-in" : "API key";
+      throw eventError(EVENT_ERRORS.Forbidden, `This ${type} is limited to selected projects, so request.opened needs a reference to one brain.`);
     }
     if (this.opts.checkCallbackUrl) {
       try {
@@ -298,12 +302,17 @@ export class EventService {
 
     const result = this.sql.transaction(() => {
       // Verification can outlast a disconnect. A new sign-in by the same app cannot approve this earlier request.
-      if (principal.connectionId && !hasReadGrant(this.sql, principal.userId, principal.clientId, this.access.base, this.now(), principal.connectionId)) {
+      if (principal.connectionId && !principal.projects &&
+          !hasReadGrant(this.sql, principal.userId, principal.clientId, this.access.base, this.now(), principal.connectionId)) {
         throw eventError(EVENT_ERRORS.Forbidden, "This sign-in can no longer subscribe to changes.");
       }
       // Delivery and other renewals can finish during validation. Read the current state together,
       // keeping the original start position for events created while verifying a new subscription.
       const feed = this.feedFor(principal, name, args);
+      if (principal.connectionId && principal.projects &&
+          !hasProjectGrant(this.sql, principal.userId, principal.connectionId, feed.brainId ?? "", "brain:read", this.access.base, this.now())) {
+        throw eventError(EVENT_ERRORS.Forbidden, "This sign-in can no longer subscribe to changes in this project.");
+      }
       let keyDeadline: number | null = null;
       if (principal.clientId.startsWith(API_KEY_CLIENT_PREFIX)) {
         const keyId = principal.clientId.slice(API_KEY_CLIENT_PREFIX.length);
@@ -333,7 +342,7 @@ export class EventService {
            expires_at = excluded.expires_at, updated_at = excluded.updated_at`,
         id,
         principal.userId,
-        principal.clientId,
+        subscriptionOwner(principal),
         name,
         canonicalJson(args),
         feed.brainId ?? "",
@@ -813,7 +822,7 @@ export class EventService {
   }
 
   private async subscriptionId(principal: EventPrincipal, name: string, args: SubArgs, url: string): Promise<string> {
-    return `sub_${(await sha256Hex(JSON.stringify([principal.userId, principal.clientId, url, name, canonicalJson(args)]))).slice(0, 32)}`;
+    return `sub_${(await sha256Hex(JSON.stringify([principal.userId, subscriptionOwner(principal), url, name, canonicalJson(args)]))).slice(0, 32)}`;
   }
 
   private async verifyCallback(userId: string, url: string, subscriptionId: string, secret: string): Promise<void> {
@@ -850,6 +859,10 @@ export class EventService {
     if (sub.expires_at <= now) return false;
     if (sub.client_id.startsWith(API_KEY_CLIENT_PREFIX)) {
       return !!keyAccess(this.sql, sub.user_id, sub.client_id.slice(API_KEY_CLIENT_PREFIX.length), sub.brain_id, now);
+    }
+    if (sub.client_id.startsWith(PROJECT_GRANT_PREFIX)) {
+      const family = sub.client_id.slice(PROJECT_GRANT_PREFIX.length);
+      return hasProjectGrant(this.sql, sub.user_id, family, sub.brain_id, "brain:read", this.access.base, now);
     }
     return hasReadGrant(this.sql, sub.user_id, sub.client_id, this.access.base, now);
   }

@@ -3,6 +3,7 @@ import { API_KEY_CLIENT_PREFIX, keyAccess } from "./apikeys.js";
 import { BrainError } from "./errors.js";
 import { formatReference, newDocumentId, newOpaqueId, parseReference, type ParsedReference } from "./ids.js";
 import { detectImage, extensionFor, IMAGE_TYPES } from "./images.js";
+import { hasProjectGrant, projectHash } from "./oauth.js";
 import { searchLive, type SearchResults, type SearchType } from "./search.js";
 import { one, toBytes, type Sql, type SqlValue } from "./sql.js";
 
@@ -70,6 +71,8 @@ export interface Actor {
   userId: string;
   clientId: string;
   clientName?: string;
+  /** For private transfers only. Never include a sign-in ID in task history. */
+  projectGrant?: string;
 }
 
 export interface DocumentSummary {
@@ -335,11 +338,7 @@ export class BrainStore {
     const key = projectKey(name);
     if (!key) throw new BrainError("invalid_request", "A project name is required.");
     if (key.length > 200) throw new BrainError("invalid_request", "Project names are limited to 200 characters.");
-    const existing = one<{ id: string; name: string }>(
-      this.sql,
-      `SELECT id, name FROM projects WHERE user_id = ? AND (name_key = ? OR id = ?) ORDER BY name_key = ? DESC LIMIT 1`,
-      userId, key, key, key,
-    );
+    const existing = this.lookupProject(userId, key);
     if (existing) return { name: existing.name, token: existing.id, created: false };
     this.assertNotOthersProject(userId, key);
     if (!create) throw new BrainError("not_found", `No project named "${name.trim()}" exists.`);
@@ -350,6 +349,11 @@ export class BrainStore {
       token, userId, displayName, key, this.now(),
     );
     return { name: displayName, token, created: true };
+  }
+
+  /** Only an authenticated owner can see the OAuth project picker. */
+  projectChoices(userId: string): { name: string; token: string }[] {
+    return this.sql.all("SELECT name, id AS token FROM projects WHERE user_id = ? ORDER BY name COLLATE NOCASE, id", userId);
   }
 
   listProjects(userId: string, projects?: readonly string[] | null): { name: string; token: string; activeBrains: number }[] {
@@ -366,15 +370,17 @@ export class BrainStore {
       .map((r) => ({ name: r.name, token: r.id, activeBrains: r.active }));
   }
 
-  private resolveProject(userId: string, project: string): { id: string; name: string } {
-    const key = projectKey(project);
-    const row = one<{ id: string; name: string }>(
+  /** Permission checks and tools must resolve a name or token to the same project. */
+  private lookupProject(userId: string, key: string) {
+    return one<{ id: string; name: string }>(
       this.sql,
-      `SELECT id, name FROM projects WHERE user_id = ? AND (name_key = ? OR id = ?)`,
-      userId,
-      key,
-      project.trim().toLowerCase(),
+      `SELECT id, name FROM projects WHERE user_id = ? AND (name_key = ? OR id = ?) ORDER BY name_key = ? DESC LIMIT 1`,
+      userId, key, key, key,
     );
+  }
+
+  private resolveProject(userId: string, project: string): { id: string; name: string } {
+    const row = this.lookupProject(userId, projectKey(project));
     if (!row) {
       this.assertNotOthersProject(userId, project.trim().toLowerCase());
       throw new BrainError("not_found", `No project named "${project.trim()}" exists. Open it first.`);
@@ -386,7 +392,7 @@ export class BrainStore {
   findProjectToken(userId: string, project: string): string | undefined {
     const key = projectKey(project);
     if (!key) return undefined;
-    const row = one<{ id: string }>(this.sql, `SELECT id FROM projects WHERE user_id = ? AND (name_key = ? OR id = ?)`, userId, key, key);
+    const row = this.lookupProject(userId, key);
     if (!row) this.assertNotOthersProject(userId, key);
     return row?.id;
   }
@@ -775,14 +781,16 @@ export class BrainStore {
       this.purgeLinks();
       const expires = this.transferExpiry(actor, brain.id, "upload");
       this.sql.run(
-        `INSERT INTO image_links (token_hash, kind, user_id, brain_id, image_id, title, description, actor, expires_at) VALUES (?, 'upload', ?, ?, NULL, ?, ?, ?, ?)`,
-        tokenHash,
+        `INSERT INTO image_links (token_hash, kind, user_id, brain_id, image_id, title, description, actor, expires_at, project_grant)
+         VALUES (?, 'upload', ?, ?, NULL, ?, ?, ?, ?, ?)`,
+        actor.projectGrant ? projectHash(tokenHash) : tokenHash,
         actor.userId,
         brain.id,
         title,
         (input.description ?? "").trim().slice(0, 1000),
         actorString(actor),
         expires,
+        actor.projectGrant ?? null,
       );
       return { expiresAt: iso(expires), maxBytes: this.limits.imageBytes };
     });
@@ -800,7 +808,7 @@ export class BrainStore {
       const brain = this.loadBrain(link.user_id, { brainId: link.brain_id });
       if (brain.status !== "active") throw new BrainError("brain_closed", "This brain has been closed and its content deleted.");
       const result = this.insertImage(actor, brain, { title: link.title ?? "Untitled image", description: link.description ?? "", data });
-      this.sql.run(`DELETE FROM image_links WHERE token_hash = ?`, tokenHash);
+      this.sql.run(`DELETE FROM image_links WHERE token_hash = ?`, link.token_hash);
       return { ...result, reference: formatReference(brain.project_id, brain.id) };
     });
   }
@@ -814,13 +822,15 @@ export class BrainStore {
       this.purgeLinks();
       const expires = this.transferExpiry(actor, brain.id, "download");
       this.sql.run(
-        `INSERT INTO image_links (token_hash, kind, user_id, brain_id, image_id, title, description, actor, expires_at) VALUES (?, 'download', ?, ?, ?, NULL, NULL, ?, ?)`,
-        tokenHash,
+        `INSERT INTO image_links (token_hash, kind, user_id, brain_id, image_id, title, description, actor, expires_at, project_grant)
+         VALUES (?, 'download', ?, ?, ?, NULL, NULL, ?, ?, ?)`,
+        actor.projectGrant ? projectHash(tokenHash) : tokenHash,
         actor.userId,
         brain.id,
         row.id,
         actor.clientId.startsWith(API_KEY_CLIENT_PREFIX) ? JSON.stringify({ client: actor.clientId }) : "{}",
         expires,
+        actor.projectGrant ?? null,
       );
       return { expiresAt: iso(expires), image: this.imageSummary(row) };
     });
@@ -1893,6 +1903,9 @@ export class BrainStore {
   private transferExpiry(actor: Actor, brainId: string, kind: "upload" | "download"): number {
     const now = this.now();
     const expiry = now + IMAGE_LINK_TTL_MS;
+    if (actor.projectGrant && !this.transferAllowed(actor.userId, brainId, actor.projectGrant, kind)) {
+      throw new BrainError("forbidden", "This sign-in cannot issue that image link.");
+    }
     if (!actor.clientId.startsWith(API_KEY_CLIENT_PREFIX)) return expiry;
     // The key can expire or be revoked during token generation. Recheck inside the insert transaction.
     const key = keyAccess(this.sql, actor.userId, actor.clientId.slice(API_KEY_CLIENT_PREFIX.length), brainId, now);
@@ -1900,13 +1913,23 @@ export class BrainStore {
     return Math.min(expiry, key.expiresAt ?? Infinity);
   }
 
-  private liveLink(tokenHash: string, kind: "upload" | "download"): { user_id: string; brain_id: string; image_id: string | null; title: string | null; description: string | null; actor: string } {
-    const link = one<{ kind: string; user_id: string; brain_id: string; image_id: string | null; title: string | null; description: string | null; actor: string; expires_at: number }>(
+  private transferAllowed(userId: string, brainId: string, grant: string, kind: "upload" | "download"): boolean {
+    const scope = kind === "upload" ? "brain:write" : "brain:read";
+    return hasProjectGrant(this.sql, userId, grant, brainId, scope, this.publicBase, this.now());
+  }
+
+  private liveLink(tokenHash: string, kind: "upload" | "download") {
+    const link = one<{
+      token_hash: string; kind: string; user_id: string; brain_id: string; image_id: string | null; title: string | null;
+      description: string | null; actor: string; expires_at: number; project_grant: string | null;
+    }>(
       this.sql,
-      `SELECT * FROM image_links WHERE token_hash = ?`,
-      tokenHash,
+      `SELECT * FROM image_links WHERE token_hash IN (?, ?)`,
+      tokenHash, projectHash(tokenHash),
     );
-    if (!link || link.kind !== kind || link.expires_at <= this.now()) {
+    if (!link || link.kind !== kind || link.expires_at <= this.now() ||
+        link.token_hash !== (link.project_grant === null ? tokenHash : projectHash(tokenHash)) ||
+        (link.project_grant !== null && !this.transferAllowed(link.user_id, link.brain_id, link.project_grant, kind))) {
       throw new BrainError("not_found", `This ${kind} link is invalid, already used or expired. Ask for a new one.`);
     }
     return link;

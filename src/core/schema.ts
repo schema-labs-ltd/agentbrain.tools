@@ -285,6 +285,20 @@ const MIGRATIONS: string[][] = [
     `CREATE INDEX idempotency_created ON idempotency (created_at)`,
     `CREATE INDEX idempotency_brain ON idempotency (brain_id) WHERE brain_id IS NOT NULL`,
   ],
+  [
+    // Existing codes and grants cover the whole account. New restrictions are per sign-in.
+    `ALTER TABLE oauth_codes ADD COLUMN project_id TEXT`,
+    `ALTER TABLE oauth_tokens ADD COLUMN project_id TEXT`,
+    `ALTER TABLE image_links ADD COLUMN project_grant TEXT`,
+    `CREATE INDEX image_links_grant ON image_links (project_grant) WHERE project_grant IS NOT NULL`,
+    `CREATE TABLE oauth_project_choices (
+      choice_hash TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      consent TEXT NOT NULL,
+      expires_at INTEGER NOT NULL
+    )`,
+    `CREATE INDEX oauth_choice_expiry ON oauth_project_choices (expires_at)`,
+  ],
 ];
 
 export function migrate(sql: Sql): void {

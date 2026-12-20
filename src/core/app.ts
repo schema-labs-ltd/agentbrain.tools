@@ -12,7 +12,7 @@ import type { EventService } from "./events.js";
 import { log, logError, redactPath, securityTag, truncate } from "./log.js";
 import { createMcpServer, readLimited, SERVER_VERSION } from "./mcp.js";
 import { ALL_SCOPES, consentChoices, OAuthError, type FetchFn, type OAuthService, type Scope, type TokenInfo } from "./oauth.js";
-import { clerkPageHeaders, consentPage, errorPage, PAGE_HEADERS } from "./pages.js";
+import { clerkPageHeaders, consentPage, errorPage, PAGE_HEADERS, projectChoicePage } from "./pages.js";
 import type { BrainStore } from "./store.js";
 import { registerWebsite } from "./web.js";
 import type { WebSessionService } from "./websession.js";
@@ -218,10 +218,17 @@ export function createApp(opts: AppOptions): Hono {
     // server-offered choice, even if the password or Clerk session needs a retry.
     const scopes = request.scopes.split(" ") as Scope[];
     const choices = consentChoices(scopes);
-    const selection = form.decision === "allow" && form.grant === undefined ? "requested"
-      : form.decision === "allow-selected" && choices.length > 1 ? form.grant : undefined;
+    const projectOnly = form.decision === "choose-project";
+    const hasOptions = choices.length > 1;
+    const implied = form.decision === "allow" || (projectOnly && !hasOptions);
+    const explicit = (form.decision === "allow-selected" || projectOnly) && hasOptions;
+    let selection: string | undefined;
+    if (implied && form.grant === undefined) selection = "requested";
+    if (explicit && typeof form.grant === "string") selection = form.grant;
     const grant = choices.find(choice => choice.value === selection);
-    if (!grant) return html(errorPage("Invalid access choice", "Start again from your agent and choose which permissions to grant."), 400);
+    if (!grant || form.project !== undefined || form.choice_id !== undefined) {
+      return html(errorPage("Invalid access choice", "Start again from your agent and choose which permissions to grant."), 400);
+    }
     const retry = (status: number, error: string, email?: string) => {
       const result = oauth.recordFailedAttempt(request.id);
       if (result === "expired") return expired();
@@ -236,6 +243,7 @@ export function createApp(opts: AppOptions): Hono {
           redirectHost: new URL(request.redirect_uri).host || request.redirect_uri,
           scopes,
           selected: grant.value,
+          projectOnly,
           error,
           email,
           clerk: clerkUi,
@@ -244,7 +252,20 @@ export function createApp(opts: AppOptions): Hono {
       );
     };
     const approve = async (userId: string) => {
-      const code = await oauth.issueCode({ ...request, scopes: grant.scopes.join(" ") }, userId);
+      const reviewed = { ...request, scopes: grant.scopes.join(" ") };
+      if (projectOnly) {
+        const choiceId = await oauth.startProjectChoice(reviewed, userId);
+        if (!choiceId) return expired();
+        const page = projectChoicePage({
+          choiceId,
+          clientName: oauth.getClient(request.client_id)?.client_name ?? "An unnamed client",
+          redirectHost: new URL(request.redirect_uri).host || request.redirect_uri,
+          scopes: grant.scopes,
+          projects: store.projectChoices(userId),
+        });
+        return new Response(page, { headers: PAGE_HEADERS });
+      }
+      const code = await oauth.issueCode(reviewed, userId);
       if (!code) return expired();
       return redirectWith(request.redirect_uri, { code, state: request.state, iss: base });
     };
@@ -260,6 +281,22 @@ export function createApp(opts: AppOptions): Hono {
     const valid = await verifyPassword(password, user?.password_hash ?? "pbkdf2-sha256$100000$00$00");
     if (!user || !valid) return retry(401, "That email and password do not match.", email);
     return approve(user.id);
+  });
+
+  app.post("/authorize/project", async (c) => {
+    const form = await c.req.parseBody({ all: true });
+    const invalid = () => new Response(errorPage("Project unavailable", "Start again from your agent and select one of your projects."),
+      { status: 400, headers: PAGE_HEADERS });
+    const deny = form.decision === "deny";
+    if (typeof form.choice_id !== "string" || !form.choice_id ||
+        Object.keys(form).some(key => !["choice_id", "decision", "project"].includes(key)) ||
+        (!deny && (form.decision !== "approve-project" || typeof form.project !== "string" || !form.project))) return invalid();
+    const result = await oauth.finishProjectChoice(form.choice_id, deny ? null : String(form.project));
+    if (!result) return invalid();
+    return redirectWith(result.uri, {
+      ...(result.code ? { code: result.code } : { error: "access_denied", error_description: "The user denied access." }),
+      state: result.state, iss: base,
+    });
   });
 
   // ------------------------------------------------------------------ tokens
@@ -377,7 +414,7 @@ export function createApp(opts: AppOptions): Hono {
       const res = await transport.handleRequest(c.req.raw, {
         authInfo: { token: "", clientId: auth.clientId, scopes: auth.scopes, expiresAt: Math.floor(auth.expiresAt / 1000) },
       });
-      // A call outside an API key's limits: keep the JSON-RPC body, which explains the limit, but answer 403.
+      // Keep the JSON-RPC error body for calls outside a key or sign-in's limits.
       if (state.forbidden) return new Response(res.body, { status: 403, headers: res.headers });
       return res;
     } finally {

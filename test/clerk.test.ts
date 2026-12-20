@@ -275,6 +275,46 @@ describe("MCP OAuth with Clerk", () => {
     expect(t.oauth.getPendingRequest(independent.id)).toEqual(independent);
   });
 
+  it("binds the one-project choice to the verified Clerk account and omits the SDK from the picker", async () => {
+    const clerk = await fakeClerk();
+    const t = clerkInstance(clerk);
+    clerk.users.set("user_a", { id: "user_a", email: "a@example.com" });
+    clerk.users.set("user_b", { id: "user_b", email: "b@example.com" });
+    const a = await agentFor(t, await clerk.token("user_a"));
+    const b = await agentFor(t, await clerk.token("user_b"));
+    const one = (await a.call("create_brain", { project: "Western field" })).body;
+    await a.call("create_brain", { project: "Eastern field" });
+    const other = (await b.call("create_brain", { project: "Private yard" })).body;
+    const { client_id } = await registerClient(t.fetch, "Survey reader");
+    const choose = async (project: string) => {
+      const token = await clerk.token("user_a");
+      const { res, verifier, redirect } = await authorize(t.fetch, client_id, {
+        clerkToken: token, grant: "read", decision: "choose-project",
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-security-policy")).not.toContain(FAPI);
+      const html = await res.text();
+      expect(html).toContain("Western field");
+      expect(html).toContain("Eastern field");
+      expect(html).not.toMatch(/Private yard|<script|clerk_token/);
+      expect(html).not.toContain(token);
+      const choice_id = /name="choice_id" value="([^"]+)"/.exec(html)![1]!;
+      const result = await t.fetch(BASE + "/authorize/project", {
+        method: "POST", redirect: "manual", body: new URLSearchParams({ choice_id, decision: "approve-project", project }),
+      });
+      return { result, verifier, redirect };
+    };
+    expect((await choose(other.project.token)).result.status).toBe(400);
+    const { result, verifier, redirect } = await choose(one.project.token);
+    expect(result.status).toBe(302);
+    const code = new URL(result.headers.get("location")!).searchParams.get("code")!;
+    const pair = await t.oauth.exchangeCode(client_id, code, verifier, redirect, BASE + "/mcp");
+    expect(pair.scope).toBe("brain:read");
+    const limited = await connect(t.fetch, pair.access_token);
+    expect((await limited.call("list_brains")).body.brains).toMatchObject([{ reference: one.reference }]);
+    for (const agent of [a, b, limited]) await agent.client.close();
+  });
+
   it("keeps a read-only choice through a Clerk session retry and the code exchange", async () => {
     const clerk = await fakeClerk();
     const t = clerkInstance(clerk);

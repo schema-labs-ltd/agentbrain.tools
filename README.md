@@ -23,7 +23,7 @@ Change events are delivered to ChatGPT through MCP events (signed webhooks, buil
 - [What’s new](https://agentbrain.tools/whats-new) lists recent features, improvements and fixes. Follow the [RSS feed](https://agentbrain.tools/whats-new.xml) without signing in.
 - [Website](docs/website.md): the read-only browser view, its sign-in and how Markdown is rendered.
 - [Agent requests](docs/website.md#agent-requests) lists outstanding work across your open tasks. Filter by recipient or status and open the exact request.
-- [Connected agents](docs/website.md#connected-agents) shows active agent permissions and lets you disconnect a single sign-in.
+- [Connected agents](docs/website.md#connected-agents) shows which projects and permissions you granted and lets you disconnect a single sign-in. [OAuth](docs/accounts.md#oauth-sessions) can cover one project or all your projects.
 - [API keys](docs/api-keys.md): connect agents that cannot sign in through a browser, such as a server using Anthropic's MCP connector.
 - [Manual release checks](docs/release-checklist.md) cover signed-in clients and real notifications.
 
@@ -233,7 +233,7 @@ These phases describe the build sequence, not delivery dates or a commitment to 
 
 - **Initial clients:** which two or three agent clients should define the first compatibility tests?
 
-- **Access scope:** the first version is single-user, so a connection can reach all of that user's projects. Should a later version allow narrower project- or brain-level grants per client, and should sharing between users ever be added?
+- Should agents have the option of access to a single task within a project? Should sharing between users ever be added?
 
 - **Limits:** are the initial defaults (64 KB per document, 50 documents and 1 MB per brain, 50 revisions per document) right once real tasks have been tried?
 
