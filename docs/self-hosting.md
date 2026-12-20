@@ -108,6 +108,10 @@ The server fetches both documents over HTTPS using its normal certificate and ho
 
 ### Test reports
 
+On pull requests and before deployment, `verify` checks each required job and the original step outcomes for type checking, unit tests, the build, the Docker runtime check, Terraform formatting and validation. A missing or skipped mandatory step fails verification even if its job reports success. The browser, plugin, documentation and additional Docker checks must match the selection for the changed paths.
+
+`npm test` also reads the CI and Deploy workflow files to check their dependencies. Deploy requires CI before applying infrastructure and runs the anonymous check after rollout. Making `verify` a required check for merging is a separate repository setting.
+
 GitHub Actions keeps three test artifacts for seven days. Download them from the workflow run.
 
 - `unit-tests` contains the Vitest JUnit report. It omits captured console output.
