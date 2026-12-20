@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BrainError } from "../src/core/errors.js";
 import { parseReference } from "../src/core/ids.js";
 import { migrate } from "../src/core/schema.js";
@@ -130,6 +130,40 @@ describe("access", () => {
     const again = store.createBrain(a1, { project: brain.project.token });
     expect(again.project).toEqual(brain.project);
     expect(store.listProjects(a1.userId)).toHaveLength(1);
+  });
+});
+
+describe("task indexes", () => {
+  it("reads only summaries and derives usage from the same live rows", () => {
+    const { sql, alice, a1, a2 } = setup();
+    const store = new BrainStore(sql, DEFAULT_LIMITS, () => 1234);
+    const { reference, usage } = store.createBrain(a1, { project: "Example", title: "Notes" });
+    expect(usage).toMatchObject({ documents: 0, bytes: 0, images: 0, imageBytes: 0 });
+    const add = (title: string) => store.createDocument(a1, reference, { title, markdown: "🍏\0" }).document;
+    const first = add("First");
+    const deleted = add("Deleted");
+    const second = add("Second");
+    store.deleteDocument(a1, reference, { id: deleted.id, baseRevision: 1 });
+    const ask = (title: string) => store.createRequest(a1, reference, { title, to: "Agent B", details: "Private notes" }).request;
+    const open = ask("Open");
+    const done = ask("Done");
+    const pending = ask("Pending");
+    store.updateRequest(a2, reference, { id: done.id, baseRevision: 1, status: "done" });
+    const accepted = store.updateRequest(a2, reference, { id: pending.id, baseRevision: 1, status: "accepted", result: "On it" });
+
+    const reads = vi.spyOn(sql, "all");
+    const index = store.getIndex(alice, reference);
+    expect(index.documents).toEqual([first, second]);
+    expect(index.requests).toEqual([open, accepted.request].map(({ details, ...summary }) => summary));
+    expect(index.cursor).toBe(accepted.cursor);
+    expect(index.usage).toEqual({ ...usage, documents: 2, bytes: 10 });
+    const columns = reads.mock.results.flatMap((r) => r.type === "return" ? r.value.flatMap(Object.keys) : []);
+    expect(columns).not.toContain("body");
+    expect(columns).not.toContain("details");
+    expect(reads.mock.calls.length).toBeLessThanOrEqual(4); // Task, documents, images and requests.
+    reads.mockRestore();
+    expect(store.readDocuments(alice, reference, [first.id]).documents[0]?.markdown).toBe("🍏\0");
+    expect(store.readRequests(alice, reference, [open.id]).requests).toEqual([open]);
   });
 });
 

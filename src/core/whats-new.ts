@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "faster-task-index",
+    type: "improved",
+    title: "Refresh large task indexes faster",
+    text: "Agents can check revisions, outstanding requests and storage totals without loading every document and request in full. Use read_index to catch up, then open the items you need.",
+  },
+  {
+    date: "2026-12-20",
     id: "keyboard-updates",
     type: "fixed",
     title: "Keep your place when reading updates by keyboard",
