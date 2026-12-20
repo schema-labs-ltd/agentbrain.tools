@@ -2,7 +2,7 @@ import { FAVICON_LINK } from "./assets.js";
 import { clerkScripts, type ClerkPage } from "./clerkui.js";
 import { SEARCH_MAX_LENGTH, type SearchHit, type SearchResults } from "./search.js";
 import { escapeHtml as esc, imageReference, renderMarkdown, safeHref } from "./markdown.js";
-import type { ApiKeySummary } from "./apikeys.js";
+import { KEY_LIFETIMES, type ApiKeySummary } from "./apikeys.js";
 import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisions.js";
 import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
 import { NEWS_FEED } from "./rss.js";
@@ -198,12 +198,13 @@ ${user ? '<form method="post" action="/logout"><button class="btn" type="submit"
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="same-origin">${FAVICON_LINK}${feed}<title>${esc(title)} · Agent Brain</title><style>${STYLE}${styles}</style></head><body>${header}<main class="wrap">${body}</main></body></html>`;
 }
 
-function when(isoString: string): string {
+function when(isoString: string, seconds = false): string {
   const d = new Date(isoString);
   const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const hh = String(d.getUTCHours()).padStart(2, "0");
   const mm = String(d.getUTCMinutes()).padStart(2, "0");
-  return `<time datetime="${esc(isoString)}">${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${hh}:${mm} UTC</time>`;
+  const ss = seconds ? ":" + String(d.getUTCSeconds()).padStart(2, "0") : "";
+  return `<time datetime="${esc(isoString)}">${d.getUTCDate()} ${months[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${hh}:${mm}${ss} UTC</time>`;
 }
 
 function size(bytes: number): string {
@@ -986,6 +987,7 @@ function accessLabel(k: ApiKeySummary): string {
 }
 
 const KEY_STYLE = CONFIRM_STYLE + `
+.panel select { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:inherit; font:inherit; font-size:16px; }
 .item > .keyrow { display:flex; flex-wrap:wrap; align-items:center; gap:12px 16px; }
 .keyrow .grow { flex:1 1 260px; min-width:0; }
 .keyrow .disconnect[open] { flex:1 0 100%; min-width:0; }
@@ -997,17 +999,17 @@ function apiKeyRow(k: ApiKeySummary): string {
   const id = esc(k.id);
   const projects = k.projects ? `Only ${k.projects.map((p) => esc(p.name)).join(", ")}` : "All projects";
   return `<li class="item"><div class="keyrow"><div class="grow"><div class="name">${name}</div>
-<div class="meta"><span>${hint}</span><span>${accessLabel(k)}</span><span>${projects}</span><span>Created ${when(k.createdAt)}</span><span>${k.lastUsedAt ? `Last used ${when(k.lastUsedAt)}` : "Never used"}</span></div></div>
+<div class="meta"><span>${hint}</span><span>${accessLabel(k)}</span><span>${projects}</span><span>${k.expiresAt ? `Expires ${when(k.expiresAt, true)}` : "No expiry"}</span><span>Created ${when(k.createdAt)}</span><span>${k.lastUsedAt ? `Last used ${when(k.lastUsedAt)}` : "Never used"}</span></div></div>
 <details class="disconnect" name="revoke"><summary class="btn danger"><span class="start">Revoke…</span><span class="cancel">Cancel</span><span class="sr"> ${name} ${hint}</span></summary>
 <form method="post" action="/keys/${id}/revoke">
-<p id="impact-${id}">Revoke <strong>${name}</strong> (${hint})? Agents using this key will lose access and its event subscriptions will be removed. You can’t undo this. Other keys and tasks stay as they are.</p>
+<p id="impact-${id}">Revoke <strong>${name}</strong> (${hint})? Agents using this key will lose access and its event subscriptions will be removed. Its temporary image links will stop working. You can’t undo this. Other keys, tasks and public image URLs stay as they are.</p>
 <button class="btn" type="submit" aria-describedby="impact-${id}">Revoke this key</button>
 </form></details></div></li>`;
 }
 
 export function apiKeysPage(user: SiteUser, v: ApiKeysView): string {
   const created = v.created
-    ? `<div class="notice" role="status"><strong>Copy this key now.</strong> It will not be shown again. Anyone with it can act as you within its limits.</div>
+    ? `<div class="notice" role="status"><strong>Copy this key now.</strong> It will not be shown again. Anyone with it can act as you within its limits. ${v.created.summary.expiresAt ? `It expires on ${when(v.created.summary.expiresAt, true)}.` : "It stays active until revoked."}</div>
 <code class="ref secret" id="new-key">${esc(v.created.key)}</code>
 <p class="muted">Send it as <code>Authorization: Bearer &lt;key&gt;</code> to <code>${esc(v.mcpUrl)}</code>, for example:</p>
 <pre class="example">curl ${esc(v.mcpUrl)} \\
@@ -1035,6 +1037,9 @@ ${created}
 ${v.error ? `<p class="error" role="alert">${esc(v.error)}</p>` : ""}
 <label class="field" for="key-name">Name</label>
 <input id="key-name" name="name" type="text" maxlength="100" required placeholder="Change Request intake agent" autocomplete="off">
+<label class="field" for="key-lifetime">Key lifetime</label>
+<select id="key-lifetime" name="lifetime" aria-describedby="lifetime-hint">${KEY_LIFETIMES.map(({ value, label }) => `<option value="${value}">${label}</option>`).join("")}</select>
+<p class="muted" id="lifetime-hint">Choose how long the agent needs access. When the key expires, requests and event delivery stop and the key leaves this list.</p>
 <fieldset><legend>Access</legend>
 <label class="choice"><input type="radio" name="access" value="write" checked><span>Read and write: read, create and change brains and documents</span></label>
 <label class="choice"><input type="radio" name="access" value="read"><span>Read-only</span></label>

@@ -17,6 +17,21 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "end-image-transfers",
+    type: "improved",
+    title: "End temporary image transfers with a key",
+    text: "Revoking a key now cancels its temporary image upload and download links. New links also end when the key expires. Public image URLs still work until you delete the image or close the task.",
+  },
+  {
+    date: "2026-12-20",
+    id: "temporary-api-keys",
+    type: "new",
+    title: "Give a temporary agent a time limit",
+    text: "Choose a lifetime from one hour to 90 days when you create a key. The agent loses access and event deliveries stop at the time shown. Existing keys keep working as before.",
+    link: { label: "Manage API keys", href: "/keys" },
+  },
+  {
+    date: "2026-12-20",
     id: "search-imported-text",
     type: "fixed",
     title: "Find text after a zero character",

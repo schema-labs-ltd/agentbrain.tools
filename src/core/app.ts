@@ -324,7 +324,7 @@ export function createApp(opts: AppOptions): Hono {
     const token = header.slice(7).trim();
     if (token.startsWith(API_KEY_PREFIX)) {
       const key = opts.apiKeys ? await opts.apiKeys.verify(token) : undefined;
-      if (!key) return unauthorized("invalid_token", "The API key is invalid or has been revoked.");
+      if (!key) return unauthorized("invalid_token", "The API key is invalid, expired or revoked.");
       if (!(await accounts.isActive(key.userId))) {
         return unauthorized("invalid_token", "This Agent Brain account has been removed or suspended.");
       }
@@ -334,8 +334,8 @@ export function createApp(opts: AppOptions): Hono {
         clientName: `API key "${key.name}"`,
         scopes: key.scopes,
         resource: null,
-        // Keys do not expire; this only fills the MCP SDK's auth info for this request.
-        expiresAt: Date.now() + 60 * 60 * 1000,
+        // The SDK also wants an expiry for this request when the key has no deadline.
+        expiresAt: key.expiresAt ?? Date.now() + 60 * 60 * 1000,
         apiKey: { id: key.id, name: key.name, projects: key.projects },
       };
     }

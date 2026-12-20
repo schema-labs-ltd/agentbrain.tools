@@ -488,7 +488,12 @@ export function registerWebsite(
       const raw = form.projects;
       const projects = (Array.isArray(raw) ? raw : raw ? [raw] : []).map(String);
       try {
-        const created = await apiKeys.create(user.userId, { name: String(form.name ?? ""), access: String(form.access ?? "") as KeyAccess, projects });
+        const created = await apiKeys.create(user.userId, {
+          name: String(form.name ?? ""),
+          access: String(form.access ?? "") as KeyAccess,
+          projects,
+          lifetime: String(form.lifetime ?? "never"),
+        });
         return html(apiKeysPage(user, keysView(user.userId, { created })), 201);
       } catch (e) {
         if (e instanceof BrainError) return html(apiKeysPage(user, keysView(user.userId, { error: e.message })), 400);
@@ -502,7 +507,7 @@ export function registerWebsite(
     signedIn(async (c, user) => {
       if (!sameOrigin(c)) return html(messagePage("Request blocked", "That request came from another site.", user), 403);
       if (!apiKeys.revoke(user.userId, c.req.param("id")!)) {
-        return html(messagePage("Not found", "That key does not exist or was already revoked.", user), 404);
+        return html(messagePage("Not found", "That key does not exist, has expired or was already revoked.", user), 404);
       }
       return redirect("/keys?revoked=1");
     }),

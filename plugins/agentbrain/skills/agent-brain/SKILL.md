@@ -124,11 +124,12 @@ On every write: pass `base_revision` from your read, add a one-line `change_summ
 
 Use an image when a picture carries something text cannot: a bug screenshot, a UI mock-up, a flow or architecture diagram, a chart, a whiteboard photo. PNG, JPEG, GIF and WebP only; SVG is refused. No decorative images, no screenshots of text you could write, nothing showing a secret or personal data: **every image is public to anyone with its link.**
 
-- **Adding.** With a shell and a file: `create_image_upload`, then `curl --fail --upload-file <file> '<upload_url>'` (one use, 15 minutes). For a public https URL or a file link your app gave you: `upload_image` with `source_url`. For a small image you hold as data: `upload_image` with `data_base64`.
+- **Adding.** With a shell and a file, use `create_image_upload`, then `curl --fail --upload-file <file> '<upload_url>'` for one upload. For a public https URL or a file link your app gave you, use `upload_image` with `source_url`. For a small image you hold as data, use `upload_image` with `data_base64`.
 - **Retrying.** Give each `upload_image` a unique `idempotency_key`. After a timeout, repeat the same arguments and key. For 24 hours while the task is open, a completed upload returns the original result even if the `source_url` has expired. Check `read_index` before starting a fresh upload.
 - **Describing.** A stable noun-phrase title, and a description of what it shows and why it matters. Others choose from the index, and a model without vision relies on the description.
 - **Linking.** In brain documents, refer to it as `![Checkout mock-up](image:<id>)`; the website renders it and agents see the ID. Every upload also returns a public `url` (also in `read_index`) that works without sign-in until the image is deleted or the brain closed: use it to show the image in a GitHub issue or PR or another tool, as `![Checkout mock-up](<url>)`.
-- **Reading.** `read_image` returns the picture to look at; `as: "url"` gives a 15-minute download link instead. Fetch only what you need.
+- **Reading.** `read_image` returns the picture to look at. Use `as: "url"` for a private download link. Fetch only what you need.
+- **Private transfers.** Check `expiresAt`. Upload and download links last up to 15 minutes. Expiry or revocation of the issuing API key ends them sooner. Public image URLs stay available until deletion or task closure.
 - **Changing.** Pixels never change: upload the new version, update the documents that point at it, then `delete_image` the old one. `update_image` fixes a title or description.
 
 ## Conflicts

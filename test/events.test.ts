@@ -715,15 +715,47 @@ it("keeps ordered delivery after a 413 and an exhausted retry", async () => {
 });
 
 describe("API key webhooks", () => {
-  async function receiver(t: ReturnType<typeof setup>, access: "read" | "write", projects?: string[]) {
+  async function receiver(t: ReturnType<typeof setup>, access: "read" | "write", projects?: string[], lifetime?: string) {
     const userId = t.store.findUserByEmail(OWNER.email)!.id;
-    const { key, summary } = await t.apiKeys.create(userId, { name: "Headless", access, projects });
+    const { key, summary } = await t.apiKeys.create(userId, { name: "Headless", access, projects, lifetime });
     const { client } = await connect(t.fetch, key);
     const subscribe = (name: string, args: Record<string, string>) => client.request({
       method: "events/subscribe", params: { name, arguments: args, delivery: { mode: "webhook", url: HOOK, secret: SECRET } },
-    } as never, z.object({ id: z.string() }));
+    } as never, z.object({ id: z.string(), refreshBefore: z.string() }));
     return { client, subscribe, key, revoke: () => t.apiKeys.revoke(userId, summary.id), userId };
   }
+
+  it("caps new and renewed subscriptions at key expiry and frees the slot without a delivery run", async () => {
+    const t = setup(undefined, 0, { maxSubscriptionsPerUser: 1 });
+    await t.ready();
+    const bot = await receiver(t, "read", undefined, "1h");
+    const other = await receiver(t, "read");
+    const actor = { userId: bot.userId, clientId: "fixture" };
+    const { reference } = t.store.createBrain(actor, { project: "Trial" });
+    const first = await bot.subscribe("brain.changed", { reference });
+    expect(first.refreshBefore).toBe(new Date(3_600_000).toISOString());
+    t.advance(3_599_999);
+    expect(await bot.subscribe("brain.changed", { reference })).toEqual(first);
+    t.advance(1);
+    await other.subscribe("brain.changed", { reference });
+    expect(t.events.subscriptionCount()).toBe(1);
+    t.store.createDocument(actor, reference, { title: "Report", markdown: "A" });
+    await t.events.deliver();
+    expect(t.hooks()).toHaveLength(1);
+    await bot.client.close();
+    await other.client.close();
+  });
+
+  it("refuses a key that expires while its callback is being verified", async () => {
+    const t = setup((hit) => {
+      if (hit.json.type === "verification") t.advance(3_600_000);
+    });
+    await t.ready();
+    const bot = await receiver(t, "read", undefined, "1h");
+    await expect(bot.subscribe("request.opened", { to: "Agent" })).rejects.toMatchObject({ code: -32024 });
+    expect(t.events.subscriptionCount()).toBe(0);
+    await bot.client.close();
+  });
 
   it("rejects a subscription when the API key is revoked during callback verification", async () => {
     const arrived = deferred<string>();
@@ -836,17 +868,18 @@ describe("API key webhooks", () => {
     await a.client.close();
   });
 
-  it.each(["revoked", "disabled", "expired"])("stops a queued batch when the key, account or subscription is %s", async (change) => {
+  it.each(["revoked", "disabled", "expired", "key expired"])("stops a queued batch when the key, account or subscription is %s", async (change) => {
     const t = setup((hit) => {
       if (hit.json.name) {
         if (change === "revoked") bot.revoke();
         if (change === "disabled") t.sql.run("UPDATE users SET disabled = 1 WHERE id = ?", bot.userId);
         if (change === "expired") t.advance(8 * 86_400_000);
+        if (change === "key expired") t.advance(3_600_000);
       }
     });
     const a = await agent(t);
     const { reference } = (await a.call("create_brain", { project: "P" })).body;
-    const bot = await receiver(t, "read");
+    const bot = await receiver(t, "read", undefined, change === "key expired" ? "1h" : undefined);
     await bot.subscribe("brain.changed", { reference });
     await t.events.deliver();
     for (const title of ["First", "Second"]) await a.call("create_document", { reference, title, markdown: "x" });

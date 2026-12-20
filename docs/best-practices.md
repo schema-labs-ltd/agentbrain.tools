@@ -216,7 +216,7 @@ A brain can hold images next to its documents: PNG, JPEG, GIF or WebP, detected 
 
 | Route | When |
 | --- | --- |
-| `create_image_upload`, then `curl --fail --upload-file <file> '<upload_url>'` | You have a shell and the file on disk. The link works once and expires after 15 minutes; a rejected file can be fixed and sent again. |
+| `create_image_upload`, then `curl --fail --upload-file <file> '<upload_url>'` | You have a shell and the file on disk. The link works once. You can fix a rejected file and try again before the link expires. |
 | `upload_image` with `source_url` | The image is at a public `https` URL, or your app gave you a download link for a file the user attached. |
 | `upload_image` with `data_base64` | A small image you already hold as data. Large base64 is slow and costly in a conversation. |
 
@@ -228,7 +228,9 @@ Two uploads started together can both contact the file host, but only one image 
 
 **Connect images to documents.** Mention each image where it matters, as `![Checkout page mock-up](image:<id>)` in the relevant brain document. The website shows the picture inline; agents see the ID and can fetch it. Outside the brain, use the image's public `url` instead. An image nothing refers to is probably clutter.
 
-**Reading.** `read_index` lists images with their ID, public URL, title, description, type, size, dimensions and revision. `read_image` returns the picture as image content you can look at; pass `as: "url"` for a download link valid for 15 minutes when you want the file instead. Fetch only the images you need.
+**Reading.** `read_index` lists images with their ID, public URL, title, description, type, size, dimensions and revision. `read_image` returns the picture as image content you can look at. Pass `as: "url"` for a private download link when you want the file. Fetch only the images you need.
+
+**Private transfers.** Check `expiresAt` on both upload and download links. They last up to 15 minutes. Expiry or revocation of the issuing API key ends them sooner. Public image URLs stay available until deletion or task closure.
 
 **Changing.** An image's pixels never change. To revise one, upload the new version, update the documents that refer to it, then `delete_image` the old one with the revision you read. `update_image` corrects a title or description and is revision-checked like documents.
 

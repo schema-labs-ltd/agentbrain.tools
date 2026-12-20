@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_KEYS_PER_USER } from "../src/core/apikeys.js";
+import { sha256Hex } from "../src/core/crypto.js";
 import { BASE, connect, OWNER, signIn, testInstance } from "./helpers.js";
 
 type T = ReturnType<typeof testInstance>;
@@ -19,8 +20,9 @@ async function session(t: T): Promise<string> {
 }
 
 /** Create a key through the website form, as a signed-in user would. */
-async function createKey(t: T, cookie: string, fields: { name: string; access?: string; projects?: string[] }, origin = BASE) {
+async function createKey(t: T, cookie: string, fields: { name: string; access?: string; projects?: string[]; lifetime?: string }, origin = BASE) {
   const body = new URLSearchParams({ name: fields.name, access: fields.access ?? "write" });
+  if (fields.lifetime !== undefined) body.set("lifetime", fields.lifetime);
   for (const p of fields.projects ?? []) body.append("projects", p);
   const res = await t.fetch(`${BASE}/keys`, {
     method: "POST",
@@ -52,6 +54,76 @@ async function call(t: T, key: string, name: string, args: Record<string, unknow
 }
 
 describe("API keys", () => {
+  it("ends temporary access at the displayed deadline, leaving other keys active", async () => {
+    let now = Date.parse("2026-12-10T15:02:03Z");
+    const t = testInstance({}, { now: () => now });
+    const cookie = await session(t);
+    const userId = t.store.findUserByEmail(OWNER.email)!.id;
+    const { token } = t.store.openProject(userId, "Orchard", true);
+    const page = async () => (await t.fetch(BASE + "/keys", { headers: { cookie } })).text();
+    const permanent = await createKey(t, cookie, { name: "Ongoing" });
+    const { res, html, key } = await createKey(t, cookie, { name: "Trial", lifetime: "1h", access: "read", projects: [token] });
+    expect(res.status).toBe(201);
+    const deadline = "2026-12-10T16:02:03.000Z";
+    expect(html).toContain(deadline);
+    expect(html).toContain("16:02:03 UTC");
+    expect(await page()).toContain(deadline);
+    expect(await page()).not.toContain(key);
+    expect(t.apiKeys.list(userId).find(k => k.name === "Trial")).toMatchObject({ expiresAt: deadline, access: "read", projects: [{ token }] });
+    expect((await call(t, key!, "create_brain", { project: "Orchard" })).status).toBe(403);
+    expect((await call(t, key!, "list_brains", { project: "Other" })).status).toBe(403);
+    now += 3_599_999;
+    expect((await call(t, key!, "list_projects")).status).toBe(200);
+    now++;
+    const expired = await call(t, key!, "list_projects");
+    expect(expired.status).toBe(401);
+    expect(expired.text).toContain("expired");
+    expect(await page()).not.toContain("Trial");
+    expect(t.apiKeys.list(userId)).toMatchObject([{ name: "Ongoing", expiresAt: null }]);
+    expect((await call(t, permanent.key!, "list_projects")).status).toBe(200);
+    // Older servers only look up the bare digest and do not understand deadlines.
+    expect(t.sql.all("SELECT id FROM api_keys WHERE key_hash = ?", await sha256Hex(key!))).toEqual([]);
+    expect(JSON.stringify(t.sql.all("SELECT * FROM api_keys"))).not.toContain(key);
+  });
+
+  it("accepts the offered lifetimes, allows early revocation and rejects ambiguous choices", async () => {
+    const now = Date.parse("2026-01-31T23:59:59Z");
+    const t = testInstance({}, { now: () => now });
+    const cookie = await session(t);
+    const userId = t.store.findUserByEmail(OWNER.email)!.id;
+    for (const [lifetime, days] of [["24h", 1], ["7d", 7], ["30d", 30], ["90d", 90], ["never", 0]] as const) {
+      const { res, key } = await createKey(t, cookie, { name: lifetime, lifetime });
+      expect(res.status).toBe(201);
+      const [active] = t.apiKeys.list(userId);
+      expect(active!.expiresAt).toBe(days ? new Date(now + days * 86_400_000).toISOString() : null);
+      expect(t.apiKeys.revoke(userId, active!.id)).toBe(true);
+      expect(await t.apiKeys.verify(key!)).toBeUndefined();
+    }
+    for (const values of [[""], ["0"], ["-1"], ["forever"], ["constructor"], ["1h", "never"]]) {
+      const body = new URLSearchParams({ name: "Trial", access: "read" });
+      for (const value of values) body.append("lifetime", value);
+      const res = await t.fetch(BASE + "/keys", { method: "POST", headers: { origin: BASE, cookie }, body });
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain("Choose a valid key lifetime");
+    }
+    expect(t.apiKeys.list(userId)).toEqual([]);
+  });
+
+  it("releases expired slots atomically without relying on a visit or a timer", async () => {
+    let now = 1_800_000_000_000;
+    const t = testInstance({}, { now: () => now });
+    await t.ready();
+    const userId = t.store.findUserByEmail(OWNER.email)!.id;
+    await t.apiKeys.create(userId, { name: "Short", access: "read", lifetime: "1h" });
+    const create = () => t.apiKeys.create(userId, { name: "Agent", access: "read" });
+    for (let i = 1; i < MAX_KEYS_PER_USER; i++) await create();
+    await expect(create()).rejects.toMatchObject({ code: "limit_exceeded" });
+    now += 3_600_000;
+    const attempts = await Promise.allSettled([create(), create()]);
+    expect(attempts.filter(a => a.status === "fulfilled")).toHaveLength(1);
+    expect(t.apiKeys.list(userId)).toHaveLength(MAX_KEYS_PER_USER);
+  });
+
   it("allows exactly one concurrent create per remaining slot, including after revocation", async () => {
     const t = testInstance();
     const cookie = await session(t);

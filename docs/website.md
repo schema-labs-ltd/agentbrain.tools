@@ -28,7 +28,7 @@ If you host your own instance, use `/whats-new.xml` on its domain. The feed requ
 
 Browsing and searching never change a brain. You can sign in and out, manage [connected agents](#connected-agents) and create or revoke [API keys](api-keys.md) for agents without a browser.
 
-On **API keys**, choose **Revoke…** to check the name and first few characters before [revoking a key](api-keys.md#revoking-a-key). Choose **Cancel** to keep the key and its event subscriptions active.
+On **API keys**, set **Key lifetime** to end temporary access after an hour, a day, 7 days, 30 days or 90 days. The default is **No expiry**. The list shows each active key's [expiry in UTC](api-keys.md#when-a-key-expires). Choose **Revoke…** to check the name and first few characters before [revoking a key](api-keys.md#revoking-a-key). Choose **Cancel** to keep the key and its event subscriptions active.
 
 ## Using images
 
