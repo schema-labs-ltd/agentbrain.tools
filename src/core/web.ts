@@ -11,12 +11,15 @@ import { BrainError } from "./errors.js";
 import { parseReference } from "./ids.js";
 import { renderMarkdown } from "./markdown.js";
 import { SERVER_VERSION } from "./mcp.js";
+import { COMPARISON_BYTES, compareLines } from "./revisions.js";
 import { SEARCH_MAX_LENGTH } from "./search.js";
 import {
   apiKeysPage,
   type ApiKeysView,
   brainPage,
   closedBrainPage,
+  comparisonPage,
+  type ComparisonView,
   documentPage,
   imagePage,
   landingPage,
@@ -30,6 +33,11 @@ import {
 } from "./site.js";
 import type { BrainStore } from "./store.js";
 import { WEB_SESSION_TTL_MS, type WebSessionService } from "./websession.js";
+
+function revisionNumber(values: string[]): number | undefined {
+  const n = Number(values[0]);
+  return values.length === 1 && Number.isSafeInteger(n) && n > 0 && String(n) === values[0] ? n : undefined;
+}
 
 /**
  * The read-only website: each person signs in (through Clerk, or with the owner
@@ -276,6 +284,33 @@ export function registerWebsite(
   );
 
   app.get(
+    "/brains/:project/:brain/documents/:doc/compare",
+    signedIn((c, user) => {
+      const reference = referenceOf(c);
+      const brain = store.describeBrain(user.userId, reference);
+      if (brain.status !== "active") return html(closedBrainPage(user, brain));
+      const id = c.req.param("doc")!;
+      const history = store.documentHistory(user.userId, reference, id).revisions;
+      const query = new URL(c.req.url).searchParams;
+      const from = revisionNumber(query.getAll("from"));
+      const to = revisionNumber(query.getAll("to"));
+      const before = history.find((h) => h.revision === from);
+      const after = history.find((h) => h.revision === to);
+      const show = (status: number, result: ComparisonView["result"]) =>
+        new Response(comparisonPage(user, { brain, id, history, before, after, result }), {
+          status, headers: { ...SITE_HEADERS, "cache-control": "private, no-store" },
+        });
+      if (!from || !to || from >= to) return show(400, "invalid");
+      if (!before || !after) return show(404, "missing");
+      if (Math.max(before.bytes, after.bytes) > COMPARISON_BYTES) return show(413, "large");
+      const a = store.savedRevision(user.userId, reference, id, from);
+      const b = store.savedRevision(user.userId, reference, id, to);
+      const lines = compareLines(a.markdown, b.markdown);
+      return lines ? show(200, { lines, fromDescription: a.description, toDescription: b.description }) : show(413, "large");
+    }),
+  );
+
+  app.get(
     "/brains/:project/:brain/documents/:doc",
     signedIn((c, user) => {
       const reference = referenceOf(c);
@@ -285,18 +320,17 @@ export function registerWebsite(
       const current = store.readDocuments(user.userId, reference, [id]).documents[0];
       if (!current) return html(messagePage("Not found", "That document does not exist or was deleted.", user), 404);
       const history = store.documentHistory(user.userId, reference, id).revisions;
-      const wanted = Number(c.req.query("revision") ?? current.revision);
-      let shown = { title: current.title, markdown: current.markdown, revision: current.revision };
-      if (Number.isInteger(wanted) && wanted !== current.revision) {
-        shown = store.readRevision(user.userId, reference, id, wanted);
-      }
+      const values = new URL(c.req.url).searchParams.getAll("revision");
+      const wanted = values.length ? revisionNumber(values) : current.revision;
+      if (!wanted) return html(messagePage("Invalid revision", "Choose one revision number from the document history.", user), 400);
+      const shown = wanted === current.revision ? current : store.savedRevision(user.userId, reference, id, wanted);
       const isLatest = shown.revision === current.revision;
       return html(
         documentPage(user, {
           brain: summary,
           id,
           title: shown.title,
-          description: isLatest ? current.description : "",
+          description: shown.description,
           html: renderMarkdown(shown.markdown, { imageBase: `/brains/${c.req.param("project")}/${c.req.param("brain")}/images` }),
           markdown: shown.markdown,
           revision: shown.revision,

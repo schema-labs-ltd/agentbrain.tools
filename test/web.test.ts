@@ -277,6 +277,123 @@ describe("website", () => {
     expect(doc).toContain("rewrite");
   });
 
+  it("offers stable comparisons from current and older revisions without changing the task", async () => {
+    const t = testInstance();
+    const { actor, brain: { reference }, docId } = await seed(t);
+    const cookie = await session(t);
+    const base = pathOf(reference) + "/documents/" + docId;
+    const get = (suffix = "") => t.fetch(BASE + base + suffix, { headers: { cookie } });
+    const first = await (await get()).text();
+    expect(first).toContain(`href="${base}/compare?from=1&amp;to=2"`);
+    expect(first).toContain("Compare revisions");
+    t.store.renameDocument({ ...actor, clientName: "Sam <editor>" }, reference, {
+      id: docId, baseRevision: 2, title: "<Next> & final", description: "Read <this>", summary: "Add context",
+    });
+    const before = t.store.getIndex(actor.userId, reference);
+    expect(await (await get()).text()).toContain(`href="${base}/compare?from=2&amp;to=3"`);
+    const old = await (await get("?revision=1")).text();
+    expect(old).toContain("Start here");
+    for (const query of ["?revision=1&revision=2", "?revision=bad", "?revision=2.0", "?revision=0"]) {
+      const invalid = await get(query);
+      expect(invalid.status).toBe(400);
+      expect(await invalid.text()).not.toContain("Second **version**");
+    }
+    expect(old).toContain(`href="${base}/compare?from=1&amp;to=3"`);
+    const res = await get("/compare?from=1&to=2");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
+    const html = await res.text();
+    expect(html).toContain("1 line added");
+    expect(html).toContain("16 lines removed");
+    expect(html).toContain("Second **version**");
+    expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).not.toMatch(/<script|href="javascript:|href="https:\/\/example.com|<strong>version/);
+    expect(html).not.toContain("Read &lt;this&gt;");
+    for (const n of [1, 2]) expect(html).toContain(`href="${base}?revision=${n}"`);
+    const rename = await (await get("/compare?from=2&to=3")).text();
+    for (const phrase of ["Title", "Overview", "&lt;Next&gt; &amp; final", "Description", "Start here", "Read &lt;this&gt;",
+      "Sam &lt;editor&gt;", "Add context", "No changes to the Markdown source."]) expect(rename).toContain(phrase);
+    expect(rename).not.toMatch(/<Next>|<this>|<editor>/);
+    expect(t.store.getIndex(actor.userId, reference)).toEqual(before);
+    expect(t.store.readRevision(actor.userId, reference, docId, 2)).toEqual({
+      id: docId, revision: 2, title: "Overview", markdown: "Second **version**",
+    });
+  });
+
+  it("requires a valid pair and the same account, task and document for both revisions", async () => {
+    const t = testInstance({ LIMIT_REVISIONS_PER_DOCUMENT: "2" });
+    const { actor, brain, docId } = await seed(t);
+    const { reference } = brain;
+    const cookie = await session(t);
+    const base = pathOf(reference) + "/documents/" + docId;
+    const pair = base + "/compare?from=1&to=2";
+    const get = (path: string) => t.fetch(BASE + path, { headers: { cookie } });
+    const unauthenticated = await t.fetch(BASE + pair, { redirect: "manual" });
+    expect(unauthenticated.status).toBe(303);
+    expect(unauthenticated.headers.get("location")).toBe("/login?next=" + encodeURIComponent(pair));
+    for (const args of ["", "to=2", "from=1", "from=1&from=1&to=2", "from=01&to=2", "from=-1&to=2",
+      "from=1&to=2e0", "from=1&to=9007199254740992", "from=2&to=2", "from=2&to=1"]) {
+      const res = await get(base + "/compare?" + args);
+      expect(res.status, args).toBe(400);
+      const body = await res.text();
+      expect(body).toContain('name="from"');
+      expect(body).not.toContain("Second **version**");
+    }
+    const other = t.store.upsertUser("someone-else@example.com", "unused");
+    const theirs = t.store.createBrain({ userId: other, clientId: "c2" }, { project: "Secret" });
+    const hidden = async (path: string, status: number) => {
+      const res = await get(path);
+      expect(res.status).toBe(status);
+      expect(await res.text()).not.toMatch(/Secret|Second \*\*version|alert\(1\)/);
+    };
+    await hidden(pair.replace(pathOf(reference), pathOf(theirs.reference)), 403);
+    await hidden(pair.replace(brain.project.token, theirs.project.token), 404);
+    await hidden(base + "/compare?from=1&to=3", 404);
+    const single = t.store.createDocument(actor, reference, { title: "First draft", markdown: "" }).document.id;
+    expect(await (await get(base.replace(docId, single))).text()).not.toContain("Compare revisions");
+    await hidden(pair.replace(docId, single), 404);
+    t.store.replaceDocument(actor, reference, { id: docId, baseRevision: 2, markdown: "Third" });
+    await hidden(pair, 404);
+    t.store.deleteDocument(actor, reference, { id: docId, baseRevision: 3 });
+    await hidden(base + "/compare?from=2&to=3", 404);
+    t.store.closeBrain(actor, reference, false);
+    expect(await (await get(pair)).text()).toContain("This task was closed");
+  });
+
+  it("checks retained byte sizes and line limits and offers links for an oversized comparison", async () => {
+    const t = testInstance({ LIMIT_DOCUMENT_BYTES: "200000" });
+    const { actor, brain: { reference }, docId: id } = await seed(t);
+    const cookie = await session(t);
+    const base = pathOf(reference) + "/documents/" + id;
+    const long = "𐍈\0".repeat(27_000);
+    t.store.replaceDocument(actor, reference, { id, baseRevision: 2, markdown: long });
+    t.store.replaceDocument(actor, reference, { id, baseRevision: 3, markdown: "\n".repeat(2_000) });
+    const history = t.store.documentHistory(actor.userId, reference, id);
+    expect(history.revisions.map((r) => r.bytes).slice(0, 2)).toEqual([2_000, 135_000]);
+    for (const [from, to] of [[2, 3], [3, 4], [1, 4]]) {
+      const res = await t.fetch(`${BASE}${base}/compare?from=${from}&to=${to}`, { headers: { cookie } });
+      expect(res.status).toBe(413);
+      const page = await res.text();
+      for (const n of [from, to]) expect(page).toContain(`href="${base}?revision=${n}"`);
+      expect(page).toContain("too large");
+      expect(page).not.toContain("𐍈");
+      expect(page).not.toContain("Second **version**");
+    }
+  });
+
+  it("shows trailing whitespace and embedded zeros in the compared source", async () => {
+    const t = testInstance();
+    const { actor, brain: { reference }, docId: id } = await seed(t);
+    const cookie = await session(t);
+    t.store.replaceDocument(actor, reference, { id, baseRevision: 2, markdown: "Second **version**  \n<test>\0ok\t" });
+    const res = await t.fetch(`${BASE}${pathOf(reference)}/documents/${id}/compare?from=2&to=3`, { headers: { cookie } });
+    const body = await res.text();
+    expect(body).toContain("Second **version**<mark>  </mark>");
+    expect(body).toContain("&lt;test&gt;<mark>␀</mark>ok<mark>\t</mark>");
+    expect(body).not.toContain("\0");
+  });
+
   it("renders an older revision with sanitised Markdown", async () => {
     const t = testInstance();
     const { brain, docId } = await seed(t);

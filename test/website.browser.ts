@@ -107,6 +107,61 @@ test("sign in, browse revisions, read wide Markdown and sign out", async ({ page
   }
 });
 
+test("compares retained revisions and expands unchanged source using the keyboard", async ({ page, site }, info) => {
+  const { base, call } = site;
+  const brain = (await call("create_brain", { project: "Orchard survey", title: "Check the harvest" })).body;
+  const { reference } = brain;
+  const rows = Array.from({ length: 12 }, (_, i) => `- Plot ${i + 1} checked`);
+  const draft = ["## Results", "Collect samples on Tuesday.", "", ...rows, "", "Waiting for weights."];
+  const final = ["## Results", "Collect samples on Thursday.", "", ...rows, "", "**Total** 128 kg", "Send the report to the growers."];
+  const created = await call("create_document", {
+    reference, title: "Notes", description: "Early estimates", markdown: draft.join("\n"), change_summary: "Record the first visit",
+  });
+  const document_id = created.body.document.id;
+  await call("replace_document", { reference, document_id, base_revision: 1, markdown: final.join("\n"), change_summary: "Add measured weights" });
+  await call("rename_document", {
+    reference, document_id, base_revision: 2, title: "Field notes", description: "Verified yields", change_summary: "Mark the results as verified",
+  });
+  await page.goto(base + "/projects/" + brain.project.token);
+  await signIn(page);
+  await page.getByRole("link", { name: /Check the harvest/ }).click();
+  await page.getByRole("link", { name: /Field notes.*Revision 3/ }).click();
+  const doc = page.url();
+  await page.getByRole("link", { name: "Compare revisions" }).press("Enter");
+  await expect(page).toHaveURL(doc + "/compare?from=2&to=3");
+  await expect(page.getByText("No changes to the Markdown source.")).toBeVisible();
+  await expect(page.locator("del")).toContainText(["Notes", "Early estimates"]);
+  await expect(page.locator("ins")).toContainText(["Field notes", "Verified yields"]);
+  await checkPage(page);
+  await page.getByRole("combobox", { name: "From revision" }).selectOption("1");
+  await page.getByRole("button", { name: "Compare", exact: true }).press("Enter");
+  const pair = doc + "/compare?from=1&to=3";
+  await expect(page).toHaveURL(pair);
+  await expect(page.locator(".diff .removed")).toContainText(["Tuesday", "Waiting"]);
+  await expect(page.locator(".diff .added")).toContainText(["Thursday", "**Total** 128 kg", "growers"]);
+  const summary = page.locator(".diff summary");
+  await expect(summary).toHaveText("8 unchanged lines");
+  await expect(page.getByText(/Plot 6 checked/)).toBeHidden();
+  await checkPage(page);
+  await page.screenshot({ path: info.outputPath("comparison.png"), fullPage: true });
+  await summary.press("Enter");
+  await expect(page.getByText(/Plot 6 checked/)).toBeVisible();
+
+  const text = '<script>blocked</script> ![sample](https://example.invalid/image.png) ' + "weight".repeat(56);
+  await call("replace_document", { reference, document_id, base_revision: 3, markdown: text });
+  await page.reload();
+  await expect(page).toHaveURL(pair);
+  await expect(page.locator("main")).not.toContainText("blocked");
+  await page.getByRole("combobox", { name: "To revision" }).selectOption("4");
+  await page.getByRole("button", { name: "Compare", exact: true }).press("Enter");
+  await expect(page.locator(".diff .added")).toContainText(text);
+  await expect(page.locator(".diff a, .diff img")).toHaveCount(0);
+  await checkPage(page);
+  await page.getByRole("link", { name: "Revision 1", exact: true }).click();
+  await expect(page).toHaveURL(doc + "?revision=1");
+  await expect(page.getByRole("article")).toContainText("Tuesday");
+});
+
 test("keeps a browser session and an MCP edit across a server restart", async ({ page, site }) => {
   const { call, base } = site;
   const brain = (await call("create_brain", { project: "Survey", title: "Restart check" })).body;
