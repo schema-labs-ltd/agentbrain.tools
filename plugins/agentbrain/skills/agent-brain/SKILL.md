@@ -47,6 +47,8 @@ Create one only when the context must outlive this conversation or be shared wit
 3. Write an **Overview** and a **Handover**. Add Decisions and Findings when there is something to put in them.
 4. Give the user the full reference and suggest putting it where the work lives: the issue, PR description or email thread.
 
+Before changing a task title or description, check `update_brain` supports `expected_cursor` and pass the `cursor` from the `read_index` you reviewed. Any change on that task can cause a `conflict`. Read the index again and review the new work before deciding whether to edit. Older servers can ignore unknown fields. After a timeout, repeat the same arguments with the original `idempotency_key`.
+
 ### Ending a working session
 
 Rewrite the **Handover** with `replace_document`, every session, even a short one. Keep it under about 4 KB:

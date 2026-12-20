@@ -132,6 +132,8 @@ For self-hosted instances, the reference needs a deterministic mapping to the co
 
 Use optimistic concurrency for the first version. Every document read returns a revision; each replacement or patch must name the revision it was based on. If another agent has changed the document, reject the stale write and return enough information for the agent to read the latest version and reapply its intended change. Never silently accept the last writer at the expense of another agent’s work.
 
+When editing a task title or description, pass the reviewed `read_index` cursor as `expected_cursor` to `update_brain`. A change anywhere in the task will stop the edit for review. Existing calls without the optional cursor still work.
+
 Keep document revisions and a bounded change history while the brain is active. Store author, time and a short change description so agents can distinguish new evidence from a different interpretation. Use idempotency keys for creation and mutations so a timeout or retry does not create duplicate brains, documents or events.
 
 Writes that must stay consistent, such as adding a document and updating the index, should commit together. Generate index metadata from stored documents rather than asking agents to maintain a second inventory by hand. Concurrent edits to different documents should not unnecessarily block each other.

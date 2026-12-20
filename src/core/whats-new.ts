@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "review-task-edits",
+    type: "improved",
+    title: "Protect a shared task’s title and description",
+    text: "An agent can now check that a task is still the version it reviewed before changing its details. If another agent has edited the task in the meantime, the guarded edit stops for review.",
+  },
+  {
+    date: "2026-12-20",
     id: "project-activity",
     type: "new",
     title: "Follow changes in one project",

@@ -10,7 +10,7 @@ describe("MCP scenarios", () => {
     expect(sql.all("SELECT kind FROM oauth_tokens WHERE revoked = 0")).toEqual([]);
   });
 
-  it.each(["tools/list", "resources/read", "list_brains", "search_brains", "patch_document", "compare_document", "restore_document"])("detects a broken %s and cleans up its grants and work", async (fault) => {
+  it.each(["tools/list", "resources/read", "update_brain", "list_brains", "search_brains", "patch_document", "compare_document", "restore_document"])("detects a broken %s and cleans up its grants and work", async (fault) => {
     const t = testInstance({ LIMIT_DOCUMENT_BYTES: "1000" });
     let injected = false;
     const check = checkMcpScenarios({
@@ -26,11 +26,11 @@ describe("MCP scenarios", () => {
         if (fault === "tools/list") data.result.tools.pop();
         if (fault === "resources/read") data.result.contents[0].text += "Unpublished changes";
         if (fault === "list_brains" || fault === "search_brains" || fault === "compare_document") data.result = { isError: true, content: [{ type: "text", text: '{"error":{"code":"forbidden"}}' }] };
-        if (fault === "patch_document" || fault === "restore_document") data.result = { isError: true, content: [{ type: "text", text: '{"error":{"code":"conflict"}}' }] };
+        if (fault === "update_brain" || fault === "patch_document" || fault === "restore_document") data.result = { isError: true, content: [{ type: "text", text: '{"error":{"code":"conflict"}}' }] };
         return Response.json(data);
       },
     }, OWNER);
-    await expect(check).rejects.toThrow(/tool inventory|guide resource|list_brains|search_brains|compare_document|patch_document|restore_document/);
+    await expect(check).rejects.toThrow(/tool inventory|guide resource|update_brain|list_brains|search_brains|compare_document|patch_document|restore_document/);
     expect(injected).toBe(true);
     if (fault === "patch_document") expect(t.sql.all("SELECT status FROM brains")).toEqual([{ status: "closed" }]);
     expect(t.sql.all("SELECT id FROM brains WHERE status = 'active'")).toEqual([]);

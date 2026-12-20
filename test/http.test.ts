@@ -316,6 +316,53 @@ describe("two agents sharing a brain over MCP", () => {
     expect(after.body.error.code).toBe("brain_closed");
   });
 
+  it("accepts just one concurrent edit to the same reviewed task, then supports safe retries", async () => {
+    const { fetch } = testInstance();
+    const left = await connect(fetch, (await signIn(fetch, "First")).access_token);
+    const right = await connect(fetch, (await signIn(fetch, "Second")).access_token);
+    const { reference, cursor } = (await left.call("create_brain", { project: "Survey", description: "West coast" })).body;
+    const edit = (title: string) => ({ reference, title, expected_cursor: cursor, idempotency_key: title });
+    const a = edit("Tides"), b = edit("Weather");
+    const attempts = await Promise.all([left.call("update_brain", a), right.call("update_brain", b)]);
+    expect(attempts.filter(r => r.isError)).toHaveLength(1);
+    const [winner, loser] = attempts[0].isError ? [b, a] : [a, b];
+    const saved = attempts.find(r => !r.isError)!.body;
+    const stale = attempts.find(r => r.isError)!.body.error;
+    expect(saved).toMatchObject({ title: winner.title, description: "West coast", cursor: "2" });
+    expect(stale).toMatchObject({ code: "conflict", latestCursor: saved.cursor });
+    expect(stale.message).toContain("read_index");
+    expect((await right.call("read_index", { reference })).body).toEqual(saved);
+    expect((await left.call("get_changes", { reference, cursor })).body.events).toMatchObject([{ type: "brain.updated" }]);
+
+    const reviewed = { reference, description: "At dawn", expected_cursor: saved.cursor, idempotency_key: loser.idempotency_key };
+    const updated = (await right.call("update_brain", reviewed)).body;
+    expect(updated).toMatchObject({ title: winner.title, description: "At dawn", cursor: "3" });
+    expect((await left.call("update_brain", winner)).body).toEqual({ ...saved, replayed: true });
+    const changed = await left.call("update_brain", { ...winner, expected_cursor: updated.cursor });
+    expect(changed.body.error.code).toBe("idempotency_mismatch");
+    expect((await left.call("read_index", { reference })).body).toEqual(updated);
+  });
+
+  it("checks the whole task cursor before a detail edit and accepts older clients", async () => {
+    const { fetch } = testInstance();
+    const { client, call } = await connect(fetch, (await signIn(fetch, "Writer")).access_token);
+    const { reference, cursor } = (await call("create_brain", { project: "Survey", title: "Measure" })).body;
+    const change = (await call("create_document", { reference, title: "Record", markdown: "New work" })).body;
+    const edit = (expected_cursor: string) => call("update_brain", { reference, expected_cursor, description: "Later" });
+    for (const invalid of ["", "01", " 2", "-1", "2.0", "2e0", "9007199254740992"]) {
+      expect((await edit(invalid)).body.error.code, invalid).toBe("invalid_request");
+    }
+    const numeric = await client.callTool({ name: "update_brain", arguments: { reference, expected_cursor: 2, title: "Invalid" } });
+    expect(numeric.isError).toBe(true);
+    for (const stale of [cursor, "0", "3"]) {
+      expect((await edit(stale)).body.error).toMatchObject({ code: "conflict", latestCursor: change.cursor });
+    }
+    expect((await call("read_index", { reference })).body).toMatchObject({ title: "Measure", description: null, cursor: "2" });
+    expect((await call("update_brain", { reference, title: "Old client" })).body).toMatchObject({ title: "Old client", cursor: "3" });
+    await call("close_brain", { reference, export: false });
+    expect((await edit("3")).body.error.code).toBe("brain_closed");
+  });
+
   it("enforces scopes granted to the connection", async () => {
     const { fetch } = testInstance();
     const writer = await connect(fetch, (await signIn(fetch, "Writer")).access_token);
@@ -324,6 +371,9 @@ describe("two agents sharing a brain over MCP", () => {
     expect((await reader.call("read_index", { reference })).isError).toBe(false);
     const write = await reader.call("create_document", { reference, title: "x", markdown: "" });
     expect(write.body.error.code).toBe("insufficient_scope");
+    const update = await reader.call("update_brain", { reference, title: "Changed", expected_cursor: "0" });
+    expect(update.body.error.code).toBe("insufficient_scope");
+    expect(update.body.error).not.toHaveProperty("latestCursor");
     const close = await reader.call("close_brain", { reference, export: false });
     expect(close.body.error.code).toBe("insufficient_scope");
     const guarded = await reader.call("close_brain", { reference, export: true, expected_cursor: "0" });
