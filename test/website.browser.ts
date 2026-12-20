@@ -104,6 +104,31 @@ test.describe("Project tasks without JavaScript", () => {
 test.describe("Document navigation without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 
+  test("revalidates a document and shows an agent edit on reload", async ({ page, site }) => {
+    const { base, call } = site;
+    const { reference } = (await call("create_brain", { project: "Survey", title: "Field notes" })).body;
+    const { document } = (await call("create_document", { reference, title: "Reading sheet", markdown: notes })).body;
+    const url = base + "/brains/" + reference.slice("agentBrain:".length).replace(".", "/") + "/documents/" + document.id;
+    await page.goto(base + "/login");
+    await signIn(page);
+    const pageResponse = await page.goto(url);
+    const etag = await pageResponse!.headerValue("etag");
+    expect(etag).toBeTruthy();
+    const recheck = () => page.request.get(url, { headers: { "If-None-Match": etag! } });
+    const unchanged = await recheck();
+    expect(unchanged.status()).toBe(304);
+    expect(await unchanged.body()).toHaveLength(0);
+    await page.reload();
+    await expect(page.getByRole("article")).toContainText("Autumn fieldwork");
+    await call("replace_document", { reference, document_id: document.id, base_revision: 1, markdown: "Winter readings" });
+    const changed = await recheck();
+    expect(changed.status()).toBe(200);
+    expect(changed.headers().etag).not.toBe(etag);
+    await page.reload();
+    await expect(page.getByRole("article")).toHaveText("Winter readings");
+    await checkPage(page);
+  });
+
   test("copies document links and follows the latest text or a saved section by keyboard", async ({ page, site }, info) => {
     const { call, base } = site;
     const { reference } = (await call("create_brain", { project: "Expedition", title: "Tide survey" })).body;

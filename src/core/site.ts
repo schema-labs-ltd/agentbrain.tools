@@ -944,7 +944,7 @@ function sectionList(items: DocumentSection[]): string {
 
 export interface DocumentView {
   sections: DocumentSection[];
-  brain: BrainSummary;
+  brain: Pick<BrainSummary, "reference" | "project" | "title">;
   id: string;
   title: string;
   description: string;

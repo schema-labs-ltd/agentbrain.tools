@@ -3,6 +3,8 @@ import { strFromU8, unzipSync } from "fflate";
 import { testPicture } from "../scripts/test-client.js";
 import { checkArchiveSize } from "../src/core/store.js";
 import { documentReference, renderDocument, renderMarkdown, safeHref } from "../src/core/markdown.js";
+import * as markdownRenderer from "../src/core/markdown.js";
+import { createInstance } from "../src/core/instance.js";
 import { hashPassword } from "../src/core/crypto.js";
 import { CLERK_SIGNIN_URL } from "../src/core/clerkui.js";
 import { setLogSink, type LogEntry } from "../src/core/log.js";
@@ -1447,6 +1449,119 @@ describe("website", () => {
 });
 
 describe("website caching", () => {
+  it("returns unchanged document pages without parsing Markdown again, including saved drafts", async () => {
+    const t = testInstance();
+    const { brain, docId, actor } = await seed(t);
+    const cookie = await session(t);
+    const path = BASE + pathOf(brain.reference) + "/documents/" + docId;
+    const get = (suffix: string, tag?: string) => t.fetch(path + suffix, {
+      headers: { cookie, ...HTML, ...(tag ? { "if-none-match": tag } : {}) },
+    });
+    const render = vi.spyOn(markdownRenderer, "renderDocument");
+    try {
+      for (const suffix of ["", "?revision=1"]) {
+        render.mockClear();
+        const first = await get(suffix);
+        const tag = first.headers.get("etag")!;
+        expect(first.status).toBe(200);
+        expect(render).toHaveBeenCalledTimes(1);
+        const body = await first.text();
+        expect(body).toContain(suffix ? "first" : "Second **version**");
+        render.mockClear();
+        t.store.createDocument(actor, brain.reference, { title: "Another", markdown: "Sibling" });
+        for (const match of [tag, `W/"other", ${tag.slice(2)}`, "*"]) {
+          const kept = await get(suffix, match);
+          expect(kept.status).toBe(304);
+          expect(await kept.text()).toBe("");
+          expect(kept.headers.has("content-type")).toBe(false);
+          expect(kept.headers.has("content-length")).toBe(false);
+          for (const key of ["etag", "cache-control", "vary", "speculation-rules", "content-security-policy", "referrer-policy"]) {
+            expect(kept.headers.get(key), key).toBe(first.headers.get(key));
+          }
+        }
+        expect(render).not.toHaveBeenCalled();
+        const miss = await get(suffix, '"unrelated"');
+        expect(miss.status).toBe(200);
+        expect(miss.headers.get("etag")).toBe(tag);
+        expect(await miss.text()).toBe(body);
+        expect(render).toHaveBeenCalledTimes(1);
+      }
+    } finally {
+      render.mockRestore();
+    }
+  });
+
+  it("refreshes a kept document after an edit, a rename, a history change or a server restart", async () => {
+    const t = testInstance({}, { now: () => 1_800_000_000_000 });
+    const { brain: { reference }, docId: id, actor } = await seed(t);
+    const cookie = await session(t);
+    const path = BASE + pathOf(reference) + "/documents/" + id;
+    const headers = (tag: string) => ({ cookie, "if-none-match": tag });
+    const get = (tag: string, suffix = "") => t.fetch(path + suffix, { headers: headers(tag) });
+    const original = await get('"absent"');
+    const currentTag = original.headers.get("etag")!;
+    const old = await get(currentTag, "?revision=1");
+    expect(old.status).toBe(200);
+    let oldTag = old.headers.get("etag")!;
+    expect(oldTag).not.toBe(currentTag);
+    t.store.replaceDocument(actor, reference, { id, baseRevision: 2, markdown: "New text", summary: "Correct the draft" });
+    const fresh = await get(currentTag);
+    expect(fresh.status).toBe(200);
+    expect(await fresh.text()).toContain("New text");
+    const history = await get(oldTag, "?revision=1");
+    expect(history.status).toBe(200);
+    expect(await history.text()).toContain("Correct the draft");
+    oldTag = history.headers.get("etag")!;
+    t.store.renameDocument(actor, reference, { id, baseRevision: 3, title: "Renamed document" });
+    const renamed = await get(oldTag, "?revision=1");
+    expect(renamed.status).toBe(200);
+    expect(await renamed.text()).toContain("Renamed document");
+    t.store.updateBrain(actor, reference, { title: "New task title" });
+    const task = await get(renamed.headers.get("etag")!, "?revision=1");
+    expect(task.status).toBe(200);
+    expect(await task.text()).toContain("New task title");
+    const tag = task.headers.get("etag")!;
+    const restarted = createInstance(t.sql, { PUBLIC_URL: BASE, OWNER_EMAIL: OWNER.email, OWNER_PASSWORD: OWNER.password },
+      { now: () => 1_800_000_000_000 });
+    await restarted.ready();
+    const first = await restarted.app.fetch(new Request(path + "?revision=1", { headers: headers(tag) }));
+    expect(first.status).toBe(200);
+    expect(first.headers.get("etag")).not.toBe(tag);
+  });
+
+  it("checks current permissions and retained drafts before reusing a document", async () => {
+    const t = testInstance({ LIMIT_REVISIONS_PER_DOCUMENT: "2" });
+    const { brain: { reference }, docId: id, actor } = await seed(t);
+    const cookie = await session(t);
+    const path = (ref: string) => BASE + pathOf(ref) + "/documents/" + id;
+    const first = await t.fetch(path(reference) + "?revision=1", { headers: { cookie } });
+    const tag = first.headers.get("etag")!;
+    const get = (url: string) => t.fetch(url, { headers: { cookie, "if-none-match": tag }, redirect: "manual" });
+    const secondCookie = await session(t);
+    await t.fetch(BASE + "/logout", { method: "POST", headers: { cookie: secondCookie, origin: BASE }, redirect: "manual" });
+    const signedOut = await t.fetch(path(reference) + "?revision=1", {
+      headers: { cookie: secondCookie, "if-none-match": tag }, redirect: "manual",
+    });
+    expect(signedOut.status).toBe(303);
+    expect(signedOut.headers.has("etag")).toBe(false);
+    t.sql.run("UPDATE users SET email = ? WHERE id = ?", "changed@example.test", actor.userId);
+    const changed = await get(path(reference) + "?revision=1");
+    expect(changed.status).toBe(200);
+    expect(changed.headers.get("etag")).not.toBe(tag);
+    t.sql.run("UPDATE users SET email = ? WHERE id = ?", OWNER.email, actor.userId);
+    expect((await get(path(reference) + "?revision=1")).status).toBe(304);
+    const foreign = t.store.upsertUser("other@example.test", "unused");
+    const theirs = t.store.createBrain({ ...actor, userId: foreign }, { project: "Other" });
+    expect((await get(path(theirs.reference))).status).toBe(403);
+    expect((await get(path(reference) + "?revision=1&revision=1")).status).toBe(400);
+    t.store.replaceDocument(actor, reference, { id, baseRevision: 2, markdown: "Third" });
+    expect((await get(path(reference) + "?revision=1")).status).toBe(404);
+    t.store.deleteDocument(actor, reference, { id, baseRevision: 3 });
+    expect((await get(path(reference))).status).toBe(404);
+    t.store.closeBrain(actor, reference, false);
+    expect(await (await get(path(reference))).text()).toContain("This task was closed");
+  });
+
   it("lets the browser keep pages privately and answers an unchanged page with 304", async () => {
     const t = testInstance();
     const { brain, docId } = await seed(t);

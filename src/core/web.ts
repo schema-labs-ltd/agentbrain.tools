@@ -9,7 +9,7 @@ import { SPECULATION_RULES_URL } from "./assets.js";
 import { sha256Hex, verifyPassword } from "./crypto.js";
 import { extensionFor, imageHeaders } from "./images.js";
 import { BrainError } from "./errors.js";
-import { parseReference } from "./ids.js";
+import { newOpaqueId, parseReference } from "./ids.js";
 import { renderDocument, taskMarkdown } from "./markdown.js";
 import { SERVER_VERSION } from "./mcp.js";
 import type { OAuthService } from "./oauth.js";
@@ -104,32 +104,39 @@ export function registerWebsite(
   const redirect = (location: string, headers: Record<string, string> = {}) =>
     new Response(null, { status: 303, headers: { location, "cache-control": "no-store", ...headers } });
 
-  // Website pages may be kept by the visitor's browser (SITE_HEADERS), but only after a check with us:
-  // each GET gets an ETag of its exact HTML, and a matching If-None-Match gets an empty 304.
-  // This runs after the handler, so sign-in checks and redirects have already happened.
-  // Search pages, server errors and responses to non-GET requests are never kept.
+  // A new instance can have different templates, styles and Markdown extensions.
+  // Only the generation persists between requests, never any of the page inputs.
+  const documentGeneration = newOpaqueId();
+  const validatedHtml = async (
+    c: Context, source: string, render: () => string, status = 200, initial: HeadersInit = SITE_HEADERS,
+  ) => {
+    const etag = `W/"${(await sha256Hex(source)).slice(0, 32)}"`;
+    const headers = new Headers(initial);
+    headers.set("etag", etag);
+    headers.set("vary", "Cookie");
+    headers.set("speculation-rules", `"${SPECULATION_RULES_URL}"`);
+    if (status === 200 && etagMatches(c.req.header("if-none-match"), etag)) {
+      headers.delete("content-type");
+      headers.delete("content-length");
+      return new Response(null, { status: 304, headers });
+    }
+    return new Response(render(), { status, headers });
+  };
+
+  // Most validators cover the final HTML. Document GETs can check the inputs
+  // before rendering. Both paths run after sign-in and access checks.
   app.use("*", async (c, next) => {
     await next();
     const res = c.res;
     if (res.headers.get("cache-control") !== SITE_HEADERS["cache-control"]) return;
+    if (c.req.method === "GET" && res.headers.has("etag")) return;
     // Search terms and locations stay private, including on a missing or forbidden scope.
     if (c.req.method !== "GET" || c.req.path === "/search" || res.status >= 500 || !res.body) {
       res.headers.set("cache-control", "no-store");
       return;
     }
     const body = await res.text();
-    const etag = `W/"${(await sha256Hex(body)).slice(0, 32)}"`;
-    const headers = new Headers(res.headers);
-    headers.set("etag", etag);
-    headers.set("vary", "Cookie");
-    headers.set("speculation-rules", `"${SPECULATION_RULES_URL}"`);
-    if (res.status === 200 && etagMatches(c.req.header("if-none-match"), etag)) {
-      headers.delete("content-type");
-      headers.delete("content-length");
-      c.res = new Response(null, { status: 304, headers });
-      return;
-    }
-    c.res = new Response(body, { status: res.status, headers });
+    c.res = await validatedHtml(c, body, () => body, res.status, res.headers);
   });
 
   /** The signed-in user, if the session is valid and the account is still allowed in. */
@@ -490,7 +497,14 @@ export function registerWebsite(
       if (!document) return html(messagePage("Not found", "That document does not exist or was deleted.", user), 404);
       if (values.length && !revision) return html(messagePage("Invalid revision", "Choose one revision number from the document history.", user), 400);
       const options = taskMarkdown(`/brains/${c.req.param("project")}/${c.req.param("brain")}`);
-      return html(documentPage(user, { brain, ...document, ...renderDocument(document.markdown, options) }));
+      // Include everything the page renders, including the current title and
+      // history on an old draft. An unrelated edit elsewhere in the task need
+      // not invalidate this document.
+      const task = { reference: brain.reference, project: brain.project, title: brain.title };
+      const render = () => documentPage(user, { brain: task, ...document, ...renderDocument(document.markdown, options) });
+      if (c.req.method !== "GET") return html(render());
+      const source = JSON.stringify([documentGeneration, user, task, document, options]);
+      return validatedHtml(c, source, render);
     }),
   );
 
