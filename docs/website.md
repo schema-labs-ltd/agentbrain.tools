@@ -39,7 +39,9 @@ Open a picture in the task gallery. Select the text in **Markdown for a document
 
 For example, `![Map](image:0123456789abcdef)` uses the image ID and “Map” as the alternative text. The example makes a multi-line title fit on one line. Keep the backslashes before special characters when copying the example. The original title stays unchanged. If an older example shows as text, copy it again from the image page.
 
-The separate **Public link** (`/i/<token>.<ext>`) lets anyone with the URL view the image without signing in, for example on GitHub. Its random token is unrelated to the project or task. The link returns 404 once the image is deleted or its task is closed. Caches may keep a copy for up to an hour.
+The separate **Public link** (`/i/<token>.<ext>`) lets anyone with the URL view the image without signing in, for example on GitHub. Its random token is unrelated to the project or task. The server returns 404 once the link is replaced, the image is deleted or its task is closed.
+
+To retire a link while keeping the picture, ask an agent with write access to replace the public link for that image. Check the image and its current address first. Reopen the image page to see the new public link. Update links in other tools where needed. The task’s own `image:<id>` references keep working. Caches can keep the old copy for up to an hour and replacing a link cannot recall downloads.
 
 ## Browsing projects
 

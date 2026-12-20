@@ -467,7 +467,7 @@ export function createApp(opts: AppOptions): Hono {
     }
   });
 
-  // Public image links: anyone with the unguessable URL can view the image, until it is deleted or its brain closed.
+  // Anyone with this link can view the image until the URL is replaced, the image deleted or its brain closed.
   app.get("/i/:file", (c) => {
     try {
       const token = c.req.param("file")!.replace(/\.[a-z0-9]{1,5}$/i, "");

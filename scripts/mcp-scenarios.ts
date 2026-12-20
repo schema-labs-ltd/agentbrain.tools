@@ -8,7 +8,7 @@ type Agent = Awaited<ReturnType<typeof connect>>;
 const tools = [
   "read_guide", "open_project", "list_projects", "list_brains", "search_brains", "create_brain", "read_index", "update_brain",
   "read_documents", "create_document", "replace_document", "patch_document", "patch_documents", "rename_document", "delete_document",
-  "document_history", "compare_document", "restore_document", "get_changes", "upload_image", "create_image_upload", "read_image", "update_image", "delete_image",
+  "document_history", "compare_document", "restore_document", "get_changes", "upload_image", "create_image_upload", "read_image", "update_image", "rotate_image_url", "delete_image",
   "create_request", "list_requests", "read_requests", "update_request", "close_brain",
 ];
 
@@ -46,6 +46,10 @@ async function checkGuide({ client }: Agent) {
   const restore = inventory.tools.find((t) => t.name === "restore_document")!;
   assert.equal(restore.annotations?.destructiveHint, true);
   assert.deepEqual(restore.inputSchema.required, ["reference", "document_id", "source_revision", "base_revision"]);
+  const replaceUrl = inventory.tools.find(t => t.name === "rotate_image_url")!;
+  assert.equal(replaceUrl.annotations?.destructiveHint, true);
+  assert.deepEqual(replaceUrl.inputSchema.required, ["reference", "image_id", "base_revision"]);
+  assert(replaceUrl.inputSchema.properties?.idempotency_key);
   const edit = inventory.tools.find(t => t.name === "update_brain")!;
   assert(edit.inputSchema.properties?.expected_cursor);
   assert.deepEqual(edit.inputSchema.required, ["reference"]);
@@ -262,6 +266,19 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     const pictures = await required(b, "search_brains", { type: "images", query: "drawing", project: token });
     assert.equal(pictures.hits.length, 1);
     assert.equal(pictures.hits[0].imageId, photo.image.id);
+    const replaceUrl = { reference, image_id: photo.image.id, base_revision: 1, idempotency_key: crypto.randomUUID() };
+    const rotated = await required(b, "rotate_image_url", replaceUrl);
+    assert.equal(rotated.image.id, photo.image.id);
+    assert.notEqual(rotated.image.url, photo.image.url);
+    assert.deepEqual(await required(b, "rotate_image_url", replaceUrl), { ...rotated, replayed: true });
+    assert.equal((await required(a, "read_index", { reference })).images[0].url, rotated.image.url);
+    for (const [url, status] of [[photo.image.url, 404], [rotated.image.url, 200]] as const) {
+      const path = new URL(url).pathname;
+      assert.match(path, /^\/i\/[0-9a-z]{26}\.png$/);
+      const response = await server.fetch(server.base + path);
+      await response.body?.cancel();
+      assert.equal(response.status, status, "rotate_image_url must replace the public link");
+    }
 
     const request = { reference, to: "Reviewer", details: "Read the Measurements document." };
     const older = await required(a, "create_request", { ...request, title: "Check units" });

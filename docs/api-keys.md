@@ -41,7 +41,7 @@ Choose **Revoke this key** to stop it immediately and remove its event subscript
 
 Temporary upload and download links last up to 15 minutes. Check `expiresAt` for the deadline. The links stop working when their key expires or you revoke it. Links created by other keys stay active. Older servers did not record the key that issued a download link, so those downloads keep their original 15-minute deadline after the upgrade.
 
-A public image URL remains usable until you delete the image or close the task. If you need to withdraw a published image, delete it from the task.
+A public image URL remains usable until someone replaces the URL, deletes the image or closes the task. On the owner’s request, a writer can [replace the public link](best-practices.md#12-images) with `rotate_image_url` and keep the image in the task. A new address is still public and cannot recall saved copies.
 
 ## Receiving events
 
