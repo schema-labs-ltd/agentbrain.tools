@@ -529,6 +529,115 @@ describe("request pages", () => {
     expect(check(/SEARCH r USING INDEX requests_feed/).items[0]?.id).toBe(newest.id);
   });
 
+  it("starts small project grants at their own tasks and keeps recent polls on the recipient feed", async () => {
+    const { store, sql, actor, brain, request } = await setup();
+    const { userId } = actor;
+    const a = brain("Chart");
+    const b = brain("Museum");
+    const first = request(a.reference, "Read");
+    const second = request(b.reference, "File");
+    const projects = [a.project.token, b.project.token];
+    const large = [brain("Unrelated"), brain("Nearby")];
+    for (const task of large) for (let i = 0; i < 520; i++) request(task.reference, "Noise");
+    const input = { projects, to: " READER ", limit: 20 };
+    const check = (read: () => string[], expected: string[], path: "projects" | "feed") => {
+      const reads = vi.spyOn(sql, "all");
+      let statements;
+      try {
+        expect(read()).toEqual(expected);
+        statements = reads.mock.calls.slice();
+      } finally {
+        reads.mockRestore();
+      }
+      const plans = statements.map(([q, ...args]) => sql.all<{ detail: string }>("EXPLAIN QUERY PLAN " + q, ...args)
+        .map(row => row.detail).join("\n"));
+      const last = plans.at(-1)!;
+      if (path === "projects") {
+        expect(last).toMatch(/SEARCH b USING INDEX brains_active_project \(project_id=/);
+        expect(last).toMatch(/SEARCH r USING INDEX .*\(brain_id=/);
+        expect(plans.at(-2)).toMatch(/SEARCH r USING COVERING INDEX .*\(brain_id=/);
+      } else {
+        expect(last).toMatch(/SEARCH r USING INDEX requests_recipient_feed \(user_id=\? AND to_key=\?/);
+      }
+    };
+    for (const analyse of [false, true]) {
+      if (analyse) sql.run("ANALYZE");
+      for (const compact of [false, true]) {
+        check(() => store.listRequests(userId, { ...input, compact }).requests.map(r => r.id), [second.id, first.id], "projects");
+      }
+      check(() => store.listRequests(userId, { projects }).requests.map(r => r.id), [second.id, first.id], "projects");
+      const poll = (after: number, ids = projects) =>
+        store.requestFeed(userId, { ...input, after, projects: ids }).items.map(r => r.request.id);
+      check(() => poll(0), [first.id, second.id], "projects");
+      check(() => poll(1, [b.project.token]), [second.id], "projects");
+      check(() => poll(1040), [], "feed");
+      check(() => poll(1042), [], "feed");
+      check(() => store.listRequests(userId, { ...input, to: "No assignments" }).requests.map(r => r.id), [], "feed");
+      const broad = large.map(task => task.project.token);
+      check(() => store.listRequests(userId, { ...input, projects: broad }).requests.map(r => r.title), Array(20).fill("Noise"), "feed");
+      check(() => store.requestFeed(userId, { ...input, projects: broad, after: 0 }).items.map(r => r.request.title),
+        Array(20).fill("Noise"), "feed");
+    }
+  });
+
+  it("bounds grant checks even when most permitted tasks have no requests", async () => {
+    const { store, sql, actor, brain, request } = await setup();
+    const a = brain("First");
+    const b = brain("Second");
+    const other = brain("Separate");
+    const { id } = request(b.reference, "Visible");
+    for (let n = 0; n < 140; n++) {
+      brain("First");
+      request(other.reference, "Outside");
+    }
+    const projects = [a.project.token, b.project.token];
+    const reads = vi.spyOn(sql, "all");
+    try {
+      const page = store.listRequests(actor.userId, { projects, limit: 2 });
+      expect(page.requests.map(r => r.id)).toEqual([id]);
+      expect(page.hasMore).toBe(false);
+      const [q, ...args] = reads.mock.calls.at(-1)!;
+      expect(sql.all<{ detail: string }>("EXPLAIN QUERY PLAN " + q, ...args).map(r => r.detail).join("\n"))
+        .toContain("SEARCH r USING INDEX requests_feed");
+    } finally {
+      reads.mockRestore();
+    }
+  });
+
+  it("intersects several allowed projects with ownership and task filters before either page limit", async () => {
+    const { store, actor, brain, request } = await setup();
+    const { userId } = actor;
+    const a = brain("First");
+    const b = brain("Second");
+    const hidden = brain("Hidden");
+    const other = { ...actor, userId: store.upsertUser("other@example.test", "unused") };
+    const foreign = store.createBrain(other, { project: "First" });
+    const first = request(a.reference, "First");
+    const elsewhere = request(hidden.reference, "Elsewhere");
+    store.createRequest(other, foreign.reference, { title: "Outside", to: "Reader" });
+    const second = request(b.reference, "Second");
+    const projects = [a.project.token, foreign.project.token, a.project.token, b.project.token];
+    const list = (cursor?: string) => store.listRequests(userId, { projects, to: "reader", limit: 1, cursor });
+    const head = list();
+    expect(head.requests.map(r => r.id)).toEqual([second.id]);
+    expect(head.hasMore).toBe(true);
+    expect(list(head.nextCursor!).requests.map(r => r.id)).toEqual([first.id]);
+    expect(list(head.nextCursor!).hasMore).toBe(false);
+    expect(store.listRequests(userId, { projects, reference: hidden.reference }).requests).toEqual([]);
+    expect(store.listRequests(userId, { projects, project: hidden.project.token }).requests).toEqual([]);
+    expect(store.listRequests(userId, { projects: [], cursor: String(100) }).requests).toEqual([]);
+    const poll = (after: number) => store.requestFeed(userId, { projects, to: "reader", limit: 1, after });
+    expect(poll(0)).toMatchObject({ items: [{ request: { id: first.id } }], hasMore: true });
+    const after = poll(0).last;
+    expect(poll(after)).toMatchObject({ items: [{ request: { id: second.id } }], hasMore: false });
+    store.updateRequest(actor, a.reference, { id: first.id, baseRevision: 1, to: "Editor" });
+    expect(list().requests.map(r => r.id)).toEqual([second.id]);
+    store.closeBrain(actor, b.reference, false);
+    expect(poll(after)).toEqual({ items: [], hasMore: false, last: after });
+    expect(list().requests).toEqual([]);
+    expect(store.listRequests(userId, { to: "reader" }).requests.map(r => r.id)).toEqual([elsewhere.id]);
+  });
+
   it("accepts one project by name or token and intersects it with read-only access before paging", async () => {
     const t = await setup();
     const first = t.brain("Coast survey");

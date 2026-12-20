@@ -287,13 +287,44 @@ function requestStatuses(status?: RequestStatus | "all") {
   return !status ? ACTIVE_REQUEST_STATUSES : status === "all" ? REQUEST_STATUSES : [status];
 }
 
-// For one task or a small project, use the task's primary key range. Unary +
-// keeps SQLite from walking an account feed for each task. Both paths check
-// the owner of the request and its task before paging.
-function requestTables(byTask: boolean) {
-  return byTask
-    ? { from: "FROM brains b CROSS JOIN requests r ON r.brain_id = b.id AND +r.user_id = b.user_id", owner: "b.user_id = ?" }
-    : { from: "FROM requests r CROSS JOIN brains b ON b.id = r.brain_id AND b.user_id = r.user_id", owner: "r.user_id = ?" };
+const GRANTED_PROJECTS = "b.project_id IN (SELECT value FROM json_each(?))";
+const GRANT_PROBE_LIMIT = 128;
+type RequestScope = { brainId?: string; projectId?: string; projectsJson?: string; before?: number };
+
+/** Pick a loop order only. Both paths apply the full scope before paging. */
+function requestTables(sql: Sql, userId: string, scope: RequestScope & { recipient?: string; after?: number }) {
+  const { brainId, projectId, projectsJson, recipient, after, before } = scope;
+  const feed = { from: "FROM requests r CROSS JOIN brains b ON b.id = r.brain_id AND b.user_id = r.user_id", owner: "r.user_id = ?" };
+  let index = "";
+  if (!brainId) {
+    const projects = projectId ?? projectsJson;
+    if (!projects) return feed;
+    // For a grant, first check the indexed range remaining. A quiet recipient
+    // or a caught-up poll can usually skip probing the projects altogether.
+    if (!projectId) {
+      const cursor = after ?? before;
+      const range = cursor === undefined ? "" : after !== undefined ? "AND feed_seq > ?" : "AND feed_seq < ?";
+      if (!one(sql,
+        `SELECT 1 FROM requests WHERE user_id = ? ${recipient !== undefined ? "AND to_key = ?" : ""} ${range}
+         LIMIT 1 OFFSET ?`,
+        userId, ...(recipient !== undefined ? [recipient] : []), ...(cursor !== undefined ? [cursor] : []), GRANT_PROBE_LIMIT,
+      )) return feed;
+    }
+    // Preserve the single project budget. Keep checks for wider grants short.
+    // Counting empty tasks too bounds the probe in projects with little work.
+    index = " INDEXED BY brains_active_project";
+    if (one(sql,
+      `SELECT 1 FROM brains b${index} LEFT JOIN requests r ON r.brain_id = b.id
+       WHERE b.user_id = ? AND b.status = 'active' AND ${projectId ? "b.project_id = ?" : GRANTED_PROJECTS}
+       LIMIT 1 OFFSET ?`,
+      userId, projects, projectId ? 1000 : GRANT_PROBE_LIMIT,
+    )) return feed;
+  }
+  // Unary + keeps SQLite from walking the account feed for every task.
+  return {
+    from: `FROM brains b${index} CROSS JOIN requests r ON r.brain_id = b.id AND +r.user_id = b.user_id`,
+    owner: "b.user_id = ?",
+  };
 }
 
 /** Normalise an addressee for matching: trimmed, whitespace collapsed, case-insensitive. */
@@ -1344,16 +1375,11 @@ export class BrainStore {
 
   /** Share scope, assignment and status rules between the owner site and the agent tool. */
   private requestSource(
-    userId: string, query: Pick<AgentRequestQuery, "status" | "to">, projectId?: string, brainId?: string,
+    userId: string, query: Pick<AgentRequestQuery, "status" | "to">, scope: RequestScope,
   ) {
-    // Small projects can read their own tasks directly. Probe at most 1,001
-    // request keys before preferring ordered ranges of the account feed.
-    const byTask = brainId || (projectId && !one(this.sql,
-      `SELECT 1 FROM brains b CROSS JOIN requests r ON r.brain_id = b.id
-       WHERE b.user_id = ? AND b.project_id = ? AND b.status = 'active' LIMIT 1 OFFSET 1000`,
-      userId, projectId,
-    ));
-    const { from, owner } = requestTables(!!byTask);
+    const { projectId, brainId, projectsJson } = scope;
+    const recipient = query.to ? agentKey(query.to) : undefined;
+    const { from, owner } = requestTables(this.sql, userId, { ...scope, recipient });
     const statuses = requestStatuses(query.status);
     const where = [owner, "b.status = 'active'", `r.status IN (${statuses.map(() => "?").join(",")})`];
     const params: SqlValue[] = [userId, ...statuses];
@@ -1365,9 +1391,13 @@ export class BrainStore {
       where.push("b.id = ?");
       params.push(brainId);
     }
-    if (query.to) {
+    if (projectsJson) {
+      where.push(GRANTED_PROJECTS);
+      params.push(projectsJson);
+    }
+    if (recipient !== undefined) {
       where.push("r.to_key = ?");
-      params.push(agentKey(query.to));
+      params.push(recipient);
     }
     return { from, where, params };
   }
@@ -1385,15 +1415,14 @@ export class BrainStore {
     const projectId = input.project !== undefined ? this.resolveProject(userId, input.project).id
       : input.projects?.length === 1 ? input.projects[0] : undefined;
     const brainId = input.reference !== undefined ? this.loadActiveBrain(userId, input.reference).id : undefined;
-    const { from, where, params } = this.requestSource(userId, input, projectId, brainId);
-    if (input.projects) {
-      where.push("b.project_id IN (SELECT value FROM json_each(?))");
-      params.push(JSON.stringify(input.projects));
-    }
+    const projectsJson = input.projects ? JSON.stringify(input.projects) : undefined;
     // The request feed never reuses a position, even if the previous page's brain has closed.
-    if (input.cursor !== undefined) {
-      const before = Number(input.cursor);
-      if (!/^[1-9]\d*$/.test(input.cursor) || !Number.isSafeInteger(before)) throw new BrainError("invalid_request", "Invalid request list cursor.");
+    const before = input.cursor === undefined ? undefined : Number(input.cursor);
+    if (input.cursor !== undefined && (!/^[1-9]\d*$/.test(input.cursor) || !Number.isSafeInteger(before))) {
+      throw new BrainError("invalid_request", "Invalid request list cursor.");
+    }
+    const { from, where, params } = this.requestSource(userId, input, { projectId, brainId, projectsJson, before });
+    if (before !== undefined) {
       where.push("r.feed_seq < ?");
       params.push(before);
     }
@@ -1422,7 +1451,7 @@ export class BrainStore {
   /** A private account overview. Keep instructions, results and delivery addresses on the task. */
   agentRequests(userId: string, query: AgentRequestQuery, projectId?: string): AgentRequestList {
     const limit = 20;
-    const { from, where, params } = this.requestSource(userId, query, projectId);
+    const { from, where, params } = this.requestSource(userId, query, { projectId });
     const source = `${from} JOIN projects p ON p.id = b.project_id AND p.user_id = b.user_id
       WHERE ${where.join(" AND ")}`;
 
@@ -1489,19 +1518,23 @@ export class BrainStore {
   ) {
     type FeedRow = Pick<RequestRow, "brain_id" | "id" | "to_name" | "title" | "deliver_to" | "status" | "revision" | "feed_seq" | "created_at" | "created_by">
       & { project_id: string; brain_title: string | null };
-    const { from, owner } = requestTables(!!input.brainId);
+    const recipient = agentKey(input.to);
+    const projectsJson = input.projects ? JSON.stringify(input.projects) : undefined;
+    const { from, owner } = requestTables(this.sql, userId, {
+      brainId: input.brainId, projectsJson, recipient, after: input.after,
+    });
     const rows = this.sql.all<FeedRow>(
       `SELECT r.brain_id, r.id, r.to_name, r.title, r.deliver_to, r.status, r.revision, r.feed_seq, r.created_at, r.created_by,
               b.project_id, b.title AS brain_title
        ${from}
        WHERE ${owner} AND r.feed_seq > ? AND r.to_key = ? AND b.status = 'active' ${input.brainId ? "AND b.id = ?" : ""}
-       ${input.projects ? "AND b.project_id IN (SELECT value FROM json_each(?))" : ""}
+       ${projectsJson ? "AND " + GRANTED_PROJECTS : ""}
        ORDER BY r.feed_seq LIMIT ?`,
       userId,
       input.after,
-      agentKey(input.to),
+      recipient,
       ...(input.brainId ? [input.brainId] : []),
-      ...(input.projects ? [JSON.stringify(input.projects)] : []),
+      ...(projectsJson ? [projectsJson] : []),
       input.limit + 1,
     );
     const items = rows.slice(0, input.limit).map(r => ({
