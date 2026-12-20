@@ -2,7 +2,7 @@ import { FAVICON_LINK } from "./assets.js";
 import type { AccountActivityQuery } from "./activity.js";
 import { clerkScripts, type ClerkPage } from "./clerkui.js";
 import { SEARCH_MAX_LENGTH, SEARCH_TYPES, type SearchHit, type SearchResults, type SearchType } from "./search.js";
-import { escapeHtml as esc, imageReference, renderMarkdown, safeHref } from "./markdown.js";
+import { escapeHtml as esc, escapeSectionLabel, imageReference, renderMarkdown, safeHref, type DocumentSection } from "./markdown.js";
 import { KEY_LIFETIMES, type ApiKeySummary } from "./apikeys.js";
 import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisions.js";
 import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
@@ -810,7 +810,38 @@ ${images ? `<h2 class="section">Images</h2>${images}` : ""}
   );
 }
 
+const DOCUMENT_STYLE = `
+.sections { background:var(--card); border:1px solid var(--line); border-radius:12px; margin-bottom:16px; }
+.sections summary { padding:11px 16px; cursor:pointer; font-weight:600; color:var(--accent); }
+.sections small { color:var(--muted); font-size:14px; font-weight:400; margin-inline-start:8px; }
+.sections a small { display:inline-block; white-space:nowrap; }
+.sections ul { list-style:none; padding:4px 16px 12px; margin:0; border-top:1px solid var(--line); }
+.sections li { margin-inline-start:calc(var(--indent) * 14px); }
+.sections a, .sections-back { display:block; min-height:40px; padding:7px 0; text-underline-offset:3px; }
+.sections-back { width:fit-content; margin-top:8px; }
+.md :is(h1,h2,h3,h4,h5,h6)[tabindex] { scroll-margin-top:112px; padding-inline-end:40px; }
+.md :target { background:color-mix(in srgb,var(--accent) 7%,transparent); }
+.md [tabindex]:focus-visible, .sections :focus-visible, .section-link:focus-visible, .sections-back:focus-visible {
+  outline:2px solid var(--accent); outline-offset:3px; border-radius:4px;
+}
+.md .section-link { position:absolute; inset-inline-end:0; top:0; width:36px; height:36px; display:grid; place-items:center;
+  color:var(--muted); font-size:18px; font-weight:500; border-radius:6px; text-decoration:none; }
+.md .section-link:is(:hover,:focus-visible) { color:var(--accent); background:var(--soft); }
+`;
+
+function sectionList(items: DocumentSection[]): string {
+  if (items.length < 2) return "";
+  const top = items.reduce((min, section) => Math.min(min, section.depth), 6);
+  const links = items.map(({ id, label, depth, occurrence }) => {
+    const count = occurrence ? ` <small>${esc(occurrence)}</small>` : "";
+    return `<li style="--indent:${depth - top}"><a href="#${esc(id)}"><bdi>${escapeSectionLabel(label)}</bdi>${count}</a></li>`;
+  });
+  return `<details class="sections"><summary id="sections">On this page <small>${items.length} sections</small></summary>
+<nav aria-label="Document sections"><ul>${links.join("")}</ul></nav></details>`;
+}
+
 export interface DocumentView {
+  sections: DocumentSection[];
   brain: BrainSummary;
   id: string;
   title: string;
@@ -828,6 +859,7 @@ export interface DocumentView {
 export function documentPage(user: SiteUser, d: DocumentView): string {
   const base = `${brainPath(d.brain.reference)}/documents/${d.id}`;
   const old = d.revision !== d.latestRevision;
+  const sections = sectionList(d.sections);
   const from = old ? d.revision : d.history[1]?.revision;
   const comparison = from && d.history.length >= 2
     ? `<a class="btn" href="${esc(`${base}/compare?from=${from}&to=${d.latestRevision}`)}">Compare revisions</a>`
@@ -859,10 +891,13 @@ ${old ? `<p class="notice">You are viewing an older revision. <a href="${esc(bas
 <button type="submit" class="btn" aria-describedby="download-note">Download Markdown</button>
 <span id="download-note">Save revision ${d.revision} as a .md file. Images stay linked.</span>
 </form>
+${sections}
 <article class="md">${d.html || `<p class="lead">This document is empty.</p>`}</article>
+${sections ? '<a class="sections-back" href="#sections">Back to sections</a>' : ""}
 <details class="source"><summary>Markdown source</summary><pre>${esc(d.markdown)}</pre></details>
 <div class="compare-link"><h2 class="section">History</h2>${comparison}</div>${history}`,
     user,
+    { styles: DOCUMENT_STYLE },
   );
 }
 

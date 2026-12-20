@@ -17,6 +17,70 @@ const notes = [
   "[Unsafe link](javascript:void) [Data link](data:text/plain,hello) ![Remote image](http://example.invalid/sample.png)",
 ].join("\n\n");
 
+test.describe("Document navigation without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("follows section links within a saved revision by keyboard", async ({ page, site }, info) => {
+    const { reference } = (await site.call("create_brain", { project: "Expedition", title: "Fieldwork" })).body;
+    const markdown = [
+      "[See the route](#route-notes)", "# Survey plan", "## Route **notes**",
+      "### Salt &amp; pepper, caf&eacute; and `&amp;`",
+      "Meet at the harbour gate and take the path towards the lighthouse.",
+      "## Findings", "Check the tide tables before setting off.".repeat(35),
+      "### Findings-1", "Follow the coastal path.", "## Findings", "The west trail is open.",
+      "## " + "Unbroken".repeat(25), "Keep the gate closed.\n\n".repeat(24),
+    ].join("\n\n");
+    const { document } = (await site.call("create_document", { reference, title: "Harbour survey", markdown })).body;
+    const { cursor } = (await site.call("replace_document", {
+      reference, document_id: document.id, base_revision: 1, markdown: "## Final notes\n\nSaved.",
+    })).body;
+    const url = site.base + "/brains/" + reference.slice("agentBrain:".length).replace(".", "/") + "/documents/" + document.id;
+    await page.goto(url);
+    await signIn(page);
+    await expect(page.getByRole("heading", { name: "Final notes", exact: true })).toBeVisible();
+    await expect(page.locator("#sections")).toHaveCount(0);
+    await page.getByRole("link", { name: "Revision 1", exact: true }).press("Enter");
+    const revision = url + "?revision=1";
+    await expect(page).toHaveURL(revision);
+    const summary = page.locator("#sections");
+    await summary.press("Enter");
+    const nav = page.getByRole("navigation", { name: "Document sections" });
+    await expect(nav.getByRole("link")).toHaveCount(7);
+    const label = "Salt & pepper, café and &amp;";
+    await expect(nav.getByRole("link", { name: label, exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: label, exact: true })).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(nav.getByRole("link", { name: "Survey plan" })).toBeFocused();
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("sections.png") });
+    const repeated = nav.getByRole("link", { name: "Findings 2 of 2", exact: true });
+    await repeated.press("Enter");
+    const location = revision + "#h-findings-2";
+    const target = page.locator("#h-findings-2");
+    const visible = async () => {
+      await expect(page).toHaveURL(location);
+      await expect(target).toBeFocused();
+      await expect(target).toBeInViewport();
+      const box = await target.boundingBox();
+      const top = await page.locator("header.top").boundingBox();
+      expect(box!.y).toBeGreaterThanOrEqual(top!.y + top!.height);
+      await checkPage(page);
+    };
+    await visible();
+    await page.screenshot({ path: info.outputPath("section-target.png") });
+    await page.keyboard.press("Tab");
+    await expect(target.getByRole("link", { name: "Link to Findings (2 of 2)", exact: true })).toBeFocused();
+    await page.getByRole("link", { name: "Back to sections" }).press("Enter");
+    await expect(summary).toBeFocused();
+    await page.getByRole("link", { name: "See the route" }).press("Enter");
+    await expect(page.locator("#h-route-notes")).toBeFocused();
+    await page.goto(url);
+    await page.goto(location);
+    await visible();
+    expect((await site.call("read_index", { reference })).body.cursor).toBe(cursor);
+  });
+});
+
 test.describe("Markdown downloads without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 

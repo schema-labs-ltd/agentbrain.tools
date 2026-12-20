@@ -1,5 +1,5 @@
 import hljs from "highlight.js/lib/common";
-import { Marked, type Tokens } from "marked";
+import { Marked, Parser, type Tokens } from "marked";
 
 /**
  * Render agent-written Markdown to HTML for the read-only website.
@@ -39,7 +39,8 @@ function slug(text: string): string {
     .replace(/[^\p{L}\p{N}\s-]/gu, "")
     .trim()
     .replace(/\s+/g, "-")
-    .slice(0, 80);
+    .slice(0, 80)
+    .replace(/[\uD800-\uDBFF]$/, "");
 }
 
 function highlight(code: string, lang: string | undefined): { html: string; language: string | null } {
@@ -64,8 +65,45 @@ export interface RenderOptions {
   imageBase?: string;
 }
 
-function createRenderer(opts: RenderOptions): Marked {
-  const headingIds = new Map<string, number>();
+export interface DocumentSection {
+  id: string;
+  depth: number;
+  label: string;
+  occurrence?: string;
+}
+
+/** Preserve named character references in ordinary Markdown text, after escaping markup. */
+export function escapeSectionLabel(label: string): string {
+  return escapeHtml(label).replace(/&amp;([a-z][a-z0-9]{1,31};)/gi, "&$1");
+}
+
+function render(markdown: string, opts: RenderOptions, document: boolean) {
+  // IDs are local to this rendering. A generated suffix can also be a literal heading.
+  const nextSuffix = new Map<string, number>();
+  const headings = new Map<Tokens.Heading, DocumentSection>();
+  function headingId(inner: string) {
+    const base = "h-" + (slug(inner) || "section");
+    let id = base;
+    let n = nextSuffix.get(base) ?? 1;
+    while (nextSuffix.has(id)) id = base + "-" + n++;
+    nextSuffix.set(id, 1);
+    nextSuffix.set(base, n);
+    return id;
+  }
+
+  function sectionLink(href: string) {
+    if (!document || !href.startsWith("#")) return href;
+    let fragment: string;
+    try {
+      fragment = decodeURIComponent(href.slice(1));
+    } catch {
+      return href;
+    }
+    if (nextSuffix.has(fragment)) return href;
+    const id = "h-" + fragment.toLowerCase().replace(/\s+/g, "-");
+    return nextSuffix.has(id) ? "#" + id : href;
+  }
+
   const marked = new Marked({
     gfm: true,
     breaks: false,
@@ -79,13 +117,17 @@ function createRenderer(opts: RenderOptions): Marked {
         const cls = language ? ` class="hljs language-${escapeHtml(language)}"` : ` class="hljs"`;
         return `<div class="code${language ? " labelled" : ""}">${label}<pre><code${cls}>${html}</code></pre></div>\n`;
       },
-      heading({ tokens, depth }: Tokens.Heading) {
+      heading(token: Tokens.Heading) {
+        const { tokens, depth } = token;
         const inner = this.parser.parseInline(tokens);
-        let id = slug(inner) || "section";
-        const seen = headingIds.get(id) ?? 0;
-        headingIds.set(id, seen + 1);
-        if (seen) id = `${id}-${seen}`;
-        return `<h${depth} id="h-${escapeHtml(id)}"><a class="anchor" href="#h-${escapeHtml(id)}" aria-hidden="true">#</a>${inner}</h${depth}>\n`;
+        const section = headings.get(token);
+        const id = section?.id ?? headingId(inner);
+        if (section?.label) {
+          const label = section.label + (section.occurrence ? " (" + section.occurrence + ")" : "");
+          const link = `<a class="section-link" href="#${id}" aria-label="Link to ${escapeSectionLabel(label)}">#</a>`;
+          return `<h${depth} id="${id}" tabindex="-1" aria-labelledby="title-${id}"><span id="title-${id}">${inner}</span>${link}</h${depth}>\n`;
+        }
+        return `<h${depth} id="${id}"><a class="anchor" href="#${id}" tabindex="-1" aria-hidden="true">#</a>${inner}</h${depth}>\n`;
       },
       table(token: Tokens.Table) {
         const cell = (c: Tokens.TableCell, tag: "th" | "td") => {
@@ -106,7 +148,7 @@ function createRenderer(opts: RenderOptions): Marked {
         const external = /^(https?:|mailto:)/i.test(safe);
         const t = title ? ` title="${escapeHtml(title)}"` : "";
         const rel = external ? ` rel="noopener noreferrer nofollow" target="_blank"` : "";
-        return `<a href="${escapeHtml(safe)}"${t}${rel}>${inner}</a>`;
+        return `<a href="${escapeHtml(sectionLink(safe))}"${t}${rel}>${inner}</a>`;
       },
       image({ href, title, text }: Tokens.Image) {
         const ref = IMAGE_REF.exec(href.trim());
@@ -125,10 +167,38 @@ function createRenderer(opts: RenderOptions): Marked {
       },
     },
   });
-  return marked;
+  const tokens = marked.lexer(markdown);
+  const parser = new Parser(marked.defaults);
+  if (document) {
+    // Collect targets before resolving links so a link can precede its heading.
+    // Use the same inline renderer as before for stable IDs, plain text for the outline.
+    const byLabel = new Map<string, DocumentSection[]>();
+    // Code, literal HTML and alt text display ampersands verbatim, including "&amp;".
+    const literal = ({ text }: { text: string }) => text.replaceAll("&", "&amp;");
+    parser.textRenderer.codespan = literal;
+    parser.textRenderer.html = literal;
+    parser.textRenderer.image = literal;
+    marked.walkTokens(tokens, token => {
+      if (token.type !== "heading") return;
+      const h = token as Tokens.Heading;
+      const label = parser.parseInline(h.tokens, parser.textRenderer).replace(/\s+/g, " ").trim();
+      const section = { id: headingId(parser.parseInline(h.tokens)), label, depth: h.depth };
+      headings.set(h, section);
+      const matches = byLabel.get(label) ?? [];
+      matches.push(section);
+      byLabel.set(label, matches);
+    });
+    for (const group of byLabel.values()) {
+      if (group.length > 1) group.forEach((section, i) => { section.occurrence = `${i + 1} of ${group.length}`; });
+    }
+  }
+  return { html: parser.parse(tokens), sections: [...headings.values()].filter(h => h.label) };
+}
+
+export function renderDocument(markdown: string, opts: RenderOptions = {}) {
+  return render(markdown, opts, true);
 }
 
 export function renderMarkdown(markdown: string, opts: RenderOptions = {}): string {
-  // A fresh instance per call keeps heading IDs unique within one document only.
-  return createRenderer(opts).parse(markdown, { async: false }) as string;
+  return render(markdown, opts, false).html;
 }

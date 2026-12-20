@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { strFromU8, unzipSync } from "fflate";
 import { testPicture } from "../scripts/test-client.js";
 import { checkArchiveSize } from "../src/core/store.js";
-import { renderMarkdown, safeHref } from "../src/core/markdown.js";
+import { renderDocument, renderMarkdown, safeHref } from "../src/core/markdown.js";
 import { hashPassword } from "../src/core/crypto.js";
 import { CLERK_SIGNIN_URL } from "../src/core/clerkui.js";
 import { setLogSink, type LogEntry } from "../src/core/log.js";
@@ -76,6 +76,37 @@ const pathOf = (reference: string) => {
 };
 
 describe("website", () => {
+  it("links to the displayed revision's sections including forward links, without copying markup into navigation", async () => {
+    const t = testInstance();
+    const { actor, brain } = await seed(t);
+    const markdown = [
+      "[Forward](#résumé) [Old](#h-résumé) [Missing](#elsewhere) [Full](https://example.test/#résumé)",
+      "## **Résumé**",
+      "### [Sites](https://example.test) & `<paths>`",
+      "## 朝ご飯",
+      "## Salt &amp; pepper, caf&eacute; and `&amp;`",
+      "## Label <em>Words</em>",
+      "~~~\n## Code only\n~~~",
+    ].join("\n\n");
+    const { id } = t.store.createDocument(actor, brain.reference, { title: "Notes", markdown }).document;
+    t.store.replaceDocument(actor, brain.reference, { id, baseRevision: 1, markdown: "No headings" });
+    const headers = { cookie: await session(t) };
+    const url = BASE + pathOf(brain.reference) + "/documents/" + id;
+    const old = await (await t.fetch(url + "?revision=1", { headers })).text();
+    const outline = old.match(/<nav aria-label="Document sections">([\s\S]*?)<\/nav>/)?.[1];
+    expect(outline).toContain('href="#h-résumé"');
+    expect(outline).toContain("Sites &amp; &lt;paths&gt;");
+    expect(outline).toContain("朝ご飯");
+    expect(outline).toContain("Salt &amp; pepper, caf&eacute; and &amp;amp;");
+    expect(outline).toContain("&lt;em&gt;Words&lt;/em&gt;");
+    expect(outline).not.toMatch(/<strong|<code|<em>|<img|example.test|Code only/);
+    expect(old).toContain('href="#h-résumé">Forward</a>');
+    expect(old).toContain('href="#h-résumé">Old</a>');
+    expect(old).toContain('href="#elsewhere">Missing</a>');
+    expect(old).toContain('href="https://example.test/#résumé"');
+    expect(await (await t.fetch(url, { headers })).text()).not.toContain('aria-label="Document sections"');
+  });
+
   it("treats a stale private image link as gone after closure without logging a server error", async () => {
     const t = testInstance();
     const { actor, brain: { reference } } = await seed(t);
@@ -1217,6 +1248,27 @@ describe("markdown", () => {
     expect(safeHref("/projects")).toBe("/projects");
     expect(safeHref("mailto:a@example.com")).toBe("mailto:a@example.com");
     expect(safeHref("vbscript:x")).toBeNull();
+  });
+
+  it("reserves generated suffixes alongside literal heading names", () => {
+    const out = renderMarkdown("## Notes\n## Notes-1\n## Notes\n## Notes-1\n## Notes-2\n## Notes");
+    const ids = [...out.matchAll(/ id="(h-[^"]+)"/g)].map(match => match[1]);
+    expect(ids).toEqual(["h-notes", "h-notes-1", "h-notes-2", "h-notes-1-1", "h-notes-2-1", "h-notes-3"]);
+  });
+
+  it("resolves only matching document fragments, keeping literal links and code examples intact", () => {
+    const { html, sections } = renderDocument([
+      "[Intro](#hello%20world) [日本語](#%E5%86%AC) [Missing](#%GG) [Other](/docs#hello-world)",
+      "Hello world\n-----------", "## 冬", "## H-hello-world", "[Existing](#h-hello-world)", "`# Other`",
+      "##", "##  🪸", "##  🪸",
+    ].join("\n\n"));
+    expect(sections.map(h => h.id)).toEqual(["h-hello-world", "h-冬", "h-h-hello-world", "h-section-1", "h-section-2"]);
+    expect(html).toContain('href="#h-hello-world">Intro');
+    expect(html).toContain('href="#h-冬">日本語');
+    expect(html).toContain('href="#%GG">Missing');
+    expect(html).toContain('href="/docs#hello-world">Other');
+    expect(html).toContain('href="#h-hello-world">Existing');
+    expect(renderDocument("##\n\n    # comment").sections).toEqual([]);
   });
 
   it("gives headings unique anchors and labels code blocks", () => {
