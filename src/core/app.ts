@@ -370,7 +370,11 @@ export function createApp(opts: AppOptions): Hono {
     const state = { forbidden: false };
     const server = createMcpServer(store, auth, opts.events, { base, fetch: opts.fetch, state });
     // Stateless: a fresh transport per request, with plain JSON responses.
-    const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+    // Bound the stream as well as Content-Length. The SDK's 4 MiB default
+    // rejects a 5 MiB image once the client encodes it as base64.
+    const transport = new WebStandardStreamableHTTPServerTransport({
+      sessionIdGenerator: undefined, enableJsonResponse: true, maxRequestBodySize: MAX_MCP_BODY_BYTES,
+    });
     await server.connect(transport);
     try {
       const res = await transport.handleRequest(c.req.raw, {

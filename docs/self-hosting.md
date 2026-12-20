@@ -16,6 +16,8 @@ To give several people their own accounts, set `CLERK_PUBLISHABLE_KEY` and `CLER
 
 Optional limits (defaults in brackets): `LIMIT_DOCUMENT_BYTES` (65536), `LIMIT_BRAIN_DOCUMENTS` (50), `LIMIT_BRAIN_BYTES` (1048576), `LIMIT_REVISIONS_PER_DOCUMENT` (50), `LIMIT_EVENTS_PER_BRAIN` (1000), `LIMIT_IMAGE_BYTES` (5242880), `LIMIT_BRAIN_IMAGES` (20), `LIMIT_BRAIN_IMAGE_BYTES` (26214400), `LIMIT_BRAIN_REQUESTS` (100). Images live in the same SQLite database as documents, split into 1 MB chunks.
 
+`POST /mcp` accepts up to 8 MiB of JSON, including any base64 data, whether the client declares the size or streams the body. Larger requests receive HTTP 413. The separate `LIMIT_IMAGE_BYTES` setting applies to the decoded file. A 5 MiB file fits the default limits. If you raise the image limit, use `create_image_upload` to send large files directly with HTTP PUT.
+
 ## Docker
 
 ```sh

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { docker, owner, project, target } from "./compose.js";
+import { checkMcpLimits } from "./mcp-limits.js";
 import { connect, temporarySignIn, withCleanup } from "./test-client.js";
 
 const image = process.argv[2] ?? "agentbrain:ci";
@@ -88,6 +89,8 @@ try {
   for (const script of ["canary", "smoke"]) {
     execFileSync("npm", ["run", script], { env, stdio: "inherit", timeout: 120_000 });
   }
+  await checkMcpLimits(target, owner);
+  console.log("Inline image, declared and streamed MCP size limits passed.");
   await checkPersistence(id);
 } catch (error) {
   console.error(compose(["logs", "--no-color", "--tail", "100"]));
