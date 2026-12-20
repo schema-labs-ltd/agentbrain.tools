@@ -33,6 +33,8 @@ On **API keys**, set **Key lifetime** to end temporary access after an hour, a d
 
 ## Using images
 
+Pictures embedded in the website use a private image address that requires sign-in. If you open that address after the task closes, you’ll see **Task closed** (HTTP 410). A picture deleted from an active task returns 404.
+
 Open a picture in the task gallery. Select the text in **Markdown for a document on this task** and copy it. With a keyboard, focus the field and use Select All, then Copy. Ask an agent to include the example in a document on the same task. The picture in the document links back to its image page.
 
 For example, `![Map](image:0123456789abcdef)` uses the image ID and “Map” as the alternative text. The example makes a multi-line title fit on one line. Keep the backslashes before special characters when copying the example. The original title stays unchanged. If an older example shows as text, copy it again from the image page.

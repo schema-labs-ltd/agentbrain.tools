@@ -197,6 +197,15 @@ test.describe("Images without JavaScript", () => {
     await article.getByRole("link").press("Enter");
     await expect(page).toHaveURL(detail);
     await expect(example).toHaveValue(markdown);
+
+    // A saved link to the private file can outlive the open task.
+    const closed = await call("close_brain", { reference, export: true });
+    expect(closed.body.export.reference).toBe(reference);
+    const gone = await page.goto(raw);
+    expect(gone?.status()).toBe(410);
+    await expect(page.getByRole("heading", { name: "Task closed" })).toBeVisible();
+    await expect(page.getByRole("img")).toHaveCount(0);
+    await checkPage(page);
   });
 });
 

@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "closed-task-pictures",
+    type: "fixed",
+    title: "Old picture links explain when a task has closed",
+    text: "If you open a private image link after the task closes, you’ll see Task closed. Public links still stop working when the task closes.",
+  },
+  {
+    date: "2026-12-20",
     id: "lighter-item-pages",
     type: "improved",
     title: "Open pictures and earlier drafts faster",
