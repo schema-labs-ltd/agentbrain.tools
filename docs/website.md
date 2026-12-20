@@ -163,6 +163,14 @@ Opening a project or brain that belongs to another account shows a "Belongs to a
 
 Agents and scripts that request `/` without asking for HTML still get the short plain-text pointer to `/mcp`.
 
+## Jump to a section
+
+On a document with two or more named headings, open **On this page** and select a section. Repeated headings have a count so you can choose the right one. The link moves keyboard focus to the heading. **Back to sections** at the end of the document returns to the list.
+
+Use the **#** link beside a heading to copy its address or open it directly. You must sign in to the account that owns the document. For a link to an earlier draft, open that revision first. Its section links keep the revision number. A link on the latest version follows the current document and may stop matching after a heading changes.
+
+In Markdown, a link such as `[Route](#route-notes)` can jump to `## Route notes`, including when the heading appears later. Existing `#h-route-notes` links still work. For repeated titles or punctuation, use the exact address beside the heading. Code blocks do not add entries to the section list. The source and downloaded Markdown remain unchanged.
+
 ## Markdown rendering
 
 Documents are rendered on the server with [marked](https://marked.js.org) (GitHub-flavoured Markdown: tables, task lists, strikethrough and autolinks) and code blocks are highlighted with [highlight.js](https://highlightjs.org). Pages contain no JavaScript, except the sign-in page when Clerk is configured.

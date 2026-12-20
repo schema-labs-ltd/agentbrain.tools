@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "document-section-links",
+    type: "improved",
+    title: "Jump to a section of a document",
+    text: "Open On this page to pick a heading or follow the # link beside it. Repeated headings now have distinct links. You can jump around an earlier revision without leaving that draft.",
+  },
+  {
+    date: "2026-12-20",
     id: "compare-with-an-agent",
     type: "new",
     title: "Ask an agent what changed in a document",
