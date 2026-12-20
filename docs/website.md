@@ -213,6 +213,16 @@ The download is a private attachment. Agent Brain creates no public link and sto
 
 **Before closing**, check the reference and cursor in `manifest.json`. Ask your agent to [close the reviewed version](best-practices.md#11-closing-and-exporting) using that cursor as `expected_cursor`. If someone has edited the task since your download, it stays open. Review the changes and save a fresh copy. Closing deletes the files on the server and leaves any copies you saved on your device. The optional inline export from `close_brain` includes image metadata only.
 
+### Read a saved task offline
+
+On the task page, tick **Include offline reader** before choosing **Download ZIP**. Extract the whole ZIP into a folder. Open `index.html` in a browser and keep the folders beside it. Opening the page inside a ZIP preview can leave pictures or links unavailable.
+
+The index lists the documents, pictures and requests saved together at one point in time. Follow a document link to read the saved text or jump directly to a result. Choose **Back to task** to return to the index. These local pages work without JavaScript, an internet connection or an Agent Brain account. **Keep the folder private.** Anyone who can open it can read your copy, even after you close the task.
+
+- Links to a particular draft work when it was current at the time of download. The reader marks a missing item or an older revision as unavailable. A link to a heading depends on that heading still existing.
+- Pictures saved on the task use the local copies in `images/`. The reader leaves outside links and pictures inactive, regardless of your browser preference. For original addresses, consult the Markdown files. Other apps can handle them differently.
+- The reader adds HTML and a stylesheet. It preserves all original files, `index.txt` and `manifest.json`. The normal ZIP limits apply to the whole download, including the reader. The reader allows up to 128 KiB per Markdown file and 2 MiB of Markdown in total. Clear **Include offline reader** if you only need the originals.
+
 ## Search
 
 Use the search box on **Projects** or choose **Search** from the header. Enter a phrase and press Enter. Use Tab and Enter to choose a category or open a result. Use Back to return to the list.

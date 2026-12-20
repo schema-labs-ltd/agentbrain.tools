@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "offline-task-reader",
+    type: "new",
+    title: "Take a readable copy of a task with you",
+    text: "Tick Include offline reader before downloading a task ZIP. Extract the folder and open index.html to follow links between notes, pictures and requests without a connection. Keep the folder private.",
+  },
+  {
+    date: "2026-12-20",
     id: "refresh-saved-requests",
     type: "improved",
     title: "Catch up on long handovers with less reading",

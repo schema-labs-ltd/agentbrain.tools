@@ -478,15 +478,20 @@ export function registerWebsite(
 
   app.post(
     "/brains/:project/:brain/archive",
-    signedIn((c, user) => {
+    signedIn(async (c, user) => {
       if (!sameOrigin(c, true)) return html(messagePage("Download blocked", "Start the download from the task page.", user), 403);
+      const { reader } = await c.req.parseBody({ all: true });
+      const back = { href: new URL(c.req.url).pathname.slice(0, -"/archive".length), label: "Return to the task" };
+      if (reader !== undefined && reader !== "1") {
+        return html(messagePage("Invalid download", "Choose whether to include the offline reader.", user, back), 400);
+      }
       try {
         const data = store.archiveSnapshot(user.userId, referenceOf(c));
         const { reference, finalCursor } = data.snapshot;
-        const filename = `agentbrain-${parseReference(reference)!.brainId}-${finalCursor}.zip`;
-        return download(taskArchive(data), "application/zip", filename);
+        const filename = `agentbrain-${parseReference(reference)!.brainId}-${finalCursor}${reader ? "-reader" : ""}.zip`;
+        return download(taskArchive(data, reader === "1"), "application/zip", filename);
       } catch (e) {
-        if (e instanceof BrainError && e.code === "limit_exceeded") return html(messagePage("Task too large to download", e.message, user), 413);
+        if (e instanceof BrainError && e.code === "limit_exceeded") return html(messagePage("Task too large to download", e.message, user, back), 413);
         throw e;
       }
     }),
