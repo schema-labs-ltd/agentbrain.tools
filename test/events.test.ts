@@ -2,7 +2,7 @@ import { z } from "zod";
 import { Webhook } from "standardwebhooks";
 import { describe, expect, it } from "vitest";
 import { ChannelBridge } from "../src/channel/bridge.js";
-import { signWebhook } from "../src/core/events.js";
+import { signWebhook, type EventOptions } from "../src/core/events.js";
 import { BASE, connect, signIn, testInstance } from "./helpers.js";
 
 const SECRET = `whsec_${btoa("0123456789abcdef0123456789abcdef")}`;
@@ -11,7 +11,11 @@ const HOOK = "https://hooks.example/agentbrain";
 type Received = { headers: Record<string, string>; body: string; json: any };
 
 /** An in-memory webhook receiver plus a controllable clock. */
-function setup(respond: (r: Received) => Response | undefined = () => undefined, start = Date.parse("2026-11-06T12:00:00Z")) {
+function setup(
+  respond: (r: Received) => Response | Promise<Response> | undefined = () => undefined,
+  start = Date.parse("2026-11-06T12:00:00Z"),
+  events: EventOptions = {},
+) {
   const received: Received[] = [];
   let clock = start;
   const fetch = async (input: string, init?: RequestInit) => {
@@ -23,7 +27,7 @@ function setup(respond: (r: Received) => Response | undefined = () => undefined,
     if (r.json.type === "verification") return Response.json({ challenge: r.json.challenge });
     return new Response(null, { status: 204 });
   };
-  const instance = testInstance({}, { fetch, now: () => clock });
+  const instance = testInstance({}, { fetch, now: () => clock, events });
   return { ...instance, received, hooks: () => received.filter((r) => r.json.type !== "verification"), advance: (ms: number) => (clock += ms) };
 }
 
@@ -255,6 +259,209 @@ describe("MCP events (webhooks, as used by ChatGPT)", () => {
     expect(t.hooks()).toHaveLength(0);
     expect(t.events.subscriptionCount()).toBe(0);
   });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
+/** Keep one POST in flight while the client changes its subscription, without advancing the clock. */
+async function pendingBatch(name: "brain.changed" | "request.opened") {
+  const { promise: waiting, resolve: arrived } = deferred<void>();
+  const { promise: pending, resolve: release } = deferred<Response>();
+  let first = true;
+  const t = setup((hit) => {
+    if (hit.json.name === name && first) {
+      first = false;
+      arrived();
+      return pending;
+    }
+  }, Date.now());
+  const a = await agent(t);
+  const reference = (await a.call("create_brain", { project: "P" })).body.reference;
+  const params = subscribeParams(reference, name === "request.opened" ? { name, arguments: { to: "Receiver" } } : {});
+  const sub = await a.rpc("events/subscribe", params);
+  await t.events.deliver();
+  const add = (title: string) => name === "brain.changed"
+    ? a.call("create_document", { reference, title, markdown: "x" })
+    : a.call("create_request", { reference, to: "Receiver", title });
+  await add("First");
+  await add("Second");
+  const run = t.events.deliver();
+  await waiting;
+  const finish = async (status: number) => {
+    release(new Response(null, { status }));
+    return run;
+  };
+  return { t, a, params, sub, finish, add, reference };
+}
+
+describe.each(["brain.changed", "request.opened"] as const)("%s delivery in flight", (name) => {
+  it.each([204, 410, 503])("honours a replay and secret rotation despite a late %i", async (status) => {
+    const { t, a, params, sub, finish } = await pendingBatch(name);
+    const secret = "whsec_" + btoa("abcdefghijklmnopqrstuvwxyz098765");
+    const renewal = await a.rpc("events/subscribe", {
+      ...params, cursor: sub.cursor, delivery: { mode: "webhook", url: HOOK, secret },
+    });
+    expect(renewal.id).toBe(sub.id);
+    expect(await finish(status)).toBeNull();
+    expect(t.events.subscriptionCount()).toBe(1);
+    const hits = t.hooks();
+    expect(hits.map((h) => h.json.data.documentTitle ?? h.json.data.title)).toEqual(["First", "First", "Second"]);
+    expect(hits[1]!.json.eventId).toBe(hits[0]!.json.eventId);
+    for (const hit of hits.slice(1)) {
+      verify(hit, secret);
+      verify(hit, SECRET);
+    }
+    expect(t.sql.all("SELECT attempts, next_attempt_at, delivered_seq FROM event_subscriptions")).toEqual([
+      { attempts: 0, next_attempt_at: 0, delivered_seq: Number(sub.cursor) + 2 },
+    ]);
+    await a.client.close();
+  });
+
+  it("does not send the queued event after cancellation", async () => {
+    const { t, a, params, finish } = await pendingBatch(name);
+    await a.rpc("events/unsubscribe", params);
+    expect(await finish(204)).toBeNull();
+    expect(t.hooks()).toHaveLength(1);
+    expect(t.events.subscriptionCount()).toBe(0);
+    await a.client.close();
+  });
+
+  it("does not delete a replacement subscription when the old receiver returns 410", async () => {
+    const { t, a, params, sub, finish, add } = await pendingBatch(name);
+    await a.rpc("events/unsubscribe", params);
+    const replacement = await a.rpc("events/subscribe", params);
+    expect(replacement.id).toBe(sub.id);
+    expect(replacement.cursor).toBe(String(Number(sub.cursor) + 2));
+    await finish(410);
+    await add("Third");
+    await t.events.deliver();
+    expect(t.hooks().map((h) => h.json.data.documentTitle ?? h.json.data.title)).toEqual(["First", "Third"]);
+    expect(t.events.subscriptionCount()).toBe(1);
+    await a.client.close();
+  });
+});
+
+it("keeps acknowledgements that arrive while validating a renewal without a cursor", async () => {
+  const { promise: waiting, resolve: arrived } = deferred<void>();
+  const { promise: pending, resolve: release } = deferred<void>();
+  let initial = true;
+  const t = setup(undefined, Date.now(), {
+    async checkCallbackUrl() {
+      if (!initial) {
+        arrived();
+        await pending;
+      }
+      initial = false;
+    },
+  });
+  const a = await agent(t);
+  const reference = (await a.call("create_brain", { project: "P" })).body.reference;
+  const params = subscribeParams(reference);
+  const sub = await a.rpc("events/subscribe", params);
+  await t.events.deliver();
+  const renewal = a.rpc("events/subscribe", params);
+  await waiting;
+  await a.call("create_document", { reference, title: "Note", markdown: "x" });
+  await t.events.deliver();
+  expect(t.hooks()).toHaveLength(1);
+  release();
+  expect((await renewal).cursor).toBe(String(Number(sub.cursor) + 1));
+  await t.events.deliver();
+  expect(t.hooks()).toHaveLength(1);
+  await a.client.close();
+});
+
+it.each(["edit", "close", "fill quota"])("checks current state when verification ends after a concurrent %s", async (operation) => {
+  const challenge = deferred<void>();
+  const resume = deferred<void>();
+  let first = true;
+  const t = setup((hit) => {
+    if (first && hit.json.type === "verification") {
+      first = false;
+      challenge.resolve();
+      return resume.promise.then(() => Response.json({ challenge: hit.json.challenge }));
+    }
+  }, Date.now(), { maxSubscriptionsPerUser: 1 });
+  const a = await agent(t);
+  const reference = (await a.call("create_brain", { project: "P" })).body.reference;
+  const creating = a.rpc("events/subscribe", subscribeParams(reference));
+  await challenge.promise;
+  if (operation === "edit") {
+    await a.call("create_document", { reference, title: "New", markdown: "x" });
+    resume.resolve();
+    expect((await creating).cursor).toBe("1");
+    await t.events.deliver();
+    expect(t.hooks().map((h) => h.json.data.documentTitle)).toEqual(["New"]);
+  } else if (operation === "close") {
+    await a.call("close_brain", { reference, export: false });
+    resume.resolve();
+    await expect(creating).rejects.toThrow(/closed/);
+    expect(t.events.subscriptionCount()).toBe(0);
+  } else {
+    const other = (await a.call("create_brain", { project: "P" })).body.reference;
+    await a.rpc("events/subscribe", subscribeParams(other));
+    resume.resolve();
+    await expect(creating).rejects.toThrow(/Too many event subscriptions/);
+    expect(t.events.subscriptionCount()).toBe(1);
+  }
+  await a.client.close();
+});
+
+it("skips a cancelled subscription waiting behind another receiver in the same pass", async () => {
+  const { promise: waiting, resolve: arrived } = deferred<void>();
+  const { promise: pending, resolve: release } = deferred<Response>();
+  const t = setup((hit) => {
+    if (hit.json.name === "brain.changed") {
+      arrived();
+      return pending;
+    }
+  });
+  const a = await agent(t);
+  const subscriptions = new Map<string, { params: ReturnType<typeof subscribeParams>; reference: string }>();
+  for (const title of ["A", "B"]) {
+    const { reference } = (await a.call("create_brain", { project: "P", title })).body;
+    const params = subscribeParams(reference);
+    const { id } = await a.rpc("events/subscribe", params);
+    subscriptions.set(id, { params, reference });
+  }
+  await t.events.deliver();
+  for (const { reference } of subscriptions.values()) {
+    await a.call("create_document", { reference, title: "Note", markdown: "x" });
+  }
+  const run = t.events.deliver();
+  await waiting;
+  const first = t.hooks()[0]!.headers["x-mcp-subscription-id"];
+  const other = [...subscriptions.keys()].find((id) => id !== first);
+  await a.rpc("events/unsubscribe", subscriptions.get(other!)!.params);
+  release(new Response(null, { status: 204 }));
+  await run;
+  expect(t.hooks()).toHaveLength(1);
+  expect(t.events.subscriptionCount()).toBe(1);
+  await a.client.close();
+});
+
+it("keeps ordered delivery after a 413 and an exhausted retry", async () => {
+  const t = setup((hit) => {
+    const title = hit.json.data?.documentTitle;
+    if (title === "Too large") return new Response(null, { status: 413 });
+    if (title === "Unavailable") return new Response(null, { status: 503 });
+  }, Date.now(), { maxAttempts: 2 });
+  const a = await agent(t);
+  const reference = (await a.call("create_brain", { project: "P" })).body.reference;
+  await a.rpc("events/subscribe", subscribeParams(reference));
+  await t.events.deliver();
+  for (const title of ["Too large", "Unavailable", "Success"]) {
+    await a.call("create_document", { reference, title, markdown: "x" });
+  }
+  expect(await t.events.deliver()).toBeGreaterThan(0);
+  t.advance(60_000);
+  expect(await t.events.deliver()).toBeNull();
+  expect(t.hooks().map((h) => h.json.data.documentTitle)).toEqual(["Too large", "Unavailable", "Unavailable", "Success"]);
+  await a.client.close();
 });
 
 describe("Claude Code channel bridge", () => {
