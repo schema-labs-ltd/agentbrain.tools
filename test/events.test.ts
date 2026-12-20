@@ -3,7 +3,7 @@ import { Webhook } from "standardwebhooks";
 import { describe, expect, it } from "vitest";
 import { ChannelBridge } from "../src/channel/bridge.js";
 import { signWebhook, type EventOptions } from "../src/core/events.js";
-import { BASE, connect, OWNER, signIn, testInstance } from "./helpers.js";
+import { authorize, BASE, connect, OWNER, signIn, testInstance } from "./helpers.js";
 
 const SECRET = `whsec_${btoa("0123456789abcdef0123456789abcdef")}`;
 const HOOK = "https://hooks.example/agentbrain";
@@ -712,6 +712,85 @@ it("keeps ordered delivery after a 413 and an exhausted retry", async () => {
   expect(await t.events.deliver()).toBeNull();
   expect(t.hooks().map((h) => h.json.data.documentTitle)).toEqual(["Too large", "Unavailable", "Unavailable", "Success"]);
   await a.client.close();
+});
+
+describe("project-limited OAuth notifications", () => {
+  async function limited(t: ReturnType<typeof setup>, clientId: string, project: string) {
+    const { res, verifier, redirect } = await authorize(t.fetch, clientId, { scope: "brain:read", decision: "choose-project" });
+    const choice_id = /name="choice_id" value="([^"]+)"/.exec(await res.text())![1]!;
+    const finish = await t.fetch(BASE + "/authorize/project", {
+      method: "POST", body: new URLSearchParams({ choice_id, project, decision: "approve-project" }), redirect: "manual",
+    });
+    const code = new URL(finish.headers.get("location")!).searchParams.get("code")!;
+    const tokens = await t.oauth.exchangeCode(clientId, code, verifier, redirect, null);
+    const { client } = await connect(t.fetch, tokens.access_token);
+    const rpc = (method: string, params: Record<string, unknown>) => client.request({ method, params } as never, z.any());
+    return { rpc, client, tokens };
+  }
+
+  it("polls and delivers only the selected project, and keeps callbacks separate for the same app", async () => {
+    const t = setup(undefined, Date.now());
+    const all = await agent(t);
+    const a = (await all.call("create_brain", { project: "First" })).body;
+    const b = (await all.call("create_brain", { project: "Second" })).body;
+    const bot = await limited(t, all.tokens.clientId, a.project.token);
+    const params = subscribeParams(a.reference);
+    const requests = { name: "request.opened", arguments: { to: "Reader" } };
+    const { cursor } = await bot.rpc("events/poll", requests);
+    await expect(bot.rpc("events/poll", { name: "brain.changed", arguments: { reference: b.reference } })).rejects.toThrow(/limited/);
+    await expect(bot.rpc("events/subscribe", subscribeParams(b.reference))).rejects.toThrow(/limited/);
+    await expect(bot.rpc("events/subscribe", { ...params, ...requests })).rejects.toThrow(/limited/);
+    expect(t.received).toHaveLength(0);
+    const global = await all.rpc("events/subscribe", params);
+    const local = await bot.rpc("events/subscribe", params);
+    expect(local.id).not.toBe(global.id);
+    expect((await bot.rpc("events/subscribe", params)).id).toBe(local.id);
+    const requestParams = { ...params, ...requests, arguments: { to: "Reader", reference: a.reference } };
+    await bot.rpc("events/subscribe", requestParams);
+    expect(t.events.subscriptionCount()).toBe(3);
+    await t.oauth.revoke(all.tokens.clientId, all.tokens.access_token);
+    expect(t.events.subscriptionCount()).toBe(2);
+    const actor = { userId: t.store.findUserByEmail(OWNER.email)!.id, clientId: "fixture" };
+    for (const { reference } of [a, b]) {
+      t.store.createRequest(actor, reference, { title: "Read", to: "Reader" });
+    }
+    const polled = await bot.rpc("events/poll", { ...requests, cursor });
+    expect(polled.events).toMatchObject([{ data: { reference: a.reference } }]);
+    await t.events.deliver();
+    expect(t.hooks().map(h => h.json.name).sort()).toEqual(["brain.changed", "request.opened"]);
+    for (const hook of t.hooks()) {
+      verify(hook, SECRET);
+      expect(hook.json.data.reference).toBe(a.reference);
+    }
+    const other = await limited(t, all.tokens.clientId, a.project.token);
+    await other.rpc("events/unsubscribe", params);
+    expect(t.events.subscriptionCount()).toBe(2);
+    const pair = await t.oauth.refresh(all.tokens.clientId, bot.tokens.refresh_token, null, null);
+    await t.oauth.revoke(all.tokens.clientId, pair.access_token);
+    expect(t.events.subscriptionCount()).toBe(0);
+    for (const agent of [all, bot, other]) await agent.client.close();
+  });
+
+  it("checks the original grant after the callback challenge even when another sign-in is live", async () => {
+    const arrived = deferred<string>();
+    const pending = deferred<Response>();
+    const t = setup(r => {
+      if (r.json.type !== "verification") return;
+      arrived.resolve(r.json.challenge);
+      return pending.promise;
+    });
+    const all = await agent(t);
+    const { reference, project } = (await all.call("create_brain", { project: "First" })).body;
+    const bot = await limited(t, all.tokens.clientId, project.token);
+    const subscribe = bot.rpc("events/subscribe", subscribeParams(reference));
+    const challenge = await arrived.promise;
+    await t.oauth.revoke(all.tokens.clientId, bot.tokens.refresh_token);
+    pending.resolve(Response.json({ challenge }));
+    await expect(subscribe).rejects.toMatchObject({ code: -32024 });
+    expect(t.events.subscriptionCount()).toBe(0);
+    await bot.client.close();
+    await all.client.close();
+  });
 });
 
 describe("API key webhooks", () => {

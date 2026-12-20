@@ -28,7 +28,7 @@ Don't create one for a question you can answer in one sitting, for every convers
 Before creating a brain:
 
 1. **Look for one that exists.** If the user mentions a reference, use it. Otherwise call `list_brains` for the project and check the titles and descriptions. Two brains for one task split the context and both go stale.
-2. **Use the right project.** A project is a long-lived area of work (a product, a repository, a client). `open_project` and `create_brain` match project names case-insensitively, so reuse the project's existing name instead of inventing a variant.
+2. **Use the right project.** Use `list_projects` to see which projects this sign-in or API key can access. If the project you need is unavailable, ask the user to connect to that project. Never create a duplicate elsewhere. A project is a long-lived area of work (a product, a repository, a client). `open_project` and `create_brain` match project names case-insensitively, so reuse the project's existing name instead of inventing a variant.
 3. **Describe it when you can.** A title and a one or two sentence description (the goal and its boundary) help the user and other agents find the brain later. If the purpose isn't clear yet, leave them out and set them with `update_brain` once it is.
 
 After creating a brain, give the user the full `agentBrain:<project>.<task>` reference and suggest putting it where the work lives: the issue, the pull request description, the email thread. The reference is how other agents find the brain.
@@ -246,7 +246,7 @@ Two uploads started together can both contact the file host, but only one image 
 
 **Reading.** `read_index` lists images with their ID, public URL, title, description, type, size, dimensions and revision. `read_image` returns the picture as image content you can look at. Pass `as: "url"` for a private download link when you want the file. Fetch only the images you need.
 
-**Private transfers.** Check `expiresAt` on both upload and download links. They last up to 15 minutes. Expiry or revocation of the issuing API key ends them sooner. Public image URLs stay available until deletion or task closure.
+**Private transfers.** Check `expiresAt` on both upload and download links. They last up to 15 minutes. They end sooner if the issuing API key or project-limited sign-in expires or is revoked. Public image URLs stay available until deletion or task closure.
 
 **Changing.** An image's pixels never change. To revise one, upload the new version, update the documents that refer to it, then `delete_image` the old one with the revision you read. `update_image` corrects a title or description and is revision-checked like documents.
 

@@ -14,13 +14,17 @@ Without Clerk settings, an instance has a single owner who signs in with `OWNER_
 
 ## OAuth sessions
 
-When an agent asks for several permissions, the sign-in page offers **All requested permissions** by default. Choose **Read only** for a reviewer, or **Read and write without closing tasks** for an editor. An editor can still change or delete individual documents and images. The choices always come from the permissions the agent requested. For example, a request for read access gives you a simple choice between allowing it and denying it.
+When an agent asks for several permissions, the sign-in page offers **All requested permissions** by default. Choose **Read only** for a reviewer, or **Read and write without closing tasks** for an editor. An editor can still change or delete individual documents and images. The choices always come from the permissions the agent requested.
 
-The choice applies across projects to this sign-in. The token response reports the granted permissions in `scope`. A refresh can reduce those permissions further. To add permissions, sign in again. For access limited to specific projects, use an [API key](api-keys.md) with a client that supports it.
+Choose **Allow all projects** to grant those permissions across the account. For a narrower sign-in, select **Choose one project**. Only after you sign in will the site list your projects. Select an existing project and review the permissions, then choose **Allow this project** or **Deny**. If you have no projects yet, cancel and create one first. The selection expires with the original sign-in request.
+
+A sign-in limited to one project covers its current and future tasks, including when the project starts empty. It cannot create other projects or use tasks outside the selected project, even with a direct reference. It can close tasks in that project only if you granted the close permission. Other accounts and your existing sign-ins are unaffected.
+
+The token response reports the granted permissions in `scope`. Use `list_projects` to see which projects are available. A refresh can reduce permissions and keeps the same project limit. To add permissions or change projects, sign in again. For a selection of several projects, use a compatible client and an [API key](api-keys.md).
 
 You can review permissions and end a single sign-in from [Connected agents](website.md#connected-agents) on the website. Disconnecting ends that grant and its renewals, even if a client refreshed since you opened the page. A newer, independent sign-in stays connected.
 
-Each consent form accepts one decision. If you press **Allow** twice, only one response can return a code to the agent. If you deny access while sign-in is being checked, the pending check cannot grant access afterwards. The **Request expired** page also appears if the form was already answered. Check whether your agent connected before starting a new sign-in.
+Each consent form accepts one decision. If you confirm access twice, only one response can return a code to the agent. If you deny access while sign-in is being checked, the pending check cannot grant access afterwards. The **Request expired** page also appears if the form was already answered. Check whether your agent connected before starting a new sign-in.
 
 An agent receives an access token and a refresh token together. The server saves both in one database transaction. A sign-in code is single-use, even if the exchange fails. Start a new sign-in to get another code.
 
@@ -28,7 +32,7 @@ Refreshing rotates the refresh token. The server saves both replacements and ret
 
 Clients should coordinate refreshes so only one is in progress for a grant. Reusing a rotated token revokes that grant, including any replacements. Independent sign-ins keep working. Revoking either token at `/revoke` also ends the grant.
 
-If the client loses its last read grant, a fresh sign-in does not restore its old [event subscriptions](events.md). To resume notifications, subscribe again with the last cursor the agent processed.
+Disconnecting a project-limited sign-in ends its private image transfers and [event subscriptions](events.md). Public image URLs are unchanged. For an all-project connection, callbacks stop when the client loses its last all-project read grant. A fresh sign-in cannot restore those subscriptions. To resume notifications, subscribe again with the last cursor the agent processed.
 
 ## Adding and removing people
 

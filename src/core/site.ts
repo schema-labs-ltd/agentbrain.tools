@@ -7,7 +7,7 @@ import { KEY_LIFETIMES, type ApiKeySummary } from "./apikeys.js";
 import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisions.js";
 import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
 import { NEWS_FEED } from "./rss.js";
-import { SCOPES, type ConnectionList } from "./oauth.js";
+import { PROJECT_SCOPES, SCOPES, type ConnectionList } from "./oauth.js";
 import { ACTIVE_REQUEST_STATUSES, REQUEST_LIMITS, REQUEST_STATUSES, type AgentRequestList, type AgentRequestQuery, type RequestStatus } from "./store.js";
 import type { AccountActivity, ActivityHistory, ActivityItem, ActivityQuery, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo, SearchLocation } from "./store.js";
 
@@ -1026,10 +1026,12 @@ const CONNECTION_STYLE = CONFIRM_STYLE + `
 export function connectionsPage(user: SiteUser, list: ConnectionList, number: number, disconnected: boolean): string {
   const rows = list.items.map((item) => {
     const tag = esc(item.id.slice(-8));
+    const labels = item.project ? PROJECT_SCOPES : SCOPES;
     return `<li class="item connection"><div>
 <h2><bdi>${esc(item.name)}</bdi></h2>
 <div class="meta">${item.host ? `<span>${esc(item.host)}</span>` : ""}<span>Sign-in <code>${tag}</code></span><span>Expires ${when(item.expiresAt)} unless renewed</span></div>
-<ul class="permissions">${item.scopes.map((scope) => `<li>${esc(SCOPES[scope])}</li>`).join("")}</ul>
+${item.project ? `<p>One project · <bdi>${esc(item.project.name)}</bdi></p>` : "<p>All projects</p>"}
+<ul class="permissions">${item.scopes.map((scope) => `<li>${esc(labels[scope])}</li>`).join("")}</ul>
 <details class="disconnect"><summary class="btn danger"><span class="start">Disconnect…</span><span class="cancel">Cancel</span></summary>
 <form method="post" action="/connections">
 <p>End sign-in <code>${tag}</code> for <bdi>${esc(item.name)}</bdi>? The agent will need fresh consent to use this connection. Other sign-ins and your tasks stay as they are.</p>

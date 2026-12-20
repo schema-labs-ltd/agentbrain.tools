@@ -2,7 +2,7 @@
 
 Most agents connect to Agent Brain with OAuth: the first tool call opens a sign-in page in the browser. Agents that run without a browser cannot do that. A server that calls the Claude API with [Anthropic's MCP connector](https://docs.claude.com/en/docs/agents-and-tools/mcp-connector), for example, can only send a fixed `Authorization: Bearer <token>` header. For those agents, create an API key.
 
-A key acts as the person who created it on the MCP endpoint (`/mcp`), within the limits set on the key. OAuth sign-in keeps working exactly as before; the server accepts either.
+A key acts as the person who created it on the MCP endpoint (`/mcp`), within the limits set on the key. For agents with a browser, [OAuth sign-in](accounts.md#oauth-sessions) can also limit access to one project. Use a key to select several projects or set a fixed expiry.
 
 ## Creating a key
 

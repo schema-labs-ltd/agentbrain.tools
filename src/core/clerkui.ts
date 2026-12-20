@@ -56,7 +56,7 @@ export const CLERK_SIGNIN_JS = `(() => {
   const mount = document.getElementById("clerk-mount");
   const status = document.getElementById("clerk-status");
   const who = document.getElementById("clerk-who");
-  const allow = form.querySelector('button.primary[name="decision"]');
+  const approvals = Array.from(form.querySelectorAll('button[name="decision"]:not([value="deny"])'));
   const other = document.getElementById("clerk-other");
   const tokenInput = form.querySelector('input[name="clerk_token"]');
   const script = document.getElementById("clerk-script");
@@ -73,32 +73,32 @@ export const CLERK_SIGNIN_JS = `(() => {
     waitFor(script, () => window.Clerk),
     waitFor(uiScript, () => window.__internal_ClerkUICtor),
   ]);
-  const submit = async (clerk) => {
+  const submit = async (clerk, decision) => {
     if (busy || denied) return;
     busy = true;
     const choices = form.querySelectorAll('input[name="grant"]:not(:checked)');
     for (const choice of choices) choice.disabled = true;
-    if (allow) allow.disabled = true;
+    for (const button of approvals) button.disabled = true;
     if (other) other.disabled = true;
     try {
       const token = await clerk.session.getToken();
       if (denied) return;
       if (!token) throw new Error("missing session");
       tokenInput.value = token;
-      if (allow) {
+      if (decision) {
         // form.submit() omits the submitter. Copy the actual button value only
         // once the session is ready, so a retry cannot add a second decision.
         const hidden = document.createElement("input");
-        hidden.type = "hidden"; hidden.name = "decision"; hidden.value = allow.value;
+        hidden.type = "hidden"; hidden.name = "decision"; hidden.value = decision;
         form.appendChild(hidden);
       }
       form.submit();
     } catch (e) {
       busy = false;
       for (const choice of choices) choice.disabled = false;
-      if (allow) allow.disabled = false;
+      for (const button of approvals) button.disabled = false;
       if (other) other.disabled = false;
-      show(allow ? "Could not finish signing in. Try again." : "Could not finish signing in. Reload the page and try again.");
+      show(decision ? "Could not finish signing in. Try again." : "Could not finish signing in. Reload the page and try again.");
     }
   };
   const signedIn = (clerk) => {
@@ -107,16 +107,16 @@ export const CLERK_SIGNIN_JS = `(() => {
       who.textContent = (clerk.user.primaryEmailAddress && clerk.user.primaryEmailAddress.emailAddress) || "your account";
       who.parentElement.hidden = false;
     }
-    if (allow) allow.disabled = false;
+    for (const button of approvals) button.disabled = false;
     if (cfg.dataset.mode === "login") submit(clerk);
   };
   form.addEventListener("submit", (e) => {
     const decision = e.submitter && e.submitter.value;
     if (decision === "deny") { denied = true; return; }
     e.preventDefault();
-    if (cfg.dataset.mode === "consent" && (!allow || e.submitter !== allow)) return;
+    if (cfg.dataset.mode === "consent" && !approvals.includes(e.submitter)) return;
     if (!window.Clerk || !window.Clerk.session) return show("Sign in first.");
-    submit(window.Clerk);
+    submit(window.Clerk, decision);
   });
   if (other) other.addEventListener("click", async () => {
     if (window.Clerk) await window.Clerk.signOut();

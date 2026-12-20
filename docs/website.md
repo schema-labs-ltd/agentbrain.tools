@@ -77,11 +77,13 @@ Each entry shows the change number, the agent’s display name when supplied, an
 
 ## Connected agents
 
-When you connect an agent, check the permissions it requests. If it asks to read, write and close tasks, you can grant **Read only** or **Read and write without closing tasks** instead. An editor can still delete individual documents and images. Select **Allow** to confirm your choice or **Deny** to cancel. If a feature needs more access, start a new sign-in from the agent.
+When you connect an agent, check the permissions it requests. If it asks to read, write and close tasks, you can grant **Read only** or **Read and write without closing tasks** instead. An editor can still delete individual documents and images.
+
+Choose **Allow all projects** to confirm access across the account, or **Choose one project** to see your projects after signing in. Select a project, check the permissions, then choose **Allow this project**. This includes current and future tasks in that project. Use **Deny** to cancel. To switch projects or add permissions, start a new sign-in from the agent.
 
 Open **Connected agents** from **Projects** or **API keys** to review the agents you authorised in a browser. Each entry is one active sign-in. A client can appear more than once, for example when you sign in on two devices.
 
-Check the permissions and expiry before disconnecting. Agents supply their own names. The short sign-in identifier distinguishes entries with the same name. Some agents also have a public client metadata domain. An agent can renew a sign-in and extend its expiry. The list includes all permissions still available to the sign-in, including any that remain valid for a short time after a renewal with fewer permissions.
+Check the project, permissions and expiry before disconnecting. **All projects** includes projects you create later. Agents supply their own names. The short sign-in identifier distinguishes entries with the same name. Some agents also have a public client metadata domain. An agent can renew a sign-in and extend its expiry. The list includes all permissions still available to the sign-in, including any that remain valid for a short time after a renewal with fewer permissions.
 
 Choose **Disconnect…** on the entry and confirm **Disconnect this sign-in**. You can choose **Cancel** before confirming. This ends that sign-in, including the right to renew it. To reconnect, authorise the agent again. To stop an app entirely, disconnect each of its sign-ins and revoke any separate API keys you gave it.
 

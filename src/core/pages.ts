@@ -1,6 +1,6 @@
 import { FAVICON_LINK } from "./assets.js";
 import { clerkCsp, clerkScripts, type ClerkPage } from "./clerkui.js";
-import { consentChoices, SCOPES, type Scope } from "./oauth.js";
+import { consentChoices, PROJECT_SCOPES, SCOPES, type Scope } from "./oauth.js";
 
 function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -17,10 +17,12 @@ p { margin:0 0 16px; color:var(--muted); }
 ul { margin:0 0 20px; padding-left:20px; }
 li { margin:4px 0; }
 label { display:block; font-size:14px; font-weight:600; margin:12px 0 4px; }
-input { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:transparent; color:inherit; font:inherit; }
+input, select { width:100%; min-width:0; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:inherit; font:inherit; }
 .row { display:flex; gap:12px; margin-top:20px; }
 button { flex:1; padding:10px 12px; border-radius:8px; border:1px solid var(--line); background:transparent; color:inherit; font:inherit; font-weight:600; cursor:pointer; }
 button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+button.choose { width:100%; margin-top:12px; color:var(--accent); }
+button:focus-visible, select:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 @media (prefers-color-scheme: dark) { button.primary { color:#10201b; } }
 .error { color:var(--err); margin-bottom:12px; }
 fieldset { min-inline-size:0; padding:4px 0 10px; margin:0; border:0; }
@@ -60,6 +62,7 @@ export function consentPage(opts: {
   redirectHost: string;
   scopes: Scope[];
   selected?: string;
+  projectOnly?: boolean;
   error?: string;
   email?: string;
   clerk?: ClerkPage;
@@ -69,11 +72,14 @@ export function consentPage(opts: {
   const pick = choices.length > 1;
   const permissions = pick ? `<fieldset aria-describedby="access-hint"><legend>Access to grant</legend>
 ${choices.map(choice => `<label class="grant"><input type="radio" name="grant" value="${choice.value}"${choice.value === (opts.selected ?? "requested") ? " checked" : ""} required><span>${esc(choice.label)}</span></label>`).join("")}
-<p class="hint" id="access-hint">This applies to this sign-in across all your projects. Some agent features may need more access.</p></fieldset>` : "";
+<p class="hint" id="access-hint">This applies to this sign-in. Some agent features may need more access.</p></fieldset>` : "";
+  const disabled = opts.clerk ? " disabled" : "";
   const actions = `<div class="row">
 <button type="submit" name="decision" value="deny" formnovalidate>Deny</button>
-<button type="submit" name="decision" value="${pick ? "allow-selected" : "allow"}" class="primary"${opts.clerk ? " disabled" : ""}>Allow</button>
-</div>`;
+${opts.projectOnly ? "" : `<button type="submit" name="decision" value="${pick ? "allow-selected" : "allow"}" class="primary"${disabled}>Allow all projects</button>`}
+</div>
+<button type="submit" name="decision" value="choose-project" class="choose"${disabled}>Choose one project</button>
+<p class="hint">Choose one project to review the list after signing in. The agent gets access only after you confirm.</p>`;
   const intro = `<h1>Sign in to Agent Brain</h1>
 <p><span class="client">${esc(opts.clientName)}</span> wants to connect to your Agent Brain and will return to ${esc(opts.redirectHost)}.</p>
 <p>Requested permissions</p>
@@ -108,6 +114,30 @@ ${permissions}
 ${actions}
 </form>`,
   );
+}
+
+/** Rendered only after sign-in, with no third-party scripts. */
+export function projectChoicePage(opts: {
+  choiceId: string;
+  clientName: string;
+  redirectHost: string;
+  scopes: Scope[];
+  projects: { token: string; name: string }[];
+}): string {
+  const permissions = opts.scopes.map(scope => `<li>${esc(PROJECT_SCOPES[scope])}</li>`).join("");
+  const options = opts.projects.map(p => `<option value="${esc(p.token)}" dir="auto">${esc(p.name)}</option>`).join("");
+  return layout("Choose one project", `<h1>Choose one project</h1>
+<p>Connect <bdi class="client">${esc(opts.clientName)}</bdi> to current and future tasks in one project. You’ll return to <bdi>${esc(opts.redirectHost)}</bdi>.</p>
+<form method="post" action="/authorize/project">
+<input type="hidden" name="choice_id" value="${esc(opts.choiceId)}">
+${options ? `<label for="project">Project</label>
+<select id="project" name="project" required><option value="" selected disabled>Select a project</option>${options}</select>
+<p class="hint">Permissions in this project</p><ul>${permissions}</ul>`
+  : "<p>You have no projects yet. Create a project before connecting this way.</p>"}
+<div class="row">
+<button type="submit" name="decision" value="deny" formnovalidate>Deny</button>
+${options ? '<button type="submit" name="decision" value="approve-project" class="primary">Allow this project</button>' : ""}
+</div></form>`);
 }
 
 /** Headers for the consent page when it runs Clerk's sign-in. No form-action: Allow redirects to the client. */
