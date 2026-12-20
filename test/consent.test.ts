@@ -160,6 +160,8 @@ describe("project choice during OAuth sign-in", () => {
     expect((await call("read_index", { reference: legacy(reference) })).body.reference).toBe(reference);
     const refreshArgs = (document_id: string) => ({ document_ids: [document_id], known_revisions: [{ document_id, revision: 1 }] });
     const current = allowed.documents[0]!.id;
+    expect((await call("read_index", { reference: legacy(reference), compact: true })).body)
+      .toMatchObject({ reference, cursor: allowed.cursor, documents: [{ id: current }] });
     expect((await call("read_documents", { reference, ...refreshArgs(current) })).body)
       .toEqual({ documents: [], unchanged: [current], missing: [] });
     expect((await call("read_image", { reference, image_id: first.id })).body.image.title).toBe(image.title);
@@ -172,7 +174,7 @@ describe("project choice during OAuth sign-in", () => {
       ["patch_documents", { ...outside, patches: ["one", "two"].map(document_id => ({
         document_id, base_revision: 1, edits: [{ find: "a", replace: "b" }],
       })) }],
-      ["read_index", outside], ["read_index", { reference: legacy(other.reference) }],
+      ["read_index", { ...outside, compact: true }], ["read_index", outside], ["read_index", { reference: legacy(other.reference) }],
       ["read_documents", { ...outside, ...refreshArgs(hidden.documents[0]!.id) }],
       ["search_brains", { query: "Measured", project: other.project.token }],
       ["search_brains", { query: "Measured", type: "images", ...outside }],

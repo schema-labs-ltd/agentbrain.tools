@@ -10,7 +10,7 @@ describe("MCP scenarios", () => {
     expect(sql.all("SELECT kind FROM oauth_tokens WHERE revoked = 0")).toEqual([]);
   });
 
-  it.each(["tools/list", "resources/read", "update_brain", "list_projects", "list_brains", "list_activity", "list_requests", "list_requests.compact", "read_requests", "search_brains", "read_documents", "patch_document", "patch_documents", "document_history", "document_outline", "compare_document", "restore_document", "rotate_image_url"])("detects a broken %s and cleans up its grants and work", async (fault) => {
+  it.each(["tools/list", "resources/read", "update_brain", "list_projects", "list_brains", "list_activity", "list_requests", "list_requests.compact", "read_index.compact", "read_requests", "search_brains", "read_documents", "patch_document", "patch_documents", "document_history", "document_outline", "compare_document", "restore_document", "rotate_image_url"])("detects a broken %s and cleans up its grants and work", async (fault) => {
     const t = testInstance({ LIMIT_DOCUMENT_BYTES: "1000" });
     let injected = false;
     const check = checkMcpScenarios({
@@ -20,14 +20,15 @@ describe("MCP scenarios", () => {
         if (injected || request.url !== BASE + "/mcp" || request.method !== "POST") return t.fetch(request);
         const rpc = await request.clone().json();
         const response = await t.fetch(request);
-        const compact = fault === "list_requests.compact" && rpc.params?.name === "list_requests" && rpc.params.arguments.compact;
+        const compact = fault === rpc.params?.name + ".compact" && rpc.params.arguments.compact;
         if (!response.ok || (!compact && rpc.method !== fault && rpc.params?.name !== fault)) return response;
         if (fault === "read_documents" && !rpc.params?.arguments?.known_revisions) return response;
         const data = await response.json();
         injected = true;
         if (compact) {
           const body = JSON.parse(data.result.content[0].text);
-          body.requests[0].result = "Unexpected details";
+          if (fault === "read_index.compact") body.images[0].url = "unexpected";
+          else body.requests[0].result = "Unexpected details";
           data.result.content[0].text = JSON.stringify(body);
         }
         if (fault === "tools/list") data.result.tools.pop();
@@ -38,7 +39,7 @@ describe("MCP scenarios", () => {
         return Response.json(data);
       },
     }, OWNER);
-    await expect(check).rejects.toThrow(/tool inventory|guide resource|update_brain|list_projects|list_brains|list_activity|list_requests|read_requests|search_brains|read_documents|document_history|document_outline|compare_document|patch_documents?|restore_document|rotate_image_url/);
+    await expect(check).rejects.toThrow(/tool inventory|guide resource|update_brain|list_projects|list_brains|list_activity|list_requests|read_index|read_requests|search_brains|read_documents|document_history|document_outline|compare_document|patch_documents?|restore_document|rotate_image_url/);
     expect(injected).toBe(true);
     if (fault === "patch_document" || fault === "patch_documents") expect(t.sql.all("SELECT status FROM brains")).toEqual([{ status: "closed" }]);
     expect(t.sql.all("SELECT id FROM brains WHERE status = 'active'")).toEqual([]);
