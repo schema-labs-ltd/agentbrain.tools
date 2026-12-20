@@ -5,6 +5,7 @@ import { appendFileSync } from "node:fs";
 import { docker, owner, project, target } from "./compose.js";
 import { checkMcpLimits } from "./mcp-limits.js";
 import { checkMcpScenarios } from "./mcp-scenarios.js";
+import { checkOAuthScenarios } from "./oauth-scenarios.js";
 import { connect, temporarySignIn, withCleanup } from "./test-client.js";
 
 const image = process.argv[2] ?? "agentbrain:ci";
@@ -94,6 +95,8 @@ try {
   console.log("Inline image, declared and streamed MCP size limits passed.");
   await checkMcpScenarios(target, owner);
   console.log("MCP tool list, guide, references, retries, ten concurrent writes, history and closure passed.");
+  await checkOAuthScenarios(target, owner);
+  console.log("OAuth consent, PKCE, scopes, resource binding, refresh rotation and revocation passed.");
   await checkPersistence(id);
 } catch (error) {
   console.error(compose(["logs", "--no-color", "--tail", "100"]));
