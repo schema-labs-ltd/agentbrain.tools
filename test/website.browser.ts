@@ -102,6 +102,17 @@ test.describe("Project tasks without JavaScript", () => {
   });
 });
 
+async function copyLink(page: Page, name: string) {
+  const field = page.getByRole("textbox", { name, exact: true });
+  await page.keyboard.press("Tab");
+  await expect(field).toBeFocused();
+  await expect(field).not.toBeEditable();
+  await field.press("ControlOrMeta+a");
+  const value = await field.evaluate((e: HTMLTextAreaElement) => e.value.slice(e.selectionStart, e.selectionEnd));
+  expect(value).toBe(await field.inputValue());
+  return value;
+}
+
 test.describe("Document navigation without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 
@@ -146,18 +157,8 @@ test.describe("Document navigation without JavaScript", () => {
     await signIn(page);
     await page.getByRole("link", { name: "Revision 1", exact: true }).press("Enter");
     await page.getByText("Link to this document", { exact: true }).press("Enter");
-    const copy = async (name: string) => {
-      const field = page.getByRole("textbox", { name, exact: true });
-      await page.keyboard.press("Tab");
-      await expect(field).toBeFocused();
-      await expect(field).not.toBeEditable();
-      await field.press("ControlOrMeta+a");
-      const value = await field.evaluate((e: HTMLTextAreaElement) => e.value.slice(e.selectionStart, e.selectionEnd));
-      expect(value).toBe(await field.inputValue());
-      return value;
-    };
-    const latest = await copy("Latest version");
-    const pinned = await copy("Revision 1 only");
+    const latest = await copyLink(page, "Latest version");
+    const pinned = await copyLink(page, "Revision 1 only");
     expect(latest).toBe(`[Harbour plan](document:${document.id})`);
     expect(pinned).toContain(`](document:${document.id}?revision=1)`);
     await checkPage(page);
@@ -1063,6 +1064,55 @@ test.describe("Request activity without JavaScript", () => {
     await expect(list.getByRole("link")).toHaveCount(3);
     await expect(list).toContainText("Check old logbooks");
     await expect(list).not.toContainText("Print tide charts");
+    await checkPage(page);
+  });
+
+  test("copies request links and follows a result through later edits by keyboard", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const { reference } = (await call("create_brain", { project: "Coastal survey", title: "Review readings" })).body;
+    const title = "Inspect [jetty] & pier";
+    const { request } = (await call("create_request", {
+      reference, title, to: "Field team", details: "Compare the tide marks.\n\n".repeat(45),
+    })).body;
+    const update = (base_revision: number, status: string, result?: string) =>
+      call("update_request", { reference, request_id: request.id, base_revision, status, result });
+    await update(1, "done", "First reading");
+    const task = base + "/brains/" + reference.slice("agentBrain:".length).replace(".", "/");
+    const url = task + "/requests/" + request.id;
+    await page.goto(url);
+    await signIn(page);
+    await page.getByText("Link to this request", { exact: true }).press("Enter");
+    const current = await copyLink(page, "Request");
+    const outcome = await copyLink(page, "Result");
+    expect(current).toContain(`](request:${request.id})`);
+    expect(outcome).toContain(`](request:${request.id}#result)`);
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("request-links.png") });
+    const { document } = (await call("create_document", {
+      reference, title: "Handover", markdown: current + "\n\n" + outcome,
+    })).body;
+    await update(2, "done", "Updated tide at **14:35**");
+    const source = task + "/documents/" + document.id;
+    await page.goto(source);
+    await page.getByRole("link", { name: title, exact: true }).press("Enter");
+    await expect(page).toHaveURL(url);
+    await page.goBack();
+    const resultLink = page.getByRole("link", { name: title + ", result", exact: true });
+    await resultLink.press("Enter");
+    await expect(page).toHaveURL(url + "#result");
+    const target = page.locator("#result");
+    await expect(target).toBeFocused();
+    await expect(target).toBeInViewport({ ratio: 1 });
+    await expect(page.locator(".md strong")).toHaveText("14:35");
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("request-result.png") });
+    await page.goBack();
+    await update(3, "open");
+    await resultLink.press("Enter");
+    await expect(target).toBeFocused();
+    await expect(target).toHaveText("No result recorded.");
+    await expect(target).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText("Updated tide", { exact: false })).toHaveCount(0);
     await checkPage(page);
   });
 

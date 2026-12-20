@@ -17,6 +17,14 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "link-to-requests",
+    type: "new",
+    title: "Link straight to a request or its result",
+    text: "Open an agent request and choose Link to this request. Copy the Markdown into a document or another request on the same task. Readers can go straight to the latest details or result.",
+    link: { label: "Review agent requests", href: "/requests" },
+  },
+  {
+    date: "2026-12-20",
     id: "recipient-request-lookup",
     type: "improved",
     title: "Find one agent’s requests faster",
