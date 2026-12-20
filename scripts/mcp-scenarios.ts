@@ -135,11 +135,25 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     assert.deepEqual(before.documents, [created.document]);
     const merged = await raceEdits(a, b, reference, document_id, created.cursor);
 
+    const request = { reference, to: "Reviewer", details: "Read the Measurements document." };
+    const older = await required(a, "create_request", { ...request, title: "Check units" });
+    const newer = await required(a, "create_request", { ...request, title: "Check totals" });
+    const filters = { reference, to: "reviewer", limit: 1 };
+    const page = await required(b, "list_requests", filters);
+    assert(page.hasMore && page.nextCursor);
+    assert.equal(page.requests.length, 1);
+    assert.equal(page.requests[0].id, newer.request.id);
+    assert(!("details" in page.requests[0]));
+    const last = await required(b, "list_requests", { ...filters, cursor: page.nextCursor });
+    assert.equal(last.hasMore, false);
+    assert.equal(last.requests[0].id, older.request.id);
+
     const result = await required(b, "close_brain", { reference, export: true });
     active.delete(reference);
     assert.equal(result.export.reference, reference);
     assert.equal(result.export.documents.length, 1);
     assert.equal(result.export.documents[0].markdown, merged);
+    assert.equal(result.export.requests.length, 2);
     assert.equal((await a.call("read_index", { reference })).body.error?.code, "brain_closed");
 
     // Exercise deliberate closure without an export only on a fresh, empty task.

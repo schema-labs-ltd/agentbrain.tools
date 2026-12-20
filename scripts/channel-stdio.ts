@@ -181,6 +181,23 @@ export async function checkChannel(server: Target) {
     assert.equal((await close()).documents[0].markdown, markdown + " revised");
     assert.deepEqual((await restarted.next()).meta, { reference, closed: "true" });
     assert.deepEqual(JSON.parse(await restarted.call("list_watched_brains")).brains, []);
+
+    // A request watch counts existing work and announces only new work, without private details.
+    const inbox = (await writer.call("create_brain", { project, title: "Review" })).body.reference;
+    assert(inbox);
+    defer(async () => {
+      const result = await writer.call("close_brain", { reference: inbox, export: true });
+      assert.equal(result.body.export?.reference, inbox);
+    });
+    const to = "Surveyor";
+    const request = { reference: inbox, to, details: "Private review instructions" };
+    assert(!(await writer.call("create_request", { ...request, title: "Earlier" })).isError);
+    assert.equal(JSON.parse(await restarted.call("watch_requests", { to })).alreadyWaiting, 1);
+    const arrival = (await writer.call("create_request", { ...request, title: "Review dimensions" })).body.request;
+    const announcement = await restarted.next();
+    assert.deepEqual(announcement.meta, { kind: "request", to, reference: inbox, request_id: arrival.id, status: "open" });
+    assert(announcement.content.includes(arrival.title) && !announcement.content.includes(request.details));
+    assert.equal(JSON.parse(await restarted.call("unwatch_requests", { to })).stopped, true);
     await restarted.client.close();
 
     // Simulate the broader scope stored by older builds. The grant is still

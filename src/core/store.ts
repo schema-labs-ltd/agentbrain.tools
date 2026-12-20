@@ -192,6 +192,8 @@ type RequestRow = {
   updated_by: string;
 };
 
+type RequestListRow = Omit<RequestRow, "details" | "user_id" | "to_key">;
+
 /** Normalise an addressee for matching: trimmed, whitespace collapsed, case-insensitive. */
 export function agentKey(name: string): string {
   return name.trim().replace(/\s+/g, " ").toLowerCase();
@@ -865,22 +867,53 @@ export class BrainStore {
    */
   listRequests(
     userId: string,
-    input: { reference?: string; to?: string; status?: RequestStatus | "all"; allowProject?: (token: string) => boolean },
-  ): RequestSummary[] {
-    const brains = input.reference ? [this.loadActiveBrain(userId, input.reference)] : undefined;
+    input: { reference?: string; to?: string; status?: RequestStatus | "all"; projects?: string[] | null; cursor?: string; limit?: number },
+  ): { requests: RequestSummary[]; hasMore: boolean; nextCursor: string | null } {
+    const size = input.limit ?? 500;
+    if (!Number.isInteger(size) || size < 1 || size > 500) throw new BrainError("invalid_request", "limit must be an integer from 1 to 500.");
     const statuses = !input.status ? ACTIVE_REQUEST_STATUSES : input.status === "all" ? REQUEST_STATUSES : [input.status];
-    const rows = this.sql.all<RequestRow & { project_id: string; project_name: string; brain_title: string | null }>(
-      `SELECT r.*, b.project_id, b.title AS brain_title, p.name AS project_name FROM requests r
-       JOIN brains b ON b.id = r.brain_id JOIN projects p ON p.id = b.project_id
-       WHERE r.user_id = ? AND b.status = 'active' ${brains ? "AND r.brain_id = ?" : ""} ${input.to ? "AND r.to_key = ?" : ""}
-       ORDER BY r.created_at DESC, r.rowid DESC LIMIT 500`,
-      userId,
-      ...(brains ? [brains[0]!.id] : []),
-      ...(input.to ? [agentKey(input.to)] : []),
+    const where = ["r.user_id = ?", "b.status = 'active'", `r.status IN (${statuses.map(() => "?").join(",")})`];
+    const params: SqlValue[] = [userId, ...statuses];
+    if (input.reference) {
+      where.push("r.brain_id = ?");
+      params.push(this.loadActiveBrain(userId, input.reference).id);
+    }
+    if (input.to) {
+      where.push("r.to_key = ?");
+      params.push(agentKey(input.to));
+    }
+    if (input.projects) {
+      where.push("b.project_id IN (SELECT value FROM json_each(?))");
+      params.push(JSON.stringify(input.projects));
+    }
+    // The request feed never reuses a position, even if the previous page's brain has closed.
+    if (input.cursor !== undefined) {
+      const before = Number(input.cursor);
+      if (!/^[1-9]\d*$/.test(input.cursor) || !Number.isSafeInteger(before)) throw new BrainError("invalid_request", "Invalid request list cursor.");
+      where.push("r.feed_seq < ?");
+      params.push(before);
+    }
+    const rows = this.sql.all<RequestListRow & { project_id: string; brain_title: string | null }>(
+      `SELECT r.id, r.brain_id, r.to_name, r.title, r.deliver_to, r.status, r.result, r.revision, r.feed_seq,
+              r.created_at, r.created_by, r.updated_at, r.updated_by, b.project_id, b.title AS brain_title
+       FROM requests r JOIN brains b ON b.id = r.brain_id
+       WHERE ${where.join(" AND ")}
+       ORDER BY r.feed_seq DESC LIMIT ?`,
+      ...params, size + 1,
     );
-    return rows
-      .filter((r) => (statuses as readonly string[]).includes(r.status) && (!input.allowProject || input.allowProject(r.project_id)))
-      .map((r) => this.requestSummary(r, formatReference(r.project_id, r.brain_id), r.brain_title));
+    const hasMore = rows.length > size;
+    return {
+      requests: rows.slice(0, size).map((r) => this.requestSummary(r, formatReference(r.project_id, r.brain_id), r.brain_title)),
+      hasMore,
+      nextCursor: hasMore ? String(rows[size - 1]!.feed_seq) : null,
+    };
+  }
+
+  /** The signed-in website displays all details for a single brain, including completed requests. */
+  requestsForWebsite(userId: string, reference: string): RequestDetail[] {
+    const brain = this.loadActiveBrain(userId, reference);
+    return this.sql.all<RequestRow>("SELECT * FROM requests WHERE brain_id = ? ORDER BY feed_seq DESC", brain.id)
+      .map((r) => this.requestDetail(brain, r));
   }
 
   /**
@@ -1396,7 +1429,7 @@ export class BrainStore {
     return { request: this.requestDetail(brain, row), cursor: String(seq) };
   }
 
-  private requestSummary(r: RequestRow, reference: string, brainTitle: string | null): RequestSummary {
+  private requestSummary(r: RequestListRow, reference: string, brainTitle: string | null): RequestSummary {
     return {
       id: r.id,
       reference,

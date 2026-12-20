@@ -52,6 +52,8 @@ With Anthropic's MCP connector, give the key as the server's `authorization_toke
 
 Every tool works with a key except `close_brain`, including `read_guide`, `list_projects`, `open_project`, `list_brains`, `create_brain`, `read_index`, `read_documents`, `create_document`, `patch_document`, `replace_document`, `upload_image` and the request tools (`create_request`, `list_requests`, `read_requests`, `update_request`). A key limited to some projects only sees requests in those projects.
 
+`list_requests` applies the key's project limits and any filters before filling each page. When `hasMore` is true, pass `nextCursor` as `cursor` with the same filters to continue. Every page checks the key's current access.
+
 ## Errors
 
 - **HTTP 401** with `error: "invalid_token"`: the key is wrong, revoked, or its account has been switched off.
