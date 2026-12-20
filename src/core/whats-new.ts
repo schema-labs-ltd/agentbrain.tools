@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "replace-image-url",
+    type: "new",
+    title: "Replace a public image link",
+    text: "Ask your agent to replace a public link while keeping the picture in your task. The old address stops working at Agent Brain. Update any places you shared it. Caches and saved copies may remain.",
+  },
+  {
+    date: "2026-12-20",
     id: "document-revisits",
     type: "improved",
     title: "Reopen long documents faster",

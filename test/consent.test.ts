@@ -168,6 +168,7 @@ describe("project choice during OAuth sign-in", () => {
       ["search_brains", { query: "Measured", project: other.project.token }],
       ["search_brains", { query: "Measured", type: "images", ...outside }],
       ["read_image", { ...outside, image_id: second.id, as: "url" }],
+      ["rotate_image_url", { ...outside, image_id: second.id, base_revision: 1 }],
       ["create_image_upload", { ...outside, title: "Plan" }],
       ["create_document", { ...outside, title: "New", markdown: "Text" }],
       ["create_request", { ...outside, title: "Review", to: "Editor" }],

@@ -420,6 +420,20 @@ test.describe("Images without JavaScript", () => {
     await expect(page).toHaveURL(detail);
     await expect(example).toHaveValue(markdown);
 
+    const rotated = (await call("rotate_image_url", { reference, image_id: image.id, base_revision: image.revision })).body.image;
+    await page.reload();
+    await expect(page.locator("code.ref")).toHaveText(rotated.url);
+    await expect(page.getByText(/ask your agent to replace the public link/)).toBeVisible();
+    await expect(example).toHaveValue(markdown);
+    await expect(picture).toHaveJSProperty("naturalWidth", 1200);
+    expect((await page.request.get(image.url)).status()).toBe(404);
+    expect((await page.request.get(rotated.url)).status()).toBe(200);
+    await checkPage(page);
+    await page.getByRole("link", { name: "Test prints" }).press("Enter");
+    await page.getByRole("link", { name: /Print guide.*Revision 1/ }).press("Enter");
+    await expect(inline).toHaveJSProperty("naturalWidth", 1200);
+    await expect(inline).toHaveJSProperty("src", raw);
+
     // A saved link to the private file can outlive the open task.
     const closed = await call("close_brain", { reference, export: true });
     expect(closed.body.export.reference).toBe(reference);

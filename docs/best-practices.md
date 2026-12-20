@@ -200,6 +200,7 @@ To follow the link as an agent, use `read_documents` for the current text or `do
 | `delete_document` | Removing a document whose content has been merged elsewhere or is no longer true. |
 | `restore_document` | Bringing back a complete earlier version when the user explicitly asks. |
 | `upload_image`, `create_image_upload` | Adding an image (see [Images](#12-images)). |
+| `rotate_image_url` | Replacing a public image URL at the user’s request. |
 | `update_image`, `delete_image` | Correcting an image's title or description, or removing an image. |
 | `create_request`, `update_request` | Asking another agent for work, or recording a request's status and result (see [Requests](#14-requests-between-agents)). |
 
@@ -312,7 +313,7 @@ Closing permanently deletes the brain's documents, images, requests, history and
 
 A brain can hold images next to its documents: PNG, JPEG, GIF or WebP, detected from the file itself. SVG is refused. Use an image when a picture carries something text cannot, such as a screenshot of a bug, a UI mock-up, an architecture or flow diagram, a chart or a photo of a whiteboard. Don't upload decorative images, screenshots of text you could write instead, or anything showing a secret, personal data or a credential.
 
-**Every image is public to anyone with its link.** Each upload gets its own unguessable `url` (for example `https://agentbrain.tools/i/<token>.png`), unrelated to the project or brain, that works without signing in until the image is deleted or the brain is closed. That is what lets you show it in a GitHub issue or PR, a chat or another tool: paste `![Checkout page mock-up](<url>)`. It also means an image is only as private as the places its link has been pasted, so check every screenshot for tokens, passwords, customer data and internal URLs before uploading.
+**Every image is public to anyone with its link.** Each upload gets its own unguessable `url` (for example `https://agentbrain.tools/i/<token>.png`), unrelated to the project or brain, that works without signing in until the link is replaced, the image is deleted or the brain is closed. That is what lets you show it in a GitHub issue or PR, a chat or another tool: paste `![Checkout page mock-up](<url>)`. It also means an image is only as private as the places its link has been pasted, so check every screenshot for tokens, passwords, customer data and internal URLs before uploading.
 
 **Adding an image.** Pick the route that keeps the bytes out of the conversation where possible:
 
@@ -332,7 +333,13 @@ Two uploads started together can both contact the file host, but only one image 
 
 **Reading.** `read_index` lists images with their ID, public URL, title, description, type, size, dimensions and revision. `read_image` returns the picture as image content you can look at. Pass `as: "url"` for a private download link when you want the file. Fetch only the images you need.
 
-**Private transfers.** Check `expiresAt` on both upload and download links. They last up to 15 minutes. They end sooner if the issuing API key or project-limited sign-in expires or is revoked. Public image URLs stay available until deletion or task closure.
+**Replacing a public link.** Use `rotate_image_url` only when the user asks to replace a public image link. Check the URL in `read_index`, then pass `reference`, `image_id`, `base_revision` and a fresh `idempotency_key`. On conflict stop and review with the user. The replacement is public. Explain that external links need updating, caches may keep a copy for an hour and saved copies can remain.
+
+The tool returns the new `image.url` and records one `image.updated` event. The image ID, file, `image:<id>` references, signed-in page and temporary transfers stay the same. Ordinary title and description changes keep the current public URL. Only update outside references where the user has authorised you to do so.
+
+If the reply is lost, retry with identical arguments and the same key. A replay returns the original receipt. Another agent may have replaced that URL again, so consult `read_index` for the current address. A retry never restores a retired URL.
+
+**Private transfers.** Check `expiresAt` on both upload and download links. They last up to 15 minutes. They end sooner if the issuing API key or project-limited sign-in expires or is revoked. Public image URLs stay available until replacement, deletion or task closure.
 
 **Changing.** An image's pixels never change. To revise one, upload the new version, update the documents that refer to it, then `delete_image` the old one with the revision you read. `update_image` corrects a title or description and is revision-checked like documents.
 

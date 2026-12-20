@@ -1152,7 +1152,8 @@ ${i.description ? `<p class="lead">${esc(i.description)}</p>` : ""}
 <label for="image-markdown">Markdown for a document on this task</label>
 <textarea class="ref" readonly rows="3" id="image-markdown">${esc(imageReference(i.id, i.title))}</textarea>
 <p class="lead">Public link, for GitHub and other tools (anyone with it can view the image):</p>
-<code class="ref">${esc(i.url)}</code>`,
+<code class="ref">${esc(i.url)}</code>
+<p class="lead">To stop using this address, ask your agent to replace the public link. Your picture stays in the task. The new link is public too. Update any places you shared the old link. Caches can keep it for an hour and saved copies can remain.</p>`,
     user,
   );
 }

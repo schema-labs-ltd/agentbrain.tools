@@ -97,7 +97,7 @@ export interface BrainSummary {
 
 export interface ImageSummary {
   id: string;
-  /** Public link to the image file. Anyone with it can view the image until it is deleted or the brain closed. */
+  /** Anyone with this URL can view the image until the link is replaced, the image deleted or the brain closed. */
   url: string;
   title: string;
   description: string;
@@ -929,6 +929,20 @@ export class BrainStore {
         actorString(actor),
         brain.id,
         row.id,
+      );
+      return this.finishImageWrite(brain, row.id, "image.updated", actor);
+    });
+  }
+
+  /** Retire one public address without moving the bytes or affecting private transfers. */
+  rotateImageUrl(actor: Actor, reference: string, input: { id: string; baseRevision: number }): ImageWriteResult {
+    return this.sql.transaction(() => {
+      const brain = this.loadActiveBrain(actor.userId, reference);
+      const row = this.checkImageRevision(brain.id, input.id, input.baseRevision, "rotate");
+      this.sql.run(
+        `UPDATE images SET public_token = ?, revision = revision + 1, updated_at = ?, updated_by = ?
+         WHERE brain_id = ? AND id = ?`,
+        newOpaqueId(), this.now(), actorString(actor), brain.id, row.id,
       );
       return this.finishImageWrite(brain, row.id, "image.updated", actor);
     });
@@ -2111,13 +2125,15 @@ export class BrainStore {
     return out;
   }
 
-  private checkImageRevision(brainId: string, id: string, baseRevision: number): ImageRow {
+  private checkImageRevision(brainId: string, id: string, baseRevision: number, action: "edit" | "rotate" = "edit"): ImageRow {
     const row = this.findImage(brainId, id);
     if (!row) throw new BrainError("not_found", `Image ${id} does not exist in this brain (it may have been deleted).`);
     if (row.revision !== baseRevision) {
       throw new BrainError(
         "conflict",
-        `Image ${id} has changed since revision ${baseRevision}. Check the current details below, reapply your change and retry with baseRevision ${row.revision}.`,
+        `Image ${id} has changed since revision ${baseRevision}. ` + (action === "rotate"
+          ? "Review the current URL with the user. Do not automatically replace it."
+          : `Check the current details below, reapply your change and retry with baseRevision ${row.revision}.`),
         { current: { ...this.imageSummary(row), updatedBy: parseActor(row.updated_by) } },
       );
     }

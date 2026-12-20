@@ -481,6 +481,119 @@ describe("images over MCP and HTTP", () => {
 });
 
 describe("public image links", () => {
+  it("replaces just one public URL, keeping the ID, private transfer and existing Markdown intact", async () => {
+    const t = testInstance();
+    const { access_token } = await signIn(t.fetch, "Owner");
+    const { call, client } = await connect(t.fetch, access_token);
+    const { reference } = (await call("create_brain", { project: "Survey" })).body;
+    const upload = { reference, title: "Pixel", description: "Test print", data_base64: bytesToBase64(PNG_1X1), idempotency_key: "pixel" };
+    const { image } = (await call("upload_image", upload)).body;
+    const sibling = (await call("upload_image", { ...upload, title: "Other", idempotency_key: "other" })).body.image;
+    const markdown = imageReference(image.id, image.title);
+    const { document, cursor } = (await call("create_document", { reference, title: "Report", markdown })).body;
+    const target = { reference, image_id: image.id };
+    const transfer = (await call("read_image", { ...target, as: "url" })).body.downloadUrl;
+    const args = { ...target, base_revision: 1, idempotency_key: "replace-1" };
+    const changed = await call("rotate_image_url", args);
+    expect(changed.isError).toBe(false);
+    const { url, updatedAt } = changed.body.image;
+    expect(changed.body.image).toEqual({ ...image, revision: 2, url, updatedAt });
+    expect(url).not.toBe(image.url);
+    expect(url).toMatch(new RegExp(`^${BASE}/i/[0-9a-z]{26}\\.png$`));
+    expect((await t.fetch(image.url)).status).toBe(404);
+    const response = await t.fetch(url);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("public, max-age=3600");
+    expect(response.headers.get("content-type")).toBe("image/png");
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(PNG_1X1);
+    expect(new Uint8Array(await (await t.fetch(transfer)).arrayBuffer())).toEqual(PNG_1X1);
+    expect((await t.fetch(sibling.url)).status).toBe(200);
+    const index = (await call("read_index", { reference })).body;
+    expect(index).toMatchObject({ images: [changed.body.image, sibling], cursor: changed.body.cursor });
+    expect((await call("read_documents", { reference, document_ids: [document.id] })).body.documents[0]).toMatchObject({ markdown, revision: 1 });
+    expect((await call("read_image", { ...target, as: "url" })).body.image.url).toBe(url);
+    const events = (await call("get_changes", { reference, cursor })).body.events;
+    expect(events).toMatchObject([{ type: "image.updated", imageId: image.id, revision: 2 }]);
+    expect(JSON.stringify(events)).not.toContain("/i/");
+    expect((await call("rotate_image_url", args)).body).toEqual({ ...changed.body, replayed: true });
+    expect((await call("rotate_image_url", { ...args, image_id: sibling.id })).body.error.code).toBe("idempotency_mismatch");
+    expect((await call("read_index", { reference })).body).toEqual(index);
+    const stale = await call("rotate_image_url", { ...target, base_revision: 1 });
+    expect(stale.body.error).toMatchObject({ code: "conflict", current: { url, revision: 2 }, message: expect.stringMatching(/review/i) });
+    const next = await call("rotate_image_url", { ...target, base_revision: 2 });
+    expect(next.body.image.url).not.toBe(url);
+    expect(next.body.image.url).not.toBe(image.url);
+    // Retry receipts stay historical. Neither a retry nor an ordinary edit can reactivate the old address.
+    expect((await call("upload_image", upload)).body.replayed).toBe(true);
+    expect((await call("rotate_image_url", args)).body.replayed).toBe(true);
+    const edit = await call("update_image", { ...target, base_revision: 3, title: "Final" });
+    expect(edit.body.image).toMatchObject({ revision: 4, url: next.body.image.url });
+    expect((await t.fetch(url)).status).toBe(404);
+    expect((await t.fetch(image.url)).status).toBe(404);
+    const close = (await call("close_brain", { reference, export: true })).body;
+    expect(close.export.images[0]).toMatchObject({ url: next.body.image.url, id: image.id });
+    expect((await t.fetch(next.body.image.url)).status).toBe(404);
+    expect((await call("rotate_image_url", args)).body.error.code).toBe("brain_closed");
+    await client.close();
+  });
+
+  it("checks the writer and project on every call including a replay and rejects competing changes", async () => {
+    const t = testInstance();
+    await t.ready();
+    const userId = t.store.findUserByEmail(OWNER.email)!.id;
+    const actor = { userId, clientId: "fixture" };
+    const { reference, project } = t.store.createBrain(actor, { project: "Art" });
+    const other = t.store.createBrain(actor, { project: "Other" });
+    const { image } = t.store.createImage(actor, reference, { title: "Pixel", data: PNG_1X1 });
+    const grant = async (name: string, access: "read" | "write", token: string) => {
+      const { key } = await t.apiKeys.create(userId, { name, access, projects: [token] });
+      return connect(t.fetch, key);
+    };
+    const a = await grant("A", "write", project.token);
+    const b = await grant("B", "write", project.token);
+    const reader = await grant("R", "read", project.token);
+    const limited = await grant("L", "write", other.project.token);
+    const args = { reference, image_id: image.id, base_revision: 1 };
+    const edits = await Promise.all([a, b].map(({ call }, i) => call("rotate_image_url", { ...args, idempotency_key: "change-" + i })));
+    expect(edits.filter(r => r.isError)).toHaveLength(1);
+    expect(edits.find(r => r.isError)?.body.error.code).toBe("conflict");
+    const winner = edits.findIndex(r => !r.isError);
+    const url = edits[winner]!.body.image.url;
+    for (const { call } of [reader, limited]) {
+      await expect(call("rotate_image_url", { ...args, idempotency_key: "change-" + winner })).rejects.toMatchObject({ code: 403 });
+      await expect(call("rotate_image_url", { ...args, base_revision: 2 })).rejects.toMatchObject({ code: 403 });
+    }
+    expect((await t.fetch(url)).status).toBe(200);
+    await a.call("delete_image", { ...args, base_revision: 2 });
+    expect((await b.call("rotate_image_url", { ...args, base_revision: 3 })).body.error.code).toBe("not_found");
+    expect((await t.fetch(url)).status).toBe(404);
+    await Promise.all([a, b, reader, limited].map(connection => connection.client.close()));
+  });
+
+  it("checks ownership and keeps the original token on rollback, without moving image chunks", () => {
+    const { sql, store, a1, b, ref } = setup();
+    const { image } = store.createImage(a1, ref, { title: "Chart", data: png(2_500_000) });
+    const input = { id: image.id, baseRevision: 1 };
+    const before = store.getIndex(a1.userId, ref);
+    const other = store.createBrain(a1, { project: "Sibling" });
+    expect(code(() => store.rotateImageUrl(b, ref, input))).toBe("forbidden");
+    expect(code(() => store.rotateImageUrl(a1, other.reference, input))).toBe("not_found");
+    sql.run(`CREATE TEMP TRIGGER stop_rotation BEFORE INSERT ON events WHEN NEW.type = 'image.updated'
+      BEGIN SELECT RAISE(ABORT, 'event failed'); END`);
+    expect(() => store.rotateImageUrl(a1, ref, input)).toThrow("event failed");
+    expect(store.getIndex(a1.userId, ref)).toEqual(before);
+    sql.run("DROP TRIGGER stop_rotation");
+    const reads = vi.spyOn(sql, "all");
+    const writes = vi.spyOn(sql, "run");
+    const result = store.rotateImageUrl(a1, ref, input);
+    const statements = [...reads.mock.calls, ...writes.mock.calls].map(([query]) => query);
+    reads.mockRestore();
+    writes.mockRestore();
+    expect(statements.join("\n")).not.toContain("image_chunks");
+    expect(result.image).toMatchObject({ revision: 2, bytes: 2_500_000 });
+    expect(Buffer.from(store.readImage(a1.userId, ref, image.id).data).equals(png(2_500_000))).toBe(true);
+  });
+
   it("serves each image at its own unguessable public URL until it is deleted", async () => {
     const t = testInstance();
     const { access_token } = await signIn(t.fetch, "Agent A");
