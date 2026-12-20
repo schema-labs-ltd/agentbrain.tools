@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "lighter-item-pages",
+    type: "improved",
+    title: "Open pictures and earlier drafts faster",
+    text: "Opening a picture skips the rest of the gallery and the task’s documents and requests. Reading an earlier draft loads only the version you chose and its history.",
+  },
+  {
+    date: "2026-12-20",
     id: "agent-item-search",
     type: "new",
     title: "Ask your agent to find a picture or handover",
