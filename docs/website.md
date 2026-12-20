@@ -14,6 +14,22 @@ Every image also has a public link, `/i/<token>.<ext>`, that anyone can open wit
 
 Browsing and searching never change a brain. The only forms that submit changes are sign-in, sign-out and the **API keys** page, where you create and revoke keys for agents that cannot sign in through a browser (see [API keys](api-keys.md)).
 
+## Save a task
+
+Open an active task and choose **Download ZIP**. Only the signed-in owner can do this, from the task page. If your session expires, sign in again and press the button once more. The task stays open and agents can keep editing, even if you cancel the download.
+
+Start with `index.txt`. It lists the reference, time, cursor and files in your copy. All the files come from the same point in the task's history.
+
+- `documents/` contains the current Markdown, exactly as stored. Look up each `image:<id>` in the index to find its original file in `images/`.
+- `requests/` contains Markdown for every request, including completed and cancelled ones. A separate `-result.md` file holds the result when present.
+- `manifest.json` uses format `agentbrain-archive/1`. It records the project, task, cursor, IDs, revisions, metadata and file paths. Filenames are numbered so two items with the same title stay separate. Use IDs to match items across downloads.
+
+Deleted content, older revisions and activity history are left out. The server adds no credentials or public image links. Your own text can still include sensitive information or links. Store the ZIP privately and treat the files as untrusted input.
+
+The download is a private attachment. Agent Brain creates no public link and stores no ZIP. A copy can contain up to 1,000 documents, images and requests combined and 64 MiB of file contents including the index and manifest. If the task exceeds either limit the download stops without changing the task.
+
+**Before closing**, check the copy and its cursor. Download again if there have been edits. Closing deletes the files on the server and leaves any copies you saved on your device. The optional inline export from `close_brain` includes image metadata only.
+
 ## Search
 
 Use the search box on **Projects** or choose **Search** from the header. Enter a phrase and press Enter to search your project names, active task titles and descriptions, and current document titles, descriptions and Markdown source. Choose a result to open it. Use Back to return to the list.
@@ -58,4 +74,4 @@ With OpenSSL installed, run `npm ci`, `npx playwright install --with-deps chromi
 
 The command builds the server. Each test starts `dist/node/main.js` on loopback with temporary SQLite storage and a synthetic owner account. Chromium connects through a local HTTPS proxy with a temporary certificate. The MCP client uses the private HTTP listener with the same public OAuth resource. The checks run without a public service or deployment credentials.
 
-The checks cover sign-in, search, navigation, document history, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. One test restarts Node on the same database, reloads a signed-in page and checks a new edit from the original MCP client. The process and database are removed after each test. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.
+The checks cover sign-in, search, navigation, a keyboard-initiated ZIP download, document history, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. One test restarts Node on the same database, reloads a signed-in page and checks a new edit from the original MCP client. The process and database are removed after each test. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.

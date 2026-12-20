@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { strFromU8, unzipSync } from "fflate";
 import { expect } from "@playwright/test";
 import { checkPage, signIn, test } from "./browser-fixture.js";
 import { OWNER } from "./helpers.js";
@@ -45,6 +47,17 @@ test("sign in, browse revisions, read wide Markdown and sign out", async ({ page
   await expect(page.locator("code.ref")).toHaveText(reference);
   await checkPage(page);
   await page.screenshot({ path: info.outputPath("task.png"), fullPage: true });
+  const button = page.getByRole("button", { name: "Download ZIP" });
+  await expect(button).toHaveAccessibleDescription(/The task stays open/);
+  const download = page.waitForEvent("download");
+  await button.press("Enter");
+  const file = await download;
+  expect(file.suggestedFilename()).toBe(`agentbrain-${reference.split(".")[1]}-${edit.body.cursor}.zip`);
+  const entries = unzipSync(await readFile(await file.path()));
+  const manifest = JSON.parse(strFromU8(entries["manifest.json"]!));
+  expect(manifest).toMatchObject({ reference, cursor: edit.body.cursor, documents: [{ id: document_id, revision: 2 }] });
+  expect(strFromU8(entries[manifest.documents[0].path]!)).toBe(notes);
+  await expect(page.locator("code.ref")).toHaveText(reference);
   await page.getByRole("link", { name: /Field notes.*Revision 2/ }).click();
   const article = page.getByRole("article");
   await expect(article).toContainText("<script>untrusted</script>");
