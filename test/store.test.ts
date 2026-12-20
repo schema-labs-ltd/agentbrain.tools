@@ -225,6 +225,25 @@ describe("limits", () => {
 });
 
 describe("idempotency", () => {
+  it("uses the same 24-hour boundary for an early lookup and the transactional check", () => {
+    const { sql, a1, b } = setup();
+    let now = 1_800_000_000_000;
+    const store = new BrainStore(sql, DEFAULT_LIMITS, () => now++);
+    const original = store.idempotent(a1.userId, "upload", "first", undefined, () => ({ id: "a" }));
+    const savedAt = sql.all<{ created_at: number }>("SELECT created_at FROM idempotency")[0]!.created_at;
+    const boundary = savedAt + 24 * 60 * 60 * 1000;
+    const retry = () => store.idempotent(a1.userId, "upload", "first", undefined, () => ({ id: "b" }));
+    expect(store.replay(b.userId, "upload", "first")).toBeUndefined();
+    now = boundary;
+    expect(store.replay(a1.userId, "upload", "first")).toEqual({ ...original, replayed: true });
+    now = boundary;
+    expect(retry()).toEqual({ ...original, replayed: true });
+    expect(sql.all("SELECT 1 FROM idempotency")).toHaveLength(1);
+    now = boundary + 1;
+    expect(store.replay(a1.userId, "upload", "first")).toBeUndefined();
+    expect(retry()).toEqual({ id: "b" });
+  });
+
   it("replays a retried mutation instead of repeating it", () => {
     const { store, a1 } = setup();
     const ref = store.createBrain(a1, { project: "P" }).reference;

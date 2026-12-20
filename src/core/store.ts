@@ -1123,27 +1123,34 @@ export class BrainStore {
 
   // ---------------------------------------------------------------- idempotency
 
+  /** A read-only check before an expensive download. Only idempotent() may commit the result. */
+  replay<T>(userId: string, key: string, requestHash: string, checkedAt = this.now()): T | undefined {
+    if (key.length > 200) throw new BrainError("invalid_request", "Idempotency keys are limited to 200 characters.");
+    const prior = one<{ request_hash: string; response: string }>(
+      this.sql,
+      `SELECT request_hash, response FROM idempotency WHERE user_id = ? AND key = ? AND created_at >= ?`,
+      userId,
+      key,
+      checkedAt - IDEMPOTENCY_TTL_MS,
+    );
+    if (!prior) return undefined;
+    if (prior.request_hash !== requestHash) {
+      throw new BrainError("idempotency_mismatch", "This idempotency key was already used for a different request.");
+    }
+    return { ...(JSON.parse(prior.response) as object), replayed: true } as T;
+  }
+
   /**
    * Run a mutation once per idempotency key. A retry with the same key and the
    * same request returns the stored response; a different request is rejected.
    */
   idempotent<T>(userId: string, key: string | undefined, requestHash: string, brainRef: string | undefined, fn: () => T): T {
     if (!key) return fn();
-    if (key.length > 200) throw new BrainError("invalid_request", "Idempotency keys are limited to 200 characters.");
     return this.sql.transaction(() => {
-      this.sql.run(`DELETE FROM idempotency WHERE created_at < ?`, this.now() - IDEMPOTENCY_TTL_MS);
-      const prior = one<{ request_hash: string; response: string }>(
-        this.sql,
-        `SELECT request_hash, response FROM idempotency WHERE user_id = ? AND key = ?`,
-        userId,
-        key,
-      );
-      if (prior) {
-        if (prior.request_hash !== requestHash) {
-          throw new BrainError("idempotency_mismatch", "This idempotency key was already used for a different request.");
-        }
-        return { ...(JSON.parse(prior.response) as object), replayed: true } as T;
-      }
+      const checkedAt = this.now();
+      const prior = this.replay<T>(userId, key, requestHash, checkedAt);
+      this.sql.run(`DELETE FROM idempotency WHERE created_at < ?`, checkedAt - IDEMPOTENCY_TTL_MS);
+      if (prior !== undefined) return prior;
       const result = fn();
       const brainId = (result as { reference?: string }).reference
         ? parseReference((result as { reference: string }).reference)?.brainId

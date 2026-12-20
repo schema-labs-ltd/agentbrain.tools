@@ -210,6 +210,10 @@ A brain can hold images next to its documents: PNG, JPEG, GIF or WebP, detected 
 | `upload_image` with `source_url` | The image is at a public `https` URL, or your app gave you a download link for a file the user attached. |
 | `upload_image` with `data_base64` | A small image you already hold as data. Large base64 is slow and costly in a conversation. |
 
+**Retrying an upload.** Give each `upload_image` a unique `idempotency_key`. If you miss the reply, repeat the exact arguments, including the original key and any `source_url`. For 24 hours after the upload succeeds, while the task stays open, the server returns the original result with `replayed: true` without downloading the file again. This works even if the source link has expired. A replay cannot restore a deleted image.
+
+Two uploads started together can both contact the file host, but only one image is saved for that key. A failed download leaves the key available. Changing the title, link or other arguments after success returns `idempotency_mismatch`. Before starting a fresh upload with another key or after 24 hours, check `read_index` for the image.
+
 **Describe every image.** The title is a stable noun phrase like a document title ("Checkout page mock-up", not "screenshot 3"). The description says what the image shows and why it matters ("Proposed checkout with the address form moved above payment; agreed 2026-11-12"). Another agent decides from the index whether to fetch an image, and a model without vision still gets the point from the description.
 
 **Connect images to documents.** Mention each image where it matters, as `![Checkout page mock-up](image:<id>)` in the relevant brain document. The website shows the picture inline; agents see the ID and can fetch it. Outside the brain, use the image's public `url` instead. An image nothing refers to is probably clutter.

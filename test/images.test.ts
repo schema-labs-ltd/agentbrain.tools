@@ -256,6 +256,103 @@ describe("images over MCP and HTTP", () => {
     expect((await t.fetch(`${BASE}/images/download/not-a-token`)).status).toBe(404);
   });
 
+  it("replays a completed URL upload without going back to a one-use file link", async () => {
+    const files = vi.fn().mockResolvedValueOnce(new Response(PNG_1X1)).mockImplementation(async () => new Response(null, { status: 410 }));
+    const { t, call, client, ref } = await agent({ fetch: files });
+    const request = { reference: ref, title: "First visit", source_url: "https://files.example/one-use", idempotency_key: "visit" };
+    try {
+      const first = await call("upload_image", request);
+      expect(first.isError).toBe(false);
+      const retry = await call("upload_image", request);
+      expect(retry.body).toEqual({ ...first.body, replayed: true });
+      expect(files).toHaveBeenCalledTimes(1);
+      const index = (await call("read_index", { reference: ref })).body;
+      expect(index.images).toHaveLength(1);
+      expect(index.cursor).toBe(first.body.cursor);
+      expect(JSON.stringify(t.sql.all("SELECT * FROM idempotency"))).not.toContain("files.example");
+      await call("close_brain", { reference: ref, export: false });
+      expect((await call("upload_image", request)).body.error.code).toBe("brain_closed");
+      expect(files).toHaveBeenCalledTimes(1);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("rejects changed URL uploads before downloading a different file or reusing the key in another task", async () => {
+    const files = vi.fn(async () => new Response(PNG_1X1));
+    const { call, client, ref } = await agent({ fetch: files });
+    try {
+      const second = (await call("create_brain", { project: "Other" })).body;
+      const request = { reference: ref, title: "Survey", source_url: "https://files.example/survey", idempotency_key: "scope" };
+      expect((await call("upload_image", request)).isError).toBe(false);
+      for (const changed of [{ title: "Another" }, { source_url: "https://files.example/new" }, { reference: second.reference }]) {
+        const retry = await call("upload_image", { ...request, ...changed });
+        expect(retry.body.error.code).toBe("idempotency_mismatch");
+      }
+      expect(files).toHaveBeenCalledTimes(1);
+      expect((await call("read_index", { reference: second.reference })).body.images).toEqual([]);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("retries a failed URL upload and downloads anew once its saved response expires", async () => {
+    const now = 1_800_000_000_000;
+    let calls = 0;
+    const { t, call, client, ref } = await agent({
+      now: () => now,
+      fetch: async () => ++calls === 1 ? new Response(null, { status: 503 }) : new Response(PNG_1X1),
+    });
+    const input = { reference: ref, title: "Field map", source_url: "https://files.example/map", idempotency_key: "map" };
+    try {
+      expect((await call("upload_image", input)).body.error.code).toBe("invalid_request");
+      expect(t.sql.all("SELECT * FROM idempotency")).toHaveLength(0);
+      const saved = await call("upload_image", input);
+      expect(saved.isError).toBe(false);
+      // Age only the retry record. Keep the test agent's access token valid.
+      t.sql.run("UPDATE idempotency SET created_at = ? WHERE key = 'map'", now - 24 * 60 * 60 * 1000 - 1);
+      const fresh = await call("upload_image", input);
+      expect(fresh.body.image.id).not.toBe(saved.body.image.id);
+      expect(calls).toBe(3);
+      expect((await call("upload_image", input)).body).toEqual({ ...fresh.body, replayed: true });
+      expect(calls).toBe(3);
+      const unkeyed = { reference: ref, title: input.title, source_url: input.source_url };
+      expect((await call("upload_image", unkeyed)).isError).toBe(false);
+      expect((await call("upload_image", unkeyed)).isError).toBe(false);
+      expect(calls).toBe(5);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it.each([200, 410])("rechecks a competing URL upload when the slower fetch returns %i", async (status) => {
+    let fetched!: () => void;
+    const started = new Promise<void>((resolve) => { fetched = resolve; });
+    let finish!: (res: Response) => void;
+    const slow = new Promise<Response>((resolve) => { finish = resolve; });
+    let calls = 0;
+    const { call, client, ref } = await agent({ fetch: async () => {
+      if (++calls > 1) return new Response(PNG_1X1);
+      fetched();
+      return slow;
+    } });
+    const input = { reference: ref, title: "Tree", source_url: "https://files.example/tree", idempotency_key: "tree" };
+    try {
+      const pending = call("upload_image", input);
+      await started;
+      const saved = await call("upload_image", input);
+      expect(saved.isError).toBe(false);
+      finish(new Response(status === 200 ? png(100) : null, { status }));
+      expect((await pending).body).toEqual({ ...saved.body, replayed: true });
+      const index = (await call("read_index", { reference: ref })).body;
+      expect(index.images).toHaveLength(1);
+      expect(index.cursor).toBe(saved.body.cursor);
+    } finally {
+      finish(new Response(null, { status: 500 }));
+      await client.close();
+    }
+  });
+
   it("downloads from a public https source_url and refuses private hosts", async () => {
     const fetched: string[] = [];
     const { call, ref } = await agent({
