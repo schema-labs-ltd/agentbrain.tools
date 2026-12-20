@@ -69,6 +69,8 @@ h2.section { font-size:18px; margin:32px 0 10px; }
 .ref { display:block; font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; background:var(--soft); border:1px solid var(--line); border-radius:8px; padding:8px 10px; user-select:all; -webkit-user-select:all; word-break:break-all; margin:0 0 16px; }
 .notice { background:var(--warn-bg); border:1px solid var(--warn-line); border-radius:10px; padding:10px 14px; margin:0 0 16px; font-size:15px; }
 .empty { color:var(--muted); background:var(--card); border:1px dashed var(--line); border-radius:12px; padding:20px 16px; }
+.request { scroll-margin-top:120px; min-width:0; }
+.request:target { border-color:var(--accent); box-shadow:inset 3px 0 var(--accent); }
 .request .result { margin-top:10px; padding:10px 12px; font-size:15px; background:var(--soft); }
 .request details.req-details { margin-top:8px; }
 .request details.req-details summary { cursor:pointer; font-size:14px; font-weight:600; color:var(--muted); }
@@ -498,8 +500,8 @@ function requestsSection(requests: RequestDetail[], imageBase: string): string {
     .sort((a, b) => order(a) - order(b) || b.createdAt.localeCompare(a.createdAt))
     .map((r) => {
       const waiting = r.status === "open" || r.status === "accepted";
-      return `<li class="item request"><div><div class="name">${esc(r.title)} <span class="pill status-${esc(r.status)}${waiting ? " active" : ""}">${esc(STATUS_LABELS[r.status] ?? r.status)}</span></div>
-<div class="meta"><span>For <strong>${esc(r.to)}</strong></span><span>Asked by ${esc(r.createdBy.clientName ?? "Unnamed client")} ${when(r.createdAt)}</span>${
+      return `<li class="item request" id="request-${esc(r.id)}" tabindex="-1"><div><div class="name"><bdi>${esc(r.title)}</bdi> <span class="pill status-${esc(r.status)}${waiting ? " active" : ""}">${esc(STATUS_LABELS[r.status] ?? r.status)}</span></div>
+<div class="meta"><span>For <strong><bdi>${esc(r.to)}</bdi></strong></span><span>Revision ${r.revision}</span><span>Asked by ${esc(r.createdBy.clientName ?? "Unnamed client")} ${when(r.createdAt)}</span>${
         r.updatedAt !== r.createdAt ? `<span>Updated by ${esc(r.updatedBy.clientName ?? "Unnamed client")} ${when(r.updatedAt)}</span>` : ""
       }</div>${r.deliverTo ? `<div class="desc">Deliver to: ${maybeLink(r.deliverTo)}</div>` : ""}${
         r.result ? `<div class="result md">${renderMarkdown(r.result, { imageBase })}</div>` : ""
@@ -538,10 +540,17 @@ function activityTitle(base: string, e: ActivityItem): string {
   if (e.imageId && e.imageTitle) {
     return `${label} <a href="${esc(`${base}/images/${e.imageId}`)}"><bdi>${esc(e.imageTitle)}</bdi></a>`;
   }
-  if (e.requestTitle) {
+  if (e.requestId && e.requestTitle && e.requestTo) {
+    const href = esc(`${base}#request-${e.requestId}`);
+    const created = e.type === "request.created";
+    const revision = e.revision ? ` · Revision ${e.revision}` : "";
+    // The join supplies today's title and recipient. Only attribute them to the original ask if unchanged.
+    if (created && e.requestRevision === 1 && e.revision === 1) {
+      return `<a href="${href}">${label} “${esc(e.requestTitle)}” of ${esc(e.requestTo)}</a>${revision}`;
+    }
     const status = e.requestStatus ? ` (now ${esc(STATUS_LABELS[e.requestStatus] ?? e.requestStatus)})` : "";
-    const recipient = e.type === "request.created" && e.requestTo ? ` of ${esc(e.requestTo)}` : status;
-    return `${label} “${esc(e.requestTitle)}”${recipient}`;
+    const current = `Current request “<bdi>${esc(e.requestTitle)}</bdi>” for <bdi>${esc(e.requestTo)}</bdi>`;
+    return `${created ? "Created request" : label}${revision} · <a href="${href}">${current}</a>${status}`;
   }
   return label;
 }

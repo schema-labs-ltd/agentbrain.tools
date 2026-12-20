@@ -384,6 +384,68 @@ test("opens an earlier edit and a comparison from private task activity", async 
   await expect(page.locator("code.ref")).toHaveText(reference);
 });
 
+test.describe("Request activity without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+  test("opens the exact request from activity after reassignment", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const { project, reference } = (await call("create_brain", { project: "Orchard survey", title: "Harvest records" })).body;
+    const first = await call("create_request", { reference, to: "Beth", title: "Sort samples", details: "Weigh the **northern** plot." });
+    const request_id = first.body.request.id;
+    const title = "Write up results";
+    const second = await call("create_request", { reference, to: "Dara", title, details: "Work on the southern plot." });
+    const updated = await call("update_request", {
+      reference, request_id, base_revision: 1, title, to: "Dara", status: "done", result: "Recorded **500 kg**.",
+    });
+    expect(updated.body.request.revision).toBe(2);
+    await page.goto(base + "/projects/" + project.token);
+    await signIn(page);
+    await page.getByRole("link", { name: /Harvest records/ }).press("Enter");
+    const task = page.url();
+    const target = task + "#request-" + request_id;
+    const card = page.locator("#request-" + request_id);
+    const other = page.locator("#request-" + second.body.request.id);
+    const recent = page.locator(".activity").getByRole("link", { name: /Current request/ });
+    await expect(recent).toHaveCount(2);
+    await expect(recent.first()).toHaveAttribute("href", new URL(task).pathname + "#request-" + request_id);
+    await page.getByRole("link", { name: "View all activity" }).press("Enter");
+    await page.getByRole("link", { name: "Requests", exact: true }).press("Enter");
+    const created = page.getByRole("listitem").filter({ hasText: "Created request · Revision 1" });
+    await expect(created).toContainText("Current request “Write up results” for Dara");
+    await expect(created).toContainText("now done");
+    await expect(page.locator("main")).not.toContainText("500 kg");
+    await checkPage(page);
+    await created.getByRole("link").press("Enter");
+    await expect(page).toHaveURL(target);
+    await expect(card).toBeInViewport();
+    await expect(card).toBeFocused();
+    await expect(card).toContainText("Revision 2");
+    await expect(card.getByText("500 kg")).toBeVisible();
+    expect(await card.evaluate((el) => el.getBoundingClientRect().top >= document.querySelector(".top")!.getBoundingClientRect().bottom)).toBe(true);
+    await page.keyboard.press("Tab");
+    await expect(card.locator("summary")).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(card.getByText("northern")).toBeVisible();
+    await expect(other.locator("details[open]")).toHaveCount(0);
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("request-activity.png") });
+
+    await call("update_request", { reference, request_id, base_revision: 2, status: "open", title: "Confirm the weights" });
+    await page.reload();
+    await expect(card).toContainText("Confirm the weights");
+    await expect(card).not.toContainText("500 kg");
+    await expect(other).toContainText(title);
+    await recent.first().press("Enter");
+    await expect(card).toBeFocused();
+    const closed = await call("close_brain", { reference, export: true });
+    expect(closed.body.export.requests).toHaveLength(2);
+    await page.reload();
+    await expect(page.getByText(/This task was closed/)).toBeVisible();
+    await expect(page.locator(".request")).toHaveCount(0);
+    await expect(page.locator("main")).not.toContainText("Confirm the weights");
+    await checkPage(page);
+  });
+});
+
 test("compares retained revisions and expands unchanged source using the keyboard", async ({ page, site }, info) => {
   const { base, call } = site;
   const brain = (await call("create_brain", { project: "Orchard survey", title: "Check the harvest" })).body;

@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "request-activity",
+    type: "fixed",
+    title: "Follow a request after it changes hands",
+    text: "Activity used to show a new recipient as if they had received the original request. Each entry now shows the revision at the time and labels the current assignment. Select the link to jump to the right request, even when several share a title.",
+  },
+  {
+    date: "2026-12-20",
     id: "confirm-key-revocation",
     type: "improved",
     title: "Check an API key before revoking it",
