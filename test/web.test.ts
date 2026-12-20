@@ -5,6 +5,7 @@ import { checkArchiveSize } from "../src/core/store.js";
 import { renderMarkdown, safeHref } from "../src/core/markdown.js";
 import { hashPassword } from "../src/core/crypto.js";
 import { CLERK_SIGNIN_URL } from "../src/core/clerkui.js";
+import { setLogSink, type LogEntry } from "../src/core/log.js";
 import { etagMatches } from "../src/core/web.js";
 import { BASE, OWNER, signIn, testInstance } from "./helpers.js";
 
@@ -75,6 +76,48 @@ const pathOf = (reference: string) => {
 };
 
 describe("website", () => {
+  it("treats a stale private image link as gone after closure without logging a server error", async () => {
+    const t = testInstance();
+    const { actor, brain: { reference } } = await seed(t);
+    const cookie = await session(t);
+    const data = testPicture().slice(0, 128);
+    const image = t.store.createImage(actor, reference, { title: "Secret map", data }).image;
+    if (!("url" in image)) throw new Error("Missing public link");
+    const path = (ref: string, id = image.id) => BASE + pathOf(ref) + "/images/" + id + "/raw";
+    const raw = path(reference);
+    const headers = { cookie, "if-none-match": "*" };
+    const active = await t.fetch(raw, { headers });
+    expect(active.status).toBe(200);
+    expect(new Uint8Array(await active.arrayBuffer())).toEqual(data);
+    const other = t.store.createImage(actor, reference, { title: "Old map", data }).image;
+    t.store.deleteImage(actor, reference, { id: other.id, baseRevision: 1 });
+    expect((await t.fetch(path(reference, other.id), { headers })).status).toBe(404);
+    t.store.closeBrain(actor, reference, false);
+    expect((await t.fetch(raw, { redirect: "manual" })).status).toBe(303);
+    expect((await t.fetch(image.url)).status).toBe(404);
+    const foreign = { ...actor, userId: t.store.upsertUser("other@example.test", "unused") };
+    const theirs = t.store.createBrain(foreign, { project: "Private" });
+    t.store.closeBrain(foreign, theirs.reference, false);
+    expect((await t.fetch(path(theirs.reference), { headers })).status).toBe(403);
+
+    const logs: LogEntry[] = [];
+    const previous = setLogSink(entry => logs.push(entry));
+    try {
+      const stale = await t.fetch(raw, { headers });
+      expect(stale.status).toBe(410);
+      expect(stale.headers.get("content-type")).toContain("text/html");
+      expect(stale.headers.get("cache-control")).toContain("no-store");
+      expect(stale.headers.has("content-disposition")).toBe(false);
+      expect(stale.headers.has("etag")).toBe(false);
+      const page = await stale.text();
+      expect(page).toContain("Task closed");
+      for (const text of ["Secret map", "AFX Markets", image.id, image.url]) expect(page).not.toContain(text);
+      expect(logs.some(entry => entry.level === "error")).toBe(false);
+    } finally {
+      setLogSink(previous);
+    }
+  });
+
   it("fetches only the selected image metadata on a busy task page", async () => {
     const t = testInstance();
     const { actor, brain: { reference } } = await seed(t);

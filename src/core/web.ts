@@ -171,6 +171,12 @@ export function registerWebsite(
       if (e instanceof BrainError && e.code === "forbidden") {
         return html(messagePage("Belongs to another account", e.message, user), 403);
       }
+      if (e instanceof BrainError && e.code === "brain_closed") {
+        // An embedded image or download can be requested after the task was closed.
+        return new Response(messagePage("Task closed", e.message, user), {
+          status: 410, headers: { ...SITE_HEADERS, "cache-control": "private, no-store" },
+        });
+      }
       if (e instanceof BrainError && (e.code === "not_found" || e.code === "invalid_request")) {
         return html(messagePage("Not found", "There is nothing at this address, or it is not available to you.", user), 404);
       }
@@ -388,7 +394,6 @@ export function registerWebsite(
         const filename = `agentbrain-${parseReference(reference)!.brainId}-${finalCursor}.zip`;
         return download(taskArchive(data), "application/zip", filename);
       } catch (e) {
-        if (e instanceof BrainError && e.code === "brain_closed") return html(messagePage("Task closed", e.message, user), 410);
         if (e instanceof BrainError && e.code === "limit_exceeded") return html(messagePage("Task too large to download", e.message, user), 413);
         throw e;
       }
@@ -408,7 +413,6 @@ export function registerWebsite(
         const label = /^[0-9a-z]{16}$/.test(id) ? id : "document";
         return download(source, "text/markdown; charset=utf-8", `agentbrain-${label}-r${revision}.md`);
       } catch (e) {
-        if (e instanceof BrainError && e.code === "brain_closed") return html(messagePage("Task closed", e.message, user), 410);
         if (e instanceof BrainError && e.code === "not_found") {
           return html(messagePage("Revision unavailable", "This revision is unavailable. Return to the task to check the current document.", user), 404);
         }
