@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { strFromU8, unzipSync } from "fflate";
 import { expect } from "@playwright/test";
+import { temporarySignIn, withCleanup } from "../scripts/test-client.js";
+import { withBrowserServer } from "./browser-server.js";
 import { checkPage, signIn, test } from "./browser-fixture.js";
 import { OWNER } from "./helpers.js";
 
@@ -105,6 +107,50 @@ test("sign in, browse revisions, read wide Markdown and sign out", async ({ page
     expect(headers["x-frame-options"]).toBe("DENY");
     expect(headers["referrer-policy"]).toBe("same-origin");
   }
+});
+
+test("reviews and disconnects an agent sign-in from the keyboard", async ({ page }, info) => {
+  await withBrowserServer(OWNER, async (target) => withCleanup(async (defer) => {
+    const first = await temporarySignIn(target, "Lab notebook", OWNER, defer);
+    const second = await temporarySignIn(target, "Field assistant", OWNER, defer);
+    await page.goto(target.base + "/login");
+    await signIn(page);
+    await page.getByRole("link", { name: "Connected agents" }).press("Enter");
+    await expect(page).toHaveURL(target.base + "/connections");
+    await checkPage(page);
+    const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Lab notebook" }) });
+    await expect(row).toContainText("Close brains, deleting their content");
+    await expect(row.getByRole("button", { name: "Disconnect this sign-in" })).toBeHidden();
+    await row.locator("summary").press("Enter");
+    await expect(row).toContainText("fresh consent");
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("connections.png"), fullPage: true });
+    await row.locator("summary").press("Enter");
+    await expect(row.getByRole("button", { name: "Disconnect this sign-in" })).toBeHidden();
+    await row.locator("summary").press("Enter");
+    await row.getByRole("button", { name: "Disconnect this sign-in" }).press("Enter");
+    await expect(page.getByRole("status")).toContainText("disconnected");
+    await expect(row).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Field assistant" })).toBeVisible();
+    const rotate = async (grant: typeof first) => target.fetch(target.base + "/token", {
+      method: "POST", body: new URLSearchParams({
+        grant_type: "refresh_token", client_id: grant.clientId, refresh_token: grant.refresh_token,
+      }),
+    });
+    const response = await rotate(first);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: "invalid_grant" });
+    const remaining = await target.fetch(target.base + "/mcp", {
+      method: "POST", headers: { authorization: "Bearer " + second.access_token, "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    });
+    expect(remaining.status).toBe(200);
+    await remaining.body?.cancel();
+    await page.getByRole("link", { name: "API keys", exact: true }).click();
+    await page.getByRole("link", { name: "Connected agents" }).click();
+    await expect(page.getByRole("heading", { name: "Connected agents" })).toBeVisible();
+    await checkPage(page);
+  }));
 });
 
 test("reads and filters What’s new with and without an account", async ({ page, site }, info) => {

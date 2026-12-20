@@ -121,7 +121,7 @@ export function createApp(opts: AppOptions): Hono {
   app.get("/favicon.ico", favicon);
 
   if (opts.sessions) {
-    registerWebsite(app, { base, store, sessions: opts.sessions, accounts, apiKeys: opts.apiKeys });
+    registerWebsite(app, { base, store, sessions: opts.sessions, accounts, oauth, apiKeys: opts.apiKeys });
   } else {
     app.get("/", (c) =>
       c.text(`Agent Brain ${SERVER_VERSION}\n\nThis is an MCP server. Connect your agent to ${resource}\n`),

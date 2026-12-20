@@ -11,6 +11,7 @@ import { BrainError } from "./errors.js";
 import { parseReference } from "./ids.js";
 import { renderMarkdown } from "./markdown.js";
 import { SERVER_VERSION } from "./mcp.js";
+import type { OAuthService } from "./oauth.js";
 import { COMPARISON_BYTES, compareLines } from "./revisions.js";
 import { SEARCH_MAX_LENGTH } from "./search.js";
 import {
@@ -20,6 +21,7 @@ import {
   closedBrainPage,
   comparisonPage,
   type ComparisonView,
+  connectionsPage,
   documentPage,
   imagePage,
   landingPage,
@@ -43,13 +45,13 @@ function revisionNumber(values: string[]): number | undefined {
 /**
  * The read-only website: each person signs in (through Clerk, or with the owner
  * password when Clerk is not configured) and browses their own projects, brains and documents.
- * Nothing here changes a brain. POSTs handle sign-in, sign-out, task downloads and API keys.
+ * Nothing here changes a brain. POSTs handle sign-in, sign-out, task downloads, connections and API keys.
  */
 export function registerWebsite(
   app: Hono,
-  opts: { base: string; store: BrainStore; sessions: WebSessionService; accounts: AccountService; apiKeys?: ApiKeyService },
+  opts: { base: string; store: BrainStore; sessions: WebSessionService; accounts: AccountService; oauth: OAuthService; apiKeys?: ApiKeyService },
 ): void {
-  const { base, store, sessions, accounts, apiKeys } = opts;
+  const { base, store, sessions, accounts, oauth, apiKeys } = opts;
   const clerkUi = accounts.clerk ? clerkPage(accounts.clerk) : undefined;
   // The sign-in page is never kept: it carries a one-off form and, with Clerk, a fresh sign-in widget.
   const loginHeaders = clerkUi
@@ -366,6 +368,33 @@ export function registerWebsite(
     signedIn((c, user) => {
       const { image, data } = store.imageForWebsite(user.userId, referenceOf(c), c.req.param("image")!.toLowerCase());
       return new Response(data as Uint8Array<ArrayBuffer>, { headers: imageHeaders(image.mimeType, `${image.title}.${extensionFor(image.mimeType)}`) });
+    }),
+  );
+
+  // ---------------------------------------------------------------- agent sign-ins
+
+  app.get(
+    "/connections",
+    signedIn((c, user) => {
+      const requested = Number(c.req.query("page"));
+      const page = Number.isSafeInteger(requested) && requested > 0 && requested <= 1_000_000 ? requested : 1;
+      const list = oauth.listConnections(user.userId, page);
+      return new Response(connectionsPage(user, list, page, c.req.query("disconnected") === "1"), {
+        headers: { ...SITE_HEADERS, "cache-control": "private, no-store" },
+      });
+    }),
+  );
+
+  app.post(
+    "/connections",
+    signedIn(async (c, user) => {
+      if (!sameOrigin(c, true)) return html(messagePage("Request blocked", "Disconnect an agent from your account page.", user), 403);
+      const { connection } = await c.req.parseBody({ all: true });
+      if (typeof connection !== "string" || !connection) return html(messagePage("Choose one sign-in", "Select one connection to disconnect.", user), 400);
+      if (!oauth.disconnect(user.userId, connection, base)) {
+        return html(messagePage("Sign-in unavailable", "This sign-in is no longer available to you.", user), 404);
+      }
+      return redirect("/connections?disconnected=1");
     }),
   );
 

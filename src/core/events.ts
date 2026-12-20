@@ -4,7 +4,7 @@ import { API_KEY_CLIENT_PREFIX, type ApiKeyService } from "./apikeys.js";
 import { sha256Hex, timingSafeEqual } from "./crypto.js";
 import { BrainError } from "./errors.js";
 import { formatReference, newOpaqueId } from "./ids.js";
-import { privateHost, type FetchFn } from "./oauth.js";
+import { hasReadGrant, privateHost, type FetchFn } from "./oauth.js";
 import { one, type Sql } from "./sql.js";
 import { agentKey, type BrainStore } from "./store.js";
 
@@ -169,6 +169,7 @@ type SubRow = {
   attempts: number;
   next_attempt_at: number;
   expires_at: number;
+  updated_at: number;
 };
 
 type EventRow = { id: string; seq: number; type: string; document_id: string | null; revision: number | null; actor: string; created_at: number };
@@ -232,6 +233,7 @@ export function checkCallbackUrlShape(input: unknown): URL {
 export interface EventPrincipal {
   userId: string;
   clientId: string;
+  connectionId?: string;
   canRead: boolean;
   /** An API key's project limit, if any. */
   allowProject?: (projectToken: string) => boolean;
@@ -294,41 +296,48 @@ export class EventService {
     this.checkCapacity(principal.userId, id);
     await this.verifyCallback(principal.userId, url.toString(), id, secret as string);
 
-    // Delivery and other renewals can finish during validation. Read the current state together,
-    // keeping the original start position for events created while verifying a new subscription.
-    const feed = this.feedFor(principal, name, args);
-    const existing = this.checkCapacity(principal.userId, id);
-    let deliveredSeq = Math.min(existing?.delivered_seq ?? start, feed.last);
-    if (params.cursor !== undefined && params.cursor !== null) deliveredSeq = feed.parseCursor(params.cursor);
-    const truncated = deliveredSeq < feed.oldest - 1;
-    if (truncated) deliveredSeq = feed.oldest - 1;
+    const result = this.sql.transaction(() => {
+      // Verification can outlast a disconnect. A new sign-in by the same app cannot approve this earlier request.
+      if (principal.connectionId && !hasReadGrant(this.sql, principal.userId, principal.clientId, this.access.base, this.now(), principal.connectionId)) {
+        throw eventError(EVENT_ERRORS.Forbidden, "This sign-in can no longer subscribe to changes.");
+      }
+      // Delivery and other renewals can finish during validation. Read the current state together,
+      // keeping the original start position for events created while verifying a new subscription.
+      const feed = this.feedFor(principal, name, args);
+      const existing = this.checkCapacity(principal.userId, id);
+      let deliveredSeq = Math.min(existing?.delivered_seq ?? start, feed.last);
+      if (params.cursor !== undefined && params.cursor !== null) deliveredSeq = feed.parseCursor(params.cursor);
+      const truncated = deliveredSeq < feed.oldest - 1;
+      if (truncated) deliveredSeq = feed.oldest - 1;
 
-    const ttl = typeof params.ttlMs === "number" && params.ttlMs > 0 ? Math.min(Math.max(params.ttlMs, 60_000), this.opts.maxTtlMs) : params.ttlMs === null ? this.opts.maxTtlMs : this.opts.defaultTtlMs;
-    const now = this.now();
-    const expiresAt = now + ttl;
-    // Rotation: when a refresh brings a new secret, sign with both until the next refresh.
-    const previous = existing ? (JSON.parse(existing.secrets) as string[]) : [];
-    const secrets = previous[0] && previous[0] !== secret ? [secret as string, previous[0]] : [secret as string];
-    this.sql.run(
-      `INSERT INTO event_subscriptions (id, user_id, client_id, name, args, brain_id, url, secrets, delivered_seq, attempts, next_attempt_at, expires_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
-       ON CONFLICT (id) DO UPDATE SET secrets = excluded.secrets, delivered_seq = excluded.delivered_seq, attempts = 0, next_attempt_at = 0,
-         expires_at = excluded.expires_at, updated_at = excluded.updated_at`,
-      id,
-      principal.userId,
-      principal.clientId,
-      name,
-      canonicalJson(args),
-      feed.brainId ?? "",
-      url.toString(),
-      JSON.stringify(secrets),
-      deliveredSeq,
-      expiresAt,
-      now,
-      now,
-    );
+      const ttl = typeof params.ttlMs === "number" && params.ttlMs > 0 ? Math.min(Math.max(params.ttlMs, 60_000), this.opts.maxTtlMs) : params.ttlMs === null ? this.opts.maxTtlMs : this.opts.defaultTtlMs;
+      const now = this.now();
+      const expiresAt = now + ttl;
+      // Rotation: when a refresh brings a new secret, sign with both until the next refresh.
+      const previous = existing ? (JSON.parse(existing.secrets) as string[]) : [];
+      const secrets = previous[0] && previous[0] !== secret ? [secret as string, previous[0]] : [secret as string];
+      this.sql.run(
+        `INSERT INTO event_subscriptions (id, user_id, client_id, name, args, brain_id, url, secrets, delivered_seq, attempts, next_attempt_at, expires_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?, ?)
+         ON CONFLICT (id) DO UPDATE SET secrets = excluded.secrets, delivered_seq = excluded.delivered_seq, attempts = 0, next_attempt_at = 0,
+           expires_at = excluded.expires_at, updated_at = excluded.updated_at`,
+        id,
+        principal.userId,
+        principal.clientId,
+        name,
+        canonicalJson(args),
+        feed.brainId ?? "",
+        url.toString(),
+        JSON.stringify(secrets),
+        deliveredSeq,
+        expiresAt,
+        now,
+        now,
+      );
+      return { id, refreshBefore: new Date(expiresAt).toISOString(), cursor: String(deliveredSeq), truncated };
+    });
     this.invalidateDelivery(id);
-    return { id, refreshBefore: new Date(expiresAt).toISOString(), cursor: String(deliveredSeq), truncated };
+    return result;
   }
 
   async unsubscribe(principal: EventPrincipal, params: Record<string, unknown>): Promise<Record<string, never>> {
@@ -583,6 +592,13 @@ export class EventService {
     return brain.title === data.brainTitle ? "current" : "changed";
   }
 
+  private stillSubscribed(sub: SubRow): boolean {
+    // Disconnect can delete the row outside EventService. A fresh sign-in for the same
+    // client restores access to the task, but does not renew the old subscription.
+    return !this.superseded.has(sub.id) && !!one(this.sql,
+      "SELECT 1 AS x FROM event_subscriptions WHERE id = ? AND updated_at = ?", sub.id, sub.updated_at);
+  }
+
   /** POST one event and commit its outcome together. A false result stops this batch. */
   private async send(sub: SubRow, eventId: string, data: Record<string, unknown>, seq: number | null): Promise<boolean> {
     if (this.superseded.has(sub.id)) return false;
@@ -595,7 +611,7 @@ export class EventService {
         // Other callbacks may have taken seconds. Check account status only for pending deliveries,
         // then check the credential again after all asynchronous work and before the network call.
         const active = await this.access.accounts.isActive(sub.user_id);
-        if (this.superseded.has(sub.id)) return false;
+        if (!this.stillSubscribed(sub)) return false;
         if (!active || !this.accessAlive(sub)) {
           this.drop(sub.id);
           return false;
@@ -613,7 +629,7 @@ export class EventService {
     }
 
     // No awaits between checking the snapshot and applying the result, even for a late 410.
-    if (this.superseded.has(sub.id)) return false;
+    if (!this.stillSubscribed(sub)) return false;
     if (status === 410) {
       this.drop(sub.id);
       return false;
@@ -823,14 +839,7 @@ export class EventService {
     if (sub.client_id.startsWith(API_KEY_CLIENT_PREFIX)) {
       return this.access.apiKeys.permitsWebhook(sub.user_id, sub.client_id.slice(API_KEY_CLIENT_PREFIX.length), sub.brain_id);
     }
-    return !!one(
-      this.sql,
-      `SELECT 1 AS x FROM oauth_tokens
-       WHERE user_id = ? AND client_id = ? AND revoked = 0 AND expires_at > ?
-       AND instr(' ' || scopes || ' ', ' brain:read ') > 0
-       AND (resource IS NULL OR rtrim(resource, '/') IN (?, ?)) LIMIT 1`,
-      sub.user_id, sub.client_id, now, this.access.base, this.access.base + "/mcp",
-    );
+    return hasReadGrant(this.sql, sub.user_id, sub.client_id, this.access.base, now);
   }
 
   private drop(id: string): void {

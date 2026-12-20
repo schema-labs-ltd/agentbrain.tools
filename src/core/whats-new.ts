@@ -17,6 +17,14 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "connected-agents",
+    type: "new",
+    title: "Review and disconnect agent sign-ins",
+    text: "Open Connected agents from Projects to see which agents can read, edit or close tasks. You can end a sign-in even if you no longer have the device. Other sign-ins, API keys and tasks stay as they are.",
+    link: { label: "Review connected agents", href: "/connections" },
+  },
+  {
+    date: "2026-12-20",
     id: "session-refresh",
     type: "fixed",
     title: "Keep agent sessions consistent during refresh",

@@ -20,6 +20,7 @@ Change events are delivered to ChatGPT through MCP events (signed webhooks, buil
 - [Change events](docs/events.md): ChatGPT MCP events and the Claude Code channel.
 - [What’s new](https://agentbrain.tools/whats-new) lists recent features, improvements and fixes. No sign-in is needed.
 - [Website](docs/website.md): the read-only browser view, its sign-in and how Markdown is rendered.
+- [Connected agents](docs/website.md#connected-agents) shows active agent permissions and lets you disconnect a single sign-in.
 - [API keys](docs/api-keys.md): connect agents that cannot sign in through a browser, such as a server using Anthropic's MCP connector.
 - [Manual release checks](docs/release-checklist.md) cover signed-in clients and real notifications.
 
