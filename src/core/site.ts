@@ -93,6 +93,7 @@ details.source pre { margin:0; border-radius:0 0 12px 12px; border:0; border-top
 .clerk { display:flex; justify-content:center; margin:8px 0 16px; }
 .clerk:empty { min-height:120px; }
 .clerk[hidden], [hidden] { display:none !important; }
+.sr { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; white-space:nowrap; }
 .muted { color:var(--muted); font-size:14px; }
 .card label { display:block; font-size:14px; font-weight:600; margin:12px 0 4px; }
 .card input { width:100%; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:transparent; color:inherit; font:inherit; font-size:16px; }
@@ -118,9 +119,6 @@ details.source pre { margin:0; border-radius:0 0 12px 12px; border:0; border-top
 .choice input { margin-top:5px; }
 .projects-pick { max-height:220px; overflow:auto; border:1px solid var(--line); border-radius:8px; padding:6px 10px; margin-top:6px; }
 .panel .btn.primary { margin-top:16px; }
-.keyrow { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; padding:14px 16px; }
-.keyrow .grow { flex:1 1 260px; min-width:0; }
-.keyrow form { margin:0; }
 .btn.danger { color:var(--err); border-color:var(--err); }
 .secret { font-size:14px; }
 pre.example { white-space:pre-wrap; word-break:break-all; font-size:12.5px; margin:0 0 16px; }
@@ -730,7 +728,6 @@ const COMPARISON_STYLE = `
 .diff .columns, .diff summary { font-weight:600; color:var(--muted); background:var(--soft); padding-block:6px; }
 .diff summary { cursor:pointer; padding-inline:14px; font-size:14px; }
 .diff summary:focus-visible { outline-offset:-3px; }
-.sr { position:absolute; width:1px; height:1px; clip-path:inset(50%); overflow:hidden; white-space:nowrap; }
 @media (max-width:450px) { .pick .btn { width:100%; } }
 `;
 
@@ -850,13 +847,16 @@ ${i.description ? `<p class="lead">${esc(i.description)}</p>` : ""}
   );
 }
 
-const CONNECTION_STYLE = `
-.connection h2 { margin:0; font-size:18px; }
-.connection .permissions { margin:10px 0 14px; padding-left:20px; font-size:15px; }
+const CONFIRM_STYLE = `
 .disconnect[open] { padding-top:12px; border-top:1px solid var(--line); }
 .disconnect[open] .start, .disconnect:not([open]) .cancel { display:none; }
 .disconnect p { margin:10px 0; font-size:15px; }
 .disconnect button { background:var(--err); border-color:var(--err); color:var(--card); }
+`;
+
+const CONNECTION_STYLE = CONFIRM_STYLE + `
+.connection h2 { margin:0; font-size:18px; }
+.connection .permissions { margin:10px 0 14px; padding-left:20px; font-size:15px; }
 `;
 
 export function connectionsPage(user: SiteUser, list: ConnectionList, number: number, disconnected: boolean): string {
@@ -902,6 +902,26 @@ function accessLabel(k: ApiKeySummary): string {
   return k.access === "write" ? "Read and write" : "Read-only";
 }
 
+const KEY_STYLE = CONFIRM_STYLE + `
+.item > .keyrow { display:flex; flex-wrap:wrap; align-items:center; gap:12px 16px; }
+.keyrow .grow { flex:1 1 260px; min-width:0; }
+.keyrow .disconnect[open] { flex:1 0 100%; min-width:0; }
+`;
+
+function apiKeyRow(k: ApiKeySummary): string {
+  const name = `<bdi>${esc(k.name)}</bdi>`;
+  const hint = `<code>${esc(k.hint)}…</code>`;
+  const id = esc(k.id);
+  const projects = k.projects ? `Only ${k.projects.map((p) => esc(p.name)).join(", ")}` : "All projects";
+  return `<li class="item"><div class="keyrow"><div class="grow"><div class="name">${name}</div>
+<div class="meta"><span>${hint}</span><span>${accessLabel(k)}</span><span>${projects}</span><span>Created ${when(k.createdAt)}</span><span>${k.lastUsedAt ? `Last used ${when(k.lastUsedAt)}` : "Never used"}</span></div></div>
+<details class="disconnect" name="revoke"><summary class="btn danger"><span class="start">Revoke…</span><span class="cancel">Cancel</span><span class="sr"> ${name} ${hint}</span></summary>
+<form method="post" action="/keys/${id}/revoke">
+<p id="impact-${id}">Revoke <strong>${name}</strong> (${hint})? Agents using this key will lose access and its event subscriptions will be removed. You can’t undo this. Other keys and tasks stay as they are.</p>
+<button class="btn" type="submit" aria-describedby="impact-${id}">Revoke this key</button>
+</form></details></div></li>`;
+}
+
 export function apiKeysPage(user: SiteUser, v: ApiKeysView): string {
   const created = v.created
     ? `<div class="notice" role="status"><strong>Copy this key now.</strong> It will not be shown again. Anyone with it can act as you within its limits.</div>
@@ -914,14 +934,7 @@ export function apiKeysPage(user: SiteUser, v: ApiKeysView): string {
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_projects","arguments":{}}}'</pre>`
     : "";
   const list = v.keys.length
-    ? `<ul class="list">${v.keys
-        .map(
-          (k) => `<li class="item"><div class="keyrow"><div class="grow"><div class="name">${esc(k.name)}</div><div class="meta"><span><code>${esc(k.hint)}…</code></span><span>${accessLabel(k)}</span><span>${
-            k.projects ? `Only ${k.projects.map((p) => esc(p.name)).join(", ")}` : "All projects"
-          }</span><span>Created ${when(k.createdAt)}</span><span>${k.lastUsedAt ? `Last used ${when(k.lastUsedAt)}` : "Never used"}</span></div></div>
-<form method="post" action="/keys/${esc(k.id)}/revoke"><button class="btn danger" type="submit" aria-label="Revoke ${esc(k.name)}">Revoke</button></form></div></li>`,
-        )
-        .join("")}</ul>`
+    ? `<ul class="list">${v.keys.map(apiKeyRow).join("")}</ul>`
     : `<p class="empty">No API keys yet.</p>`;
   const projects = v.projects.length
     ? `<div class="projects-pick">${v.projects
@@ -951,6 +964,6 @@ ${projects}
 </form>
 <h2 class="section">Your keys</h2>
 ${list}`,
-    user,
+    user, { styles: KEY_STYLE },
   );
 }

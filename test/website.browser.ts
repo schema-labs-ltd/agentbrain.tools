@@ -110,6 +110,76 @@ test("sign in, browse revisions, read wide Markdown and sign out", async ({ page
   }
 });
 
+test.describe("API keys without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+  test("confirms revoking one API key from the keyboard", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const { project, reference } = (await call("create_brain", { project: "Orchard survey", title: "Read the weather" })).body;
+    await page.goto(base + "/login");
+    await signIn(page);
+    await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+
+    // Share the signed-in cookie, but keep the one-time secret off the page and out of screenshots.
+    const create = async (limits: Record<string, string>) => {
+      const response = await page.request.post(base + "/keys", {
+        headers: { origin: base }, form: { name: "Weather station", ...limits }, maxRedirects: 0,
+      });
+      const key = /id="new-key">([^<]+)<\/code>/.exec(await response.text())?.[1];
+      await response.dispose();
+      if (!key) throw new Error("Missing one-time test key.");
+      return key;
+    };
+    const status = async (key: string) => {
+      const response = await page.request.post(base + "/mcp", {
+        headers: { authorization: "Bearer " + key, accept: "application/json, text/event-stream" },
+        data: { jsonrpc: "2.0", id: 1, method: "tools/list" }, maxRedirects: 0,
+      });
+      const result = response.status();
+      await response.dispose();
+      return result;
+    };
+    const limited = await create({ access: "read", projects: project.token });
+    const all = await create({ access: "write" });
+    let posts = 0;
+    page.on("request", (r) => { if (r.method() === "POST" && r.url().endsWith("/revoke")) posts++; });
+    await page.getByRole("link", { name: "API keys", exact: true }).press("Enter");
+    const row = page.getByRole("listitem").filter({ hasText: "Only Orchard survey" });
+    const other = page.getByRole("listitem").filter({ hasText: "All projects" });
+    const label = row.locator("summary");
+    const confirm = row.getByRole("button", { name: "Revoke this key" });
+    await expect(label).toHaveAccessibleName("Revoke… Weather station " + limited.slice(0, 10) + "…");
+    await expect(confirm).toBeHidden();
+    await checkPage(page);
+    await label.press("Enter");
+    await expect(confirm).toHaveAccessibleDescription(/Weather station .*event subscriptions/);
+    await expect(label).toHaveAccessibleName(/^Cancel /);
+    await expect(other.locator("details[open]")).toHaveCount(0);
+    await checkPage(page);
+    expect(/abk_[A-Za-z0-9_-]{43}/.test(await page.content())).toBe(false);
+    await page.evaluate(() => window.scrollTo(0, 0)); // Keep the sticky header above the form in the full-page image.
+    await page.screenshot({ path: info.outputPath("key-confirmation.png"), fullPage: true });
+    await label.press("Enter");
+    await expect(confirm).toBeHidden();
+    expect(posts).toBe(0);
+    expect(await status(limited)).toBe(200);
+    expect(await status(all)).toBe(200);
+    await other.locator("summary").press("Enter");
+    await label.press("Enter");
+    await expect(other.locator("details[open]")).toHaveCount(0);
+    await page.keyboard.press("Tab");
+    await expect(confirm).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByRole("status")).toContainText("revoked");
+    expect(posts).toBe(1);
+    await expect(row).toHaveCount(0);
+    await expect(other).toBeVisible();
+    expect(await status(limited)).toBe(401);
+    expect(await status(all)).toBe(200);
+    expect((await call("read_index", { reference })).body.reference).toBe(reference);
+    await checkPage(page);
+  });
+});
+
 test("reviews and disconnects an agent sign-in from the keyboard", async ({ page }, info) => {
   await withBrowserServer(OWNER, async (target) => withCleanup(async (defer) => {
     const first = await temporarySignIn(target, "Lab notebook", OWNER, defer);
