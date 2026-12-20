@@ -109,6 +109,8 @@ Use [`list_activity`](best-practices.md#reviewing-recent-changes) with a read or
 
 Set `compact` to `true` to get short rows with `hasResult` and skip result text, delivery destinations and authors. This works with a read key. Pass up to 50 selected IDs from one task as `request_ids` to `read_requests` with its `reference` to get the current details and results. Omitting `compact` or setting it to `false` keeps the usual list format.
 
+For requests you still have in full, a read key can pass `known_revisions` to `read_requests`. Keep the copies listed in `unchanged` and apply the latest `brainTitle`. The same project limits apply to every refresh.
+
 ## Errors
 
 - **HTTP 401** with `error: "invalid_token"` means the key is wrong, expired or revoked, or its account has been switched off.

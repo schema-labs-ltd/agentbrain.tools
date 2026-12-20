@@ -39,6 +39,10 @@ async function checkGuide({ client }: Agent) {
   assert.equal(requests.annotations?.readOnlyHint, true);
   assert(requests.inputSchema.properties?.compact, "Clients need to discover compact request lists.");
   assert(!requests.inputSchema.required?.length);
+  const readRequests = inventory.tools.find(t => t.name === "read_requests")!;
+  assert.equal(readRequests.annotations?.readOnlyHint, true);
+  assert.deepEqual(readRequests.inputSchema.required, ["reference", "request_ids"]);
+  assert(readRequests.inputSchema.properties?.known_revisions, "Clients need to discover request refresh.");
   const index = inventory.tools.find(t => t.name === "read_index")!;
   assert.equal(index.annotations?.readOnlyHint, true);
   assert.deepEqual(index.inputSchema.required, ["reference"]);
@@ -373,6 +377,11 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     assert.deepEqual(selected.requests, [newer.request], "read_requests must return the selected request in full");
     assert.equal(selected.requests[0].deliverTo, "Field notebook");
     assert.equal(selected.requests[0].details, request.details);
+    const refreshed = await required(b, "read_requests", {
+      reference, request_ids: [id, older.request.id], known_revisions: [{ request_id: id, revision }],
+    });
+    assert.deepEqual(refreshed, { requests: [older.request], unchanged: [id], missing: [], brainTitle },
+      "read_requests must skip only matching copies and give the latest task title");
     const last = await required(b, "list_requests", { ...filters, cursor: page.nextCursor });
     assert.equal(last.hasMore, false);
     assert.equal(last.requests[0].id, older.request.id);

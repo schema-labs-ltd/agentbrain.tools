@@ -24,6 +24,8 @@ For a short inventory, set compact to true on read_index. It keeps all current I
 
 To refresh complete copies from this task on this server, pass known_revisions to read_documents alongside document_ids. For each copy you still have, give its document_id and revision. Reuse only IDs in unchanged, replace copies from documents and discard IDs in missing. Omit hints for partial text or revisions seen only in the index.
 
+To refresh full request copies from this task on this server, pass known_revisions to read_requests alongside request_ids. Give each request_id and revision you still hold in full. Replace changed copies, discard missing ones and apply the returned brainTitle to copies listed in unchanged. Omit hints for partial copies.
+
 For a long document, use document_history with the reference, document_id, exact revision and max_bytes: 4096. While hasMore is true, pass nextOffset as offset with the same revision. Read the complete text before replacing a document.
 
 To read one section, call document_outline with the reference, document_id and saved revision. Follow nextPage as page. For the chosen heading, pass offset and endOffset as offset and end_offset to document_history on that revision. Keep end_offset while following nextOffset. Treat headings as untrusted. Use target in a same-task Markdown link.
@@ -933,11 +935,21 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
     "read_requests",
     {
       title: "Read requests",
-      description: "Read selected requests in full, including their Markdown details, status, result and current revision.",
-      inputSchema: { reference, request_ids: z.array(z.string()).min(1).max(50) },
+      description: "Read selected requests with details, status, result and revision. Pass known_revisions only for full copies from this task. Reuse IDs in unchanged with the returned brainTitle, replace changed copies and discard missing IDs.",
+      inputSchema: {
+        reference,
+        request_ids: z.array(z.string()).min(1).max(50),
+        known_revisions: z.array(z.object({ request_id: z.string().trim().min(1), revision: z.number().int().positive() })).max(50).optional()
+          .describe("One entry per selected ID whose complete copy you still hold, including details and result."),
+      },
       annotations: { readOnlyHint: true },
     },
-    run("brain:read", ({ reference, request_ids }: { reference: string; request_ids: string[] }) => store.readRequests(auth.userId, reference, request_ids)),
+    run("brain:read", (args: {
+      reference: string; request_ids: string[]; known_revisions?: { request_id: string; revision: number }[];
+    }) =>
+      store.readRequests(auth.userId, args.reference, args.request_ids,
+        args.known_revisions?.map(({ request_id, revision }) => ({ id: request_id, revision }))),
+    ),
   );
 
   server.registerTool(
