@@ -1312,8 +1312,12 @@ export class BrainStore {
 
   // ---------------------------------------------------------------- website (read-only)
 
-  search(userId: string, query: string, page: number): SearchResults {
-    return searchLive(this.sql, userId, query, page, { includeProjects: true });
+  search(userId: string, query: string, page: number, location?: SearchLocation): SearchResults {
+    return searchLive(this.sql, userId, query, page, {
+      includeProjects: !location,
+      projectId: location?.project.token,
+      brainId: location?.task ? this.requireReference(location.task.reference).brainId : undefined,
+    });
   }
 
   /** Every project with brain counts and last activity, newest activity first. */
@@ -1338,8 +1342,8 @@ export class BrainStore {
       }));
   }
 
-  /** One project and all its brains, active and closed. */
-  projectWithBrains(userId: string, token: string): { project: ProjectOverview; brains: BrainListing[] } {
+  /** Resolve the exact token from a website link without loading or counting its tasks. */
+  describeProject(userId: string, token: string) {
     const id = token.trim().toLowerCase();
     const project = one<{ id: string; name: string; created_at: number }>(
       this.sql, "SELECT id, name, created_at FROM projects WHERE user_id = ? AND id = ?", userId, id,
@@ -1348,6 +1352,12 @@ export class BrainStore {
       this.assertNotOthersProject(userId, id);
       throw new BrainError("not_found", "No project with that token is available to you.");
     }
+    return { token: project.id, name: project.name, createdAt: iso(project.created_at) };
+  }
+
+  /** One project and all its brains, active and closed. */
+  projectWithBrains(userId: string, token: string): { project: ProjectOverview; brains: BrainListing[] } {
+    const project = this.describeProject(userId, token);
     const rows = this.sql.all<BrainRow & { docs: number; bytes: number }>(
       `SELECT b.*, ? AS project_name, COUNT(d.id) AS docs, COALESCE(SUM(d.bytes), 0) AS bytes
        FROM brains b LEFT JOIN documents d ON d.brain_id = b.id AND d.deleted = 0
@@ -1356,18 +1366,18 @@ export class BrainStore {
        ORDER BY CASE b.status WHEN 'active' THEN 0 ELSE 1 END, b.updated_at DESC`,
       project.name,
       userId,
-      project.id,
+      project.token,
     );
     let activeBrains = 0;
-    let last = rows[0]?.updated_at ?? project.created_at;
+    let last: number | undefined;
     for (const row of rows) {
       if (row.status === "active") activeBrains++;
-      last = Math.max(last, row.updated_at);
+      if (last === undefined || row.updated_at > last) last = row.updated_at;
     }
     return {
       project: {
-        name: project.name, token: project.id, activeBrains, closedBrains: rows.length - activeBrains,
-        createdAt: iso(project.created_at), lastActivityAt: iso(last),
+        ...project, activeBrains, closedBrains: rows.length - activeBrains,
+        lastActivityAt: last === undefined ? project.createdAt : iso(last),
       },
       brains: rows.map((r) => ({ ...this.summary(r), closedAt: r.closed_at ? iso(r.closed_at) : null, documents: r.docs, bytes: r.bytes })),
     };
@@ -1892,6 +1902,11 @@ export class BrainStore {
       },
     };
   }
+}
+
+export interface SearchLocation {
+  project: BrainSummary["project"];
+  task?: Pick<BrainSummary, "reference" | "title">;
 }
 
 export interface ProjectOverview {

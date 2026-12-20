@@ -84,12 +84,13 @@ export function registerWebsite(
   // Website pages may be kept by the visitor's browser (SITE_HEADERS), but only after a check with us:
   // each GET gets an ETag of its exact HTML, and a matching If-None-Match gets an empty 304.
   // This runs after the handler, so sign-in checks and redirects have already happened.
-  // Answers to anything but GET, and errors, are never kept.
+  // Search pages, server errors and responses to non-GET requests are never kept.
   app.use("*", async (c, next) => {
     await next();
     const res = c.res;
     if (res.headers.get("cache-control") !== SITE_HEADERS["cache-control"]) return;
-    if (c.req.method !== "GET" || res.status >= 500 || !res.body) {
+    // Search terms and locations stay private, including on a missing or forbidden scope.
+    if (c.req.method !== "GET" || c.req.path === "/search" || res.status >= 500 || !res.body) {
       res.headers.set("cache-control", "no-store");
       return;
     }
@@ -264,15 +265,23 @@ export function registerWebsite(
   app.get(
     "/search",
     signedIn((c, user) => {
-      const query = (c.req.query("q") ?? "").trim();
-      const n = Number(c.req.query("page"));
+      const params = new URL(c.req.url).searchParams;
+      const projects = params.getAll("project");
+      const references = params.getAll("reference");
+      const scopes = [...projects, ...references];
+      if (scopes.length > 1 || scopes.some(s => !s.trim()) || params.getAll("q").length > 1) {
+        return html(messagePage("Invalid search", "Choose one project or task and enter one search phrase.", user), 400);
+      }
+      const task = references[0] ? store.describeBrain(user.userId, references[0]) : undefined;
+      if (task && task.status !== "active") return html(closedBrainPage(user, task), 410);
+      const location = task ? { project: task.project, task }
+        : projects[0] ? { project: store.describeProject(user.userId, projects[0]) } : undefined;
+      const query = (params.get("q") ?? "").trim();
+      const n = Number(params.get("page"));
       const page = Number.isSafeInteger(n) && n > 0 && n <= 1_000_000 ? n : 1;
       const tooLong = query.length > SEARCH_MAX_LENGTH;
-      const results = query && !tooLong ? store.search(user.userId, query, page) : undefined;
-      return new Response(searchPage(user, query, page, results), {
-        status: tooLong ? 400 : 200,
-        headers: { ...SITE_HEADERS, "cache-control": "no-store" },
-      });
+      const results = query && !tooLong ? store.search(user.userId, query, page, location) : undefined;
+      return html(searchPage(user, query, page, results, location), tooLong ? 400 : 200);
     }),
   );
 

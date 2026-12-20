@@ -9,7 +9,7 @@ import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
 import { NEWS_FEED } from "./rss.js";
 import { SCOPES, type ConnectionList } from "./oauth.js";
 import { ACTIVE_REQUEST_STATUSES, REQUEST_LIMITS, REQUEST_STATUSES, type AgentRequestList, type AgentRequestQuery, type RequestStatus } from "./store.js";
-import type { AccountActivity, ActivityHistory, ActivityItem, ActivityQuery, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo } from "./store.js";
+import type { AccountActivity, ActivityHistory, ActivityItem, ActivityQuery, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo, SearchLocation } from "./store.js";
 
 /** HTML for the read-only website. No JavaScript: everything is server-rendered. */
 
@@ -58,6 +58,8 @@ main :where(a, button, input, select, textarea, summary) { scroll-margin-top:112
 .crumbs { font-size:14px; color:var(--muted); margin:0 0 12px; display:flex; flex-wrap:wrap; gap:4px 6px; }
 .crumbs a { color:var(--muted); }
 .account-links { display:flex; flex-wrap:wrap; gap:8px 18px; }
+.widen { margin:-8px 0 12px; }
+.widen a { display:inline-flex; align-items:center; min-height:40px; }
 h1 { font-size:26px; line-height:1.25; margin:0 0 6px; }
 h2.section { font-size:18px; margin:32px 0 10px; }
 .lead { color:var(--muted); margin:0 0 16px; }
@@ -405,9 +407,27 @@ export function projectsPage(user: SiteUser, projects: ProjectOverview[]): strin
 ${searchForm("")}${items}`, user);
 }
 
-function searchForm(query: string): string {
+function searchFilter(location?: SearchLocation) {
+  if (!location) return undefined;
+  return location.task
+    ? { name: "reference", value: location.task.reference, label: "Search this task" }
+    : { name: "project", value: location.project.token, label: "Search this project" };
+}
+
+function searchUrl(query: string, location?: SearchLocation, number?: number): string {
+  const filter = searchFilter(location);
+  const args: string[] = [];
+  if (query) args.push("q=" + encodeURIComponent(query));
+  if (number) args.push("page=" + number);
+  if (filter) args.push(filter.name + "=" + encodeURIComponent(filter.value));
+  return "/search" + (args.length ? "?" + args.join("&") : "");
+}
+
+function searchForm(query: string, location?: SearchLocation): string {
+  const filter = searchFilter(location);
   return `<form class="search" role="search" method="get" action="/search">
-<input type="search" name="q" aria-label="Search projects, tasks and documents" placeholder="Search your work" value="${esc(query)}" maxlength="${SEARCH_MAX_LENGTH}" required>
+${filter ? `<input type="hidden" name="${filter.name}" value="${esc(filter.value)}">` : ""}
+<input type="search" name="q" aria-label="${filter?.label ?? "Search projects, tasks and documents"}" placeholder="${filter?.label ?? "Search your work"}" value="${esc(query)}" maxlength="${SEARCH_MAX_LENGTH}" required>
 <button class="btn primary" type="submit">Search</button></form>`;
 }
 
@@ -438,23 +458,36 @@ ${location ? `<div class="meta">${esc(location)}</div>` : ""}
 </a></li>`;
 }
 
-export function searchPage(user: SiteUser, query: string, number: number, results?: SearchResults): string {
+export function searchPage(user: SiteUser, query: string, number: number, results?: SearchResults, location?: SearchLocation): string {
   const long = query.length > SEARCH_MAX_LENGTH;
-  let body = `${crumbs([{ href: "/", label: "Projects" }, { label: "Search" }])}<h1>Search</h1>
-<p class="lead">Find a project, active task or document. Enter a phrase or paste a brain reference.</p>
-${searchForm(long ? "" : query)}`;
+  const phrase = long ? "" : query;
+  const trail = [{ href: "/", label: "Projects" }];
+  if (location) trail.push({ href: "/projects/" + location.project.token, label: location.project.name });
+  if (location?.task) trail.push({ href: brainPath(location.task.reference), label: brainTitle(location.task) });
+  const title = searchFilter(location)?.label ?? "Search";
+  const hint = location?.task ? "Find text in this task’s details and current documents."
+    : location ? "Find active tasks and current documents in this project."
+    : "Find a project, active task or document. Enter a phrase or paste a brain reference.";
+  let body = `${crumbs([...trail, { label: "Search" }])}<h1>${title}</h1>
+<p class="lead">${hint}</p>
+${searchForm(phrase, location)}`;
   if (long) body += `<p class="notice" role="alert">Use up to ${SEARCH_MAX_LENGTH} characters.</p>`;
+  if (location) {
+    body += `<nav class="account-links widen" aria-label="Widen search">
+${location.task ? `<a href="${esc(searchUrl(phrase, { project: location.project }))}">Search this project</a>` : ""}
+<a href="${esc(searchUrl(phrase))}">Search all projects</a></nav>`;
+  }
   if (results) {
     body += results.hits.length
       ? `<ul class="list">${results.hits.map((hit) => searchItem(hit, query)).join("")}</ul>`
       : `<p class="empty">No matches${number > 1 ? " on this page" : ""}. Try a shorter phrase or check the reference.</p>`;
     if (number > 1 || results.hasMore) {
-      const link = (n: number, label: string) => `<a href="/search?q=${encodeURIComponent(query)}&amp;page=${n}">${label}</a>`;
+      const link = (n: number, label: string) => `<a href="${esc(searchUrl(query, location, n))}">${label}</a>`;
       body += `<nav class="pages" aria-label="Search results">${number > 1 ? link(number - 1, "Previous") : ""}<span>Page ${number}</span>${results.hasMore ? link(number + 1, "Next") : ""}</nav>`;
     }
   }
   // HTML cannot represent an embedded zero. Substitute only after highlighting.
-  return page("Search", body.replaceAll("\0", "\uFFFD"), user);
+  return page(title, body.replaceAll("\0", "\uFFFD"), user);
 }
 
 export function projectPage(user: SiteUser, project: ProjectOverview, brains: BrainListing[]): string {
@@ -476,6 +509,7 @@ export function projectPage(user: SiteUser, project: ProjectOverview, brains: Br
     project.name,
     `${crumbs([{ href: "/", label: "Projects" }, { label: project.name }])}<h1>${esc(project.name)}</h1>
 <div class="meta"><span>${plural(project.activeBrains, "active task")}</span>${project.closedBrains ? `<span>${project.closedBrains} closed</span>` : ""}<span>Created ${when(project.createdAt)}</span></div>
+${searchForm("", { project })}
 <h2 class="section">Tasks</h2>${items}`,
     user,
   );
@@ -754,7 +788,7 @@ ${brain.description ? `<p class="lead">${esc(brain.description)}</p>` : ""}
 <span id="archive-note">Save documents, images and requests. The task stays open.</span>
 </form>
 ${requestsSection(requests, `${base}/images`)}
-<h2 class="section">Documents</h2>${docs}
+<div class="compare-link"><h2 class="section">Documents</h2><a class="btn" href="${esc(searchUrl("", { project: brain.project, task: brain }))}">Search this task</a></div>${docs}
 ${images ? `<h2 class="section">Images</h2>${images}` : ""}
 <div class="compare-link"><h2 class="section">Recent activity</h2><a class="btn" href="${esc(base)}/activity">View all activity</a></div>${events}`,
     user,
