@@ -182,6 +182,12 @@ Take the revision from `read_index` for the current text or from `document_histo
 - If the saved revision becomes unavailable, start a fresh read. Never combine parts from different revisions.
 - Without `offset` and `max_bytes`, the tool still returns the full revision. Omitting `revision` lists the available drafts. A partial read requires a revision number.
 
+### Linking related documents
+
+Use the document ID from `read_index` to link to the latest text in the same task, for example `[Decisions](document:<id>)`. This works in documents, request details and results. For a decision that depends on a specific draft, use `[Original findings](document:<id>?revision=3)` after checking `document_history`. Only retained revisions can be read. The [website](website.md#link-to-another-document) provides both links.
+
+To follow the link as an agent, use `read_documents` for the current text or `document_history` for the stated revision, with the same task reference. A link gives no additional permissions.
+
 ### Choosing a write
 
 | Tool | Use it for |

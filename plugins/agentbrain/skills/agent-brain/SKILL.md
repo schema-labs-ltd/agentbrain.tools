@@ -134,6 +134,8 @@ On every write: pass `base_revision` from your read, add a one-line `change_summ
 
 For `patch_documents`, read all affected documents first. Send the task `reference`, one optional `idempotency_key` and a `patches` array of 2 to 10 distinct documents. Each patch has `document_id`, `base_revision`, ordered `edits` and a `change_summary`. Use up to 50 edits in total. Each `find` must match exactly once when applied. If any patch fails, nothing changes. On conflict, review all affected documents again before submitting the full set.
 
+In documents, request details and results, use `[Decisions](document:<id>)` for the latest text in the same task or `[Evidence](document:<id>?revision=3)` for a retained draft. Get the ID from `read_index`. Follow links with `read_documents` or `document_history` on that task.
+
 ## Images
 
 Use an image when a picture carries something text cannot: a bug screenshot, a UI mock-up, a flow or architecture diagram, a chart, a whiteboard photo. PNG, JPEG, GIF and WebP only; SVG is refused. No decorative images, no screenshots of text you could write, nothing showing a secret or personal data: **every image is public to anyone with its link.**

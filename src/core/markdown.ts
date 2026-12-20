@@ -63,6 +63,38 @@ export function imageReference(id: string, title: string): string {
 export interface RenderOptions {
   /** Site path of the brain's images, for example /brains/<project>/<brain>/images. Enables image:<id> references. */
   imageBase?: string;
+  /** Site path of the current task's documents. Never supplied by the Markdown author. */
+  documentBase?: string;
+}
+
+export function taskMarkdown(base: string): RenderOptions {
+  return { imageBase: base + "/images", documentBase: base + "/documents" };
+}
+
+/** The title is literal text, including any Markdown punctuation it contains. */
+export function documentReference(id: string, title: string, revision?: number): string {
+  const label = title.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").replace(/[\\[\]`*_~<>|&()]/g, "\\$&");
+  return revision ? `[${label}, revision ${revision}](document:${id}?revision=${revision})` : `[${label}](document:${id})`;
+}
+
+/** Build a link to the signed-in route without looking up the document or
+ * allowing a path, another task, or arbitrary parameters in the reference. */
+function documentHref(href: string, base?: string): string | null {
+  if (!base) return null;
+  const ref = /^document:([0-9a-hjkmnp-tv-z]{16})(?:\?revision=([1-9]\d{0,15}))?(?:#(.+))?$/i.exec(href);
+  if (!ref) return null;
+  const [, id, revision, fragment] = ref;
+  if (revision && !Number.isSafeInteger(Number(revision))) return null;
+  let section = "";
+  if (fragment) {
+    try {
+      section = decodeURIComponent(fragment);
+    } catch {
+      return null;
+    }
+    if (!/^h-[\p{L}\p{N}-]+$/u.test(section)) return null;
+  }
+  return base + "/" + id!.toLowerCase() + (revision ? "?revision=" + revision : "") + (section ? "#" + section : "");
 }
 
 export interface DocumentSection {
@@ -143,7 +175,7 @@ function render(markdown: string, opts: RenderOptions, document: boolean) {
       },
       link({ href, title, tokens }: Tokens.Link) {
         const inner = this.parser.parseInline(tokens);
-        const safe = safeHref(href);
+        const safe = documentHref(href, opts.documentBase) ?? safeHref(href);
         if (!safe) return inner;
         const external = /^(https?:|mailto:)/i.test(safe);
         const t = title ? ` title="${escapeHtml(title)}"` : "";

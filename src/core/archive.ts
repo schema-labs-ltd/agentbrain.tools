@@ -39,7 +39,7 @@ export function taskArchive({ snapshot, files }: ReturnType<BrainStore["archiveS
   ];
   const documents = snapshot.documents.map(({ markdown, ...doc }, i) => {
     const path = add(`documents/${filename(i, doc.title)}.md`, markdown);
-    index.push(`${path}   ${label(doc.title)} (revision ${doc.revision})`);
+    index.push(`${path}   document:${doc.id}   ${label(doc.title)} (revision ${doc.revision})`);
     return { ...doc, path };
   });
   index.push("", `Images (${snapshot.images.length})`);

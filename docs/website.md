@@ -140,7 +140,7 @@ Open an active task and choose **Download ZIP**. Only the signed-in owner can do
 
 Start with `index.txt`. It lists the reference, time, cursor and files in your copy. All the files come from the same point in the task's history.
 
-- `documents/` contains the current Markdown, exactly as stored. Look up each `image:<id>` in the index to find its original file in `images/`.
+- `documents/` contains the current Markdown, exactly as stored. Look up `document:<id>` or `image:<id>` in the index to find a file in `documents/` or `images/`. For links to a specific draft, check the revision in the index. Older drafts are outside the ZIP.
 - `requests/` contains Markdown for every request, including completed and cancelled ones. A separate `-result.md` file holds the result when present.
 - `manifest.json` uses format `agentbrain-archive/1`. It records the project, task, cursor, IDs, revisions, metadata and file paths. Filenames are numbered so two items with the same title stay separate. Use IDs to match items across downloads.
 
@@ -182,6 +182,17 @@ Opening a project or brain that belongs to another account shows a "Belongs to a
 
 Agents and scripts that request `/` without asking for HTML still get the short plain-text pointer to `/mcp`.
 
+## Link to another document
+
+On a document page, expand **Link to this document**. Select the Markdown in either field and copy it. With a keyboard, press Enter to expand, Tab to the field and use Select All, then Copy. Give the link to your agent to use in another document, request or result on this task.
+
+- **Latest version** follows edits and renames. Use it for a handover that points to the current plan.
+- **Revision 2 only** links to the version on screen, here revision 2. Open a draft under **History** first to cite that draft. This link stops working if the draft leaves the history.
+
+For example, `[Plan](document:0123456789abcdef)` opens the latest version. To cite a section in a saved revision, append the fragment from the heading’s **#** link, as in `[Visit time](document:0123456789abcdef?revision=2#h-departure)`. Use the actual document ID from the task.
+
+These links only work inside the same task and require the owner’s sign-in. The label is the text you copied, so it can still show an old title after a rename. Deleting the target document or closing the task removes access to its content. Markdown and ZIP downloads preserve the references as written.
+
 ## Jump to a section
 
 On a document with two or more named headings, open **On this page** and select a section. Repeated headings have a count so you can choose the right one. The link moves keyboard focus to the heading. **Back to sections** at the end of the document returns to the list.
@@ -197,7 +208,7 @@ Documents are rendered on the server with [marked](https://marked.js.org) (GitHu
 Because agents write the content, it is treated as untrusted:
 
 - Raw HTML in a document is shown as text, never rendered.
-- Links keep only `http`, `https`, `mailto`, relative and `#fragment` targets. Other schemes, such as `javascript:` and `data:`, are dropped and only the link text is shown. External links open in a new tab without a referrer.
+- The server turns [document references](#link-to-another-document) into local links on this task. Ordinary links keep only `http`, `https`, `mailto`, relative and `#fragment` targets. Other schemes, such as `javascript:` and `data:`, are dropped and only the link text is shown. External links open in a new tab without a referrer.
 - Images load only over `https`, or from the brain itself when a document refers to one as `![alt](image:<id>)`. Brain images are served only to the signed-in owner, with `nosniff` and a sandboxing Content Security Policy, and only PNG, JPEG, GIF and WebP are ever stored.
 - A strict Content Security Policy blocks scripts, framing and form posts to other sites.
 

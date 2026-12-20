@@ -2,7 +2,7 @@ import { FAVICON_LINK } from "./assets.js";
 import type { AccountActivityQuery } from "./activity.js";
 import { clerkScripts, type ClerkPage } from "./clerkui.js";
 import { SEARCH_MAX_LENGTH, SEARCH_TYPES, type SearchHit, type SearchResults, type SearchType } from "./search.js";
-import { escapeHtml as esc, escapeSectionLabel, imageReference, renderMarkdown, safeHref, type DocumentSection } from "./markdown.js";
+import { escapeHtml as esc, documentReference, escapeSectionLabel, imageReference, renderMarkdown, safeHref, taskMarkdown, type DocumentSection } from "./markdown.js";
 import { KEY_LIFETIMES, type ApiKeySummary } from "./apikeys.js";
 import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisions.js";
 import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
@@ -688,15 +688,15 @@ function requestMeta(r: RequestDetail | WebsiteRequest): string {
 
 function requestsSection(requests: WebsiteRequest[], base: string): string {
   if (!requests.length) return "";
-  const imageBase = base + "/images";
+  const options = taskMarkdown(base);
   const items = requests.map((r) => {
     const label = r.details === null && r.hasResult ? "Open request and result" : "Open request";
     const link = `<a class="open-request" href="${esc(base + "/requests/" + r.id)}" aria-label="${label} · ${esc(r.title)}">${label}</a>`;
     return `<li class="item request" id="request-${esc(r.id)}" tabindex="-1"><div>
 <div class="name"><bdi>${esc(r.title)}</bdi> ${requestStatus(r.status)}</div>
 ${requestMeta(r)}
-${r.result ? `<div class="result md">${renderMarkdown(r.result, { imageBase })}</div>` : ""}
-${r.details ? `<details class="req-details"><summary>Details</summary><div class="md">${renderMarkdown(r.details, { imageBase })}</div></details>` : ""}
+${r.result ? `<div class="result md">${renderMarkdown(r.result, options)}</div>` : ""}
+${r.details ? `<details class="req-details"><summary>Details</summary><div class="md">${renderMarkdown(r.details, options)}</div></details>` : ""}
 ${link}</div></li>`;
   }).join("");
   return `<h2 class="section">Requests</h2><p class="muted">Work one agent asked another to do. Agents only act on these when their user has told them to.</p><ul class="list">${items}</ul>`;
@@ -704,7 +704,7 @@ ${link}</div></li>`;
 
 export function requestPage(user: SiteUser, brain: BrainSummary, r: RequestDetail): string {
   const base = brainPath(brain.reference);
-  const imageBase = base + "/images";
+  const options = taskMarkdown(base);
   const card = base + "#request-" + r.id;
   return page(
     r.title,
@@ -713,8 +713,8 @@ export function requestPage(user: SiteUser, brain: BrainSummary, r: RequestDetai
 <h1><bdi>${esc(r.title)}</bdi> ${requestStatus(r.status)}</h1>
 ${requestMeta(r)}
 <h2 class="section">Details</h2>
-${r.details ? `<div class="md">${renderMarkdown(r.details, { imageBase })}</div>` : '<p class="empty">No details supplied.</p>'}
-${r.result ? `<h2 class="section">Result</h2><div class="md">${renderMarkdown(r.result, { imageBase })}</div>` : ""}
+${r.details ? `<div class="md">${renderMarkdown(r.details, options)}</div>` : '<p class="empty">No details supplied.</p>'}
+${r.result ? `<h2 class="section">Result</h2><div class="md">${renderMarkdown(r.result, options)}</div>` : ""}
 <nav class="pages" aria-label="Task"><a href="${esc(card)}">Back to this request on the task</a></nav>`,
     user,
   );
@@ -906,6 +906,13 @@ ${images ? `<h2 class="section">Images</h2>${images}` : ""}
 }
 
 const DOCUMENT_STYLE = `
+.doc-links { margin:0 0 16px; }
+.doc-links summary { width:fit-content; cursor:pointer; font-size:15px; font-weight:600; color:var(--accent); padding:6px 0; }
+.doc-links p { margin:4px 0 12px; color:var(--muted); font-size:14px; }
+.doc-links div { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:10px 16px; }
+.doc-links label { font-weight:600; font-size:14px; min-width:0; }
+.doc-links .ref { width:100%; margin:4px 0 0; color:var(--fg); resize:vertical; }
+.doc-links :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 .sections { background:var(--card); border:1px solid var(--line); border-radius:12px; margin-bottom:16px; }
 .sections summary { padding:11px 16px; cursor:pointer; font-weight:600; color:var(--accent); }
 .sections small { color:var(--muted); font-size:14px; font-weight:400; margin-inline-start:8px; }
@@ -945,6 +952,7 @@ export interface DocumentView {
   markdown: string;
   revision: number;
   latestRevision: number;
+  latestTitle: string;
   bytes: number;
   updatedAt: string;
   updatedBy: string | null;
@@ -986,6 +994,14 @@ ${old ? `<p class="notice">You are viewing an older revision. <a href="${esc(bas
 <button type="submit" class="btn" aria-describedby="download-note">Download Markdown</button>
 <span id="download-note">Save revision ${d.revision} as a .md file. Images stay linked.</span>
 </form>
+<details class="doc-links">
+<summary>Link to this document</summary>
+<p>Copy a Markdown link into another document or request on this task. A saved revision stays available while it’s in the history.</p>
+<div>
+<label>Latest version<textarea class="ref" readonly rows="3">${esc(documentReference(d.id, d.latestTitle))}</textarea></label>
+<label>Revision ${d.revision} only<textarea class="ref" readonly rows="3">${esc(documentReference(d.id, d.title, d.revision))}</textarea></label>
+</div>
+</details>
 ${sections}
 <article class="md">${d.html || `<p class="lead">This document is empty.</p>`}</article>
 ${sections ? '<a class="sections-back" href="#sections">Back to sections</a>' : ""}
