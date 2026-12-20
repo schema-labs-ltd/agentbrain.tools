@@ -156,6 +156,7 @@ describe("project choice during OAuth sign-in", () => {
     for (const [name, args] of [
       ["open_project", { name: "Out of scope" }], ["create_brain", { project: "New project" }],
       ["create_brain", { project: other.project.token }], ["list_brains", { project: "Out of scope" }],
+      ["compare_document", { ...outside, document_id: hidden.documents[0]!.id, from_revision: 1, to_revision: 2 }],
       ["read_index", outside], ["read_index", { reference: legacy(other.reference) }],
       ["search_brains", { query: "Measured", project: other.project.token }],
       ["search_brains", { query: "Measured", type: "images", ...outside }],
@@ -178,6 +179,10 @@ describe("project choice during OAuth sign-in", () => {
     expect(narrow.scope).toBe("brain:read");
     const reader = await connect(fetch, narrow.access_token);
     expect((await reader.call("list_projects")).body.projects).toEqual([project]);
+    const id = allowed.documents[0]!.id;
+    store.replaceDocument(actor, reference, { id, baseRevision: 1, markdown: "Notes\nUpdated" });
+    const diff = await reader.call("compare_document", { reference, document_id: id, from_revision: 1, to_revision: 2 });
+    expect(diff.body.changes).toEqual([{ after: 2, text: "Updated" }]);
     expect((await reader.call("create_brain", { project: project.token })).body.error.code).toBe("insufficient_scope");
     await expect(oauth.refresh(clientId, narrow.refresh_token, full, null)).rejects.toMatchObject({ error: "invalid_scope" });
     await expect(oauth.refresh(clientId, limited.refresh_token, null, null)).rejects.toMatchObject({ error: "invalid_grant" });

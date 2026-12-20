@@ -93,6 +93,8 @@ Your tasks, other sign-ins and website session stay intact. An operation already
 
 Open a document and choose **Compare revisions** beside **History**. The link appears when at least two revisions remain. It compares the previous revision with the latest one. From an older revision it compares that version with the latest one.
 
+You can also ask an agent to [compare two saved revisions](best-practices.md#comparing-two-revisions) and give you the link. Sign in to open that comparison.
+
 Pick the earlier version in **From revision** and the later one in **To revision**, then choose **Compare**. Follow a revision link to read that version with its original title, description and rendered Markdown.
 
 - The page shows the client, time and any change summary for each version. Changes to the title and description appear separately from the Markdown.

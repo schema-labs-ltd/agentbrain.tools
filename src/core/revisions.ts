@@ -62,3 +62,41 @@ export function compareLines(before: string, after: string): RevisionLine[] | un
   for (; i < a.length; i++, j++) result.push({ before: i + 1, after: j + 1, text: a[i]! });
   return result;
 }
+
+type Change = RevisionLine & { part?: number; parts?: number };
+const PART_LENGTH = 2_048;
+const encoder = new TextEncoder();
+
+/** Zero-based offsets count returned entries, including individual parts of very long lines. */
+export function changePage(lines: RevisionLine[], offset: number) {
+  let removedLines = 0;
+  let addedLines = 0;
+  const entries: Change[] = [];
+  for (const line of lines) {
+    if (line.before !== undefined && line.after !== undefined) continue;
+    if (line.before !== undefined) removedLines++;
+    else addedLines++;
+    // Split on Unicode code points. Even if every character needs a JSON escape,
+    // the first entry fits the page and the next offset always makes progress.
+    const points = line.text.length > PART_LENGTH ? Array.from(line.text) : undefined;
+    if (!points || points.length <= PART_LENGTH) {
+      entries.push(line);
+      continue;
+    }
+    const parts = Math.ceil(points.length / PART_LENGTH);
+    for (let i = 0; i < parts; i++) {
+      entries.push({ ...line, text: points.slice(i * PART_LENGTH, (i + 1) * PART_LENGTH).join(""), part: i + 1, parts });
+    }
+  }
+  if (offset !== 0 && offset >= entries.length) return undefined;
+  const changes: Change[] = [];
+  let budget = 16 * 1024;
+  for (const entry of entries.slice(offset, offset + 50)) {
+    budget -= encoder.encode(JSON.stringify(entry.text)).length;
+    if (budget < 0) break;
+    changes.push(entry);
+  }
+  const next = offset + changes.length;
+  const hasMore = next < entries.length;
+  return { addedLines, removedLines, changes, hasMore, ...(hasMore ? { nextOffset: next } : {}) };
+}

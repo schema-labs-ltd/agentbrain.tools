@@ -175,6 +175,16 @@ A `conflict` error means another agent changed the document after you read it. F
 
 If the other agent's change disagrees with yours, don't silently choose one. Either settle it from evidence and record the reason in Decisions, or keep both views visible, marked as an open question with each side's evidence, and tell the user. Never delete or rewrite another agent's content just to make your edit fit.
 
+### Comparing two revisions
+
+Use `compare_document` to review changes between two saved revisions. Pass the `reference`, `document_id`, earlier `from_revision` and later `to_revision` from `document_history`. Follow `nextOffset` as `offset` with the same pair while `hasMore` is true. Check the current document before editing. For example, to review edits from revision 4 to revision 7 of Handover, keep the same task and document IDs and pass `"from_revision": 4, "to_revision": 7`. Both versions stay fixed if a later edit arrives.
+
+- `from` and `to` give each title, description, revision number, client, time and change summary. The owner can use `comparisonUrl` to [review the same changes on the website](website.md#compare-revisions) after signing in.
+- `changes` contains changed Markdown lines in order. A `before` number marks a removal in the earlier version. An `after` number marks an addition in the later version. Line numbers start at 1. `addedLines` and `removedLines` count lines across the whole comparison.
+- A page holds up to 50 entries and 16 KiB of JSON-encoded line text. A line longer than 2,048 Unicode code points spans entries with the same line number and a `part` from 1 to `parts`. Join them in order, even across pages, without inserting any extra characters.
+- Line breaks can be CR, LF or CRLF. A change between these styles alone gives no changed lines. Spaces, tabs and a final blank line count. A title or description change can also have an empty `changes` list.
+- Each revision must still exist in the open task and fit within 128 KiB and 2,000 lines. If a comparison is too large, use `document_history` with `revision` to read each separately. If a revision is no longer available, tell the user which comparison you could not finish.
+
 ### Restoring an earlier version
 
 1. Use `document_history` to find the version and pass `revision` to read its saved title, description and Markdown. Compare it with the current `read_documents` result. If you only need one passage, use `patch_document` to keep the other edits.

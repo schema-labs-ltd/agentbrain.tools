@@ -361,6 +361,7 @@ describe("API keys", () => {
     for (const [name, args] of [
       ["read_index", { reference: b.reference }],
       ["create_document", { reference: b.reference, title: "x", markdown: "x" }],
+      ["compare_document", { reference: b.reference, document_id: "x", from_revision: 1, to_revision: 2 }],
       ["restore_document", { reference: b.reference, document_id: "x", source_revision: 1, base_revision: 2 }],
       ["read_image", { reference: b.reference, image_id: "x" }],
       ["list_brains", { project: "Beta" }],
