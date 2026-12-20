@@ -268,7 +268,7 @@ function deferred<T>() {
 }
 
 /** Keep one POST in flight while the client changes its subscription, without advancing the clock. */
-async function pendingBatch(name: "brain.changed" | "request.opened") {
+async function pendingBatch(name: "brain.changed" | "request.opened", scoped = false) {
   const { promise: waiting, resolve: arrived } = deferred<void>();
   const { promise: pending, resolve: release } = deferred<Response>();
   let first = true;
@@ -281,22 +281,139 @@ async function pendingBatch(name: "brain.changed" | "request.opened") {
   }, Date.now());
   const a = await agent(t);
   const reference = (await a.call("create_brain", { project: "P" })).body.reference;
-  const params = subscribeParams(reference, name === "request.opened" ? { name, arguments: { to: "Receiver" } } : {});
+  const params = subscribeParams(reference, name === "request.opened" ? {
+    name, arguments: { to: "Receiver", ...(scoped ? { reference } : {}) },
+  } : {});
   const sub = await a.rpc("events/subscribe", params);
   await t.events.deliver();
   const add = (title: string) => name === "brain.changed"
     ? a.call("create_document", { reference, title, markdown: "x" })
     : a.call("create_request", { reference, to: "Receiver", title });
   await add("First");
-  await add("Second");
+  const second = (await add("Second")).body;
   const run = t.events.deliver();
   await waiting;
   const finish = async (status: number) => {
     release(new Response(null, { status }));
     return run;
   };
-  return { t, a, params, sub, finish, add, reference };
+  return { t, a, params, sub, finish, add, reference, second };
 }
+
+describe("changes while a webhook is in flight", () => {
+  it("rechecks the first item too if the brain closes while awaiting account status", async () => {
+    const t = setup();
+    const a = await agent(t);
+    const { reference } = (await a.call("create_brain", { project: "Pending" })).body;
+    await a.rpc("events/subscribe", subscribeParams(reference));
+    await a.call("create_document", { reference, title: "Withdrawn", markdown: "x" });
+    const blocked = deferred<void>();
+    const resume = deferred<void>();
+    const isActive = t.accounts.isActive.bind(t.accounts);
+    t.accounts.isActive = async (userId) => {
+      t.accounts.isActive = isActive;
+      blocked.resolve();
+      await resume.promise;
+      return isActive(userId);
+    };
+    const delivery = t.events.deliver();
+    await blocked.promise;
+    await a.call("close_brain", { reference, export: false });
+    resume.resolve();
+    expect(await delivery).toBeNull();
+    expect(t.hooks().map((hit) => hit.json.data.type)).toEqual(["brain.closed"]);
+    expect(t.events.subscriptionCount()).toBe(0);
+    await a.client.close();
+  });
+
+  it.each([204, 503])("sends only the closing event after a late %i for a deleted brain", async (status) => {
+    const { t, a, finish, reference } = await pendingBatch("brain.changed");
+    await a.call("close_brain", { reference, export: false });
+    expect(await finish(status)).toBeNull();
+    expect(t.hooks().map((hit) => hit.json.data.type)).toEqual(["document.created", "brain.closed"]);
+    const closed = t.hooks()[1]!;
+    verify(closed, SECRET);
+    expect(closed.json.data).toMatchObject({ reference, brainTitle: null, documentTitle: null, changeSummary: null });
+    expect(t.events.subscriptionCount()).toBe(0);
+    await t.events.deliver();
+    expect(t.hooks()).toHaveLength(2);
+    await a.client.close();
+  });
+
+  it.each([204, 503])("ends a scoped request watch after closure despite a late %i", async (status) => {
+    const { t, a, finish, reference } = await pendingBatch("request.opened", true);
+    await a.call("close_brain", { reference, export: false });
+    expect(await finish(status)).toBeNull();
+    expect(t.hooks().map((hit) => hit.json.data.title)).toEqual(["First"]);
+    expect(t.events.subscriptionCount()).toBe(0);
+    await a.client.close();
+  });
+
+  it.each([204, 503])("continues a global request watch on the next active brain after a late %i", async (status) => {
+    const { t, a, finish, reference } = await pendingBatch("request.opened");
+    const other = (await a.call("create_brain", { project: "Other" })).body.reference;
+    await a.call("create_request", { reference: other, to: "Receiver", title: "Third" });
+    await a.call("close_brain", { reference, export: false });
+    expect(await finish(status)).toBeNull();
+    expect(t.hooks().map((hit) => hit.json.data.title)).toEqual(["First", "Third"]);
+    verify(t.hooks()[1]!, SECRET);
+    expect(t.hooks()[1]!.json.data.reference).toBe(other);
+    expect(t.events.subscriptionCount()).toBe(1);
+    await t.events.deliver();
+    expect(t.hooks()).toHaveLength(2);
+    await a.client.close();
+  });
+
+  it.each(["amended", "reassigned"])("refreshes a queued request when %s", async (change) => {
+    const { t, a, finish, reference, second, add } = await pendingBatch("request.opened");
+    const edit = await a.call("update_request", {
+      reference, request_id: second.request.id, base_revision: 1, status: "accepted",
+      title: "Revised", to: change === "reassigned" ? "Someone else" : "Receiver",
+    });
+    expect(edit.isError).toBe(false);
+    await add("Third");
+    expect(await finish(204)).toBeNull();
+    expect(t.hooks().map((hit) => hit.json.data.title)).toEqual(
+      change === "reassigned" ? ["First", "Third"] : ["First", "Revised", "Third"],
+    );
+    if (change === "amended") {
+      expect(t.hooks()[1]!.json.data).toMatchObject({ requestId: second.request.id, revision: 2, status: "accepted" });
+    }
+    await a.client.close();
+  });
+
+  it.each(["request.opened", "brain.changed"] as const)("refreshes a queued %s after renaming a brain", async (name) => {
+    const { t, a, finish, reference } = await pendingBatch(name);
+    expect((await a.call("update_brain", { reference, title: "Current title" })).isError).toBe(false);
+    expect(await finish(204)).toBeNull();
+    expect(t.hooks().map((hit) => hit.json.data.brainTitle)).toEqual(
+      name === "request.opened" ? [null, "Current title"] : [null, "Current title", "Current title"],
+    );
+    await a.client.close();
+  });
+
+  it("keeps the next request moving when a reassigned request fails", async () => {
+    const { t, a, finish, reference } = await pendingBatch("request.opened");
+    const request_id = t.hooks()[0]!.json.data.requestId;
+    const edit = await a.call("update_request", { reference, request_id, base_revision: 1, to: "Other" });
+    expect(edit.isError).toBe(false);
+    expect(await finish(503)).toBeNull();
+    expect(t.hooks().map((hit) => hit.json.data.title)).toEqual(["First", "Second"]);
+    expect(t.sql.all("SELECT attempts, next_attempt_at FROM event_subscriptions")).toEqual([
+      { attempts: 0, next_attempt_at: 0 },
+    ]);
+    await a.client.close();
+  });
+
+  it("keeps a 410 terminal even when the brain closed during delivery", async () => {
+    const { t, a, finish, reference } = await pendingBatch("request.opened");
+    await a.call("close_brain", { reference, export: false });
+    expect(await finish(410)).toBeNull();
+    expect(t.hooks()).toHaveLength(1);
+    expect(t.events.subscriptionCount()).toBe(0);
+    await a.client.close();
+  });
+});
 
 describe.each(["brain.changed", "request.opened"] as const)("%s delivery in flight", (name) => {
   it.each([204, 410, 503])("honours a replay and secret rotation despite a late %i", async (status) => {

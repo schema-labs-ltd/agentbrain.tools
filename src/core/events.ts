@@ -557,6 +557,32 @@ export class EventService {
     };
   }
 
+  /** A page can outlive its source while a receiver, signing or account lookup is pending. */
+  private sourceState(sub: SubRow, seq: number | null, data: Record<string, unknown>): "current" | "changed" | "gone" {
+    if (seq === null) return "current"; // The terminal brain.closed event has no feed row.
+    if (sub.name === REQUEST_OPENED) {
+      // A feed position is unique and never reused, even after closure. A reassignment
+      // removes the row from this receiver's feed without deleting the request.
+      const { to } = JSON.parse(sub.args) as { to: string };
+      const row = one<{ revision: number; title: string | null }>(
+        this.sql,
+        `SELECT r.revision, b.title FROM requests r JOIN brains b ON b.id = r.brain_id
+         WHERE r.user_id = ? AND r.feed_seq = ? AND r.to_key = ? AND b.status = 'active'`,
+        sub.user_id, seq, to,
+      );
+      if (!row) return "gone";
+      return row.revision === data.revision && row.title === data.brainTitle ? "current" : "changed";
+    }
+    const brain = one<{ title: string | null }>(
+      this.sql,
+      `SELECT b.title FROM events e JOIN brains b ON b.id = e.brain_id
+       WHERE e.brain_id = ? AND e.seq = ? AND b.status = 'active'`,
+      sub.brain_id, seq,
+    );
+    if (!brain) return "gone";
+    return brain.title === data.brainTitle ? "current" : "changed";
+  }
+
   /** POST one event and commit its outcome together. A false result stops this batch. */
   private async send(sub: SubRow, eventId: string, data: Record<string, unknown>, seq: number | null): Promise<boolean> {
     if (this.superseded.has(sub.id)) return false;
@@ -574,6 +600,10 @@ export class EventService {
           this.drop(sub.id);
           return false;
         }
+        if (this.sourceState(sub, seq, data) !== "current") {
+          this.rerun = true;
+          return false;
+        }
         const res = await this.fetchFn(sub.url, request);
         status = res.status;
         await res.body?.cancel().catch(() => undefined);
@@ -584,22 +614,30 @@ export class EventService {
 
     // No awaits between checking the snapshot and applying the result, even for a late 410.
     if (this.superseded.has(sub.id)) return false;
-    const retryable = (status < 200 || status >= 300) && status !== 410 && status !== 413;
+    if (status === 410) {
+      this.drop(sub.id);
+      return false;
+    }
+    // Preserve an acknowledgement, but don't schedule a retry for deleted work or
+    // charge it to the next active request. A new pass also handles a final closure.
+    const gone = this.sourceState(sub, seq, data) === "gone";
+    if (gone) this.rerun = true;
+    const retryable = (status < 200 || status >= 300) && status !== 413 && !gone;
     if (retryable && sub.attempts + 1 < this.opts.maxAttempts) {
       const attempts = sub.attempts + 1;
       const backoff = Math.min(1000 * 2 ** attempts, 60 * 60 * 1000);
       this.sql.run(`UPDATE event_subscriptions SET attempts = ?, next_attempt_at = ? WHERE id = ?`, attempts, this.now() + backoff, sub.id);
       return false;
     }
-    if (status === 410 || seq === null) {
+    if (seq === null) {
       this.drop(sub.id);
       return false;
     }
-    // Acknowledgement, oversized event or exhausted retries. Advance to the next event.
+    // Acknowledgement, removed or oversized event, or exhausted retries.
     this.sql.run(`UPDATE event_subscriptions SET delivered_seq = ?, attempts = 0, next_attempt_at = 0 WHERE id = ?`, seq, sub.id);
     sub.attempts = 0;
     sub.delivered_seq = seq;
-    return true;
+    return !gone;
   }
 
   private async signedRequest(subscriptionId: string, webhookId: string, body: string, secrets: string[]): Promise<RequestInit> {
