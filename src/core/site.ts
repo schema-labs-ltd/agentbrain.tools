@@ -10,7 +10,7 @@ import { NEWS_FEED } from "./rss.js";
 import type { BrowserSessions } from "./websession.js";
 import type { EventService } from "./events.js";
 import { PROJECT_SCOPES, SCOPES, type ConnectionList } from "./oauth.js";
-import { ACTIVE_REQUEST_STATUSES, PROJECT_PAGE_SIZE, type ProjectListQuery, type ProjectQuery, REQUEST_LIMITS, REQUEST_STATUSES, type AgentRequestList, type AgentRequestQuery, type RequestStatus } from "./store.js";
+import { ACTIVE_REQUEST_STATUSES, byteLength, PROJECT_PAGE_SIZE, type ProjectListQuery, type ProjectQuery, REQUEST_LIMITS, REQUEST_STATUSES, type AgentRequestList, type AgentRequestQuery, type RequestStatus } from "./store.js";
 import type { AccountActivity, ActivityHistory, ActivityItem, ActivityQuery, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo, SearchLocation, WebsiteRequest } from "./store.js";
 
 /** HTML for the read-only website. No JavaScript: everything is server-rendered. */
@@ -499,12 +499,16 @@ function searchItem(hit: SearchHit, query: string): string {
   const href = item?.kind === "image" ? `${path}/images/${item.id}`
     : item ? `${path}#request-${item.id}` : documentId ? `${path}/documents/${documentId}` : path;
   const location = item || documentId ? `${projectName} / ${task}` : brainId ? projectName : "";
+  const { match } = hit;
+  const passage = match.field === "markdown"
+    ? `<div class="passage"><a href="${esc(href)}?revision=${match.revision}&amp;match=${match.offset}.${byteLength(query)}#source-match" aria-label="Open match in source for ${esc(title)}">Open match in source</a> · Revision ${match.revision}</div>`
+    : "";
   return `<li class="item"><a href="${esc(href)}">
 <div class="name"><bdi>${highlight(title, query)}</bdi> <span class="pill">${kind}</span></div>
 ${item?.kind === "request" ? `<div class="meta"><span>For <bdi>${highlight(item.recipient, query)}</bdi></span>${requestStatus(item.status)}</div>` : ""}
 ${excerpt ? `<div class="desc">${highlight(excerpt, query)}</div>` : ""}
 ${location ? `<div class="meta">${esc(location)}</div>` : ""}
-</a></li>`;
+</a>${passage}</li>`;
 }
 
 export function searchPage(user: SiteUser, options: {
@@ -546,7 +550,10 @@ ${location.task ? `<a href="${esc(searchUrl(phrase, { project: location.project 
     }
   }
   // HTML cannot represent an embedded zero. Substitute only after highlighting.
-  return page(title, body.replaceAll("\0", "\uFFFD"), user, { styles: FILTER_STYLE });
+  return page(title, body.replaceAll("\0", "\uFFFD"), user, { styles: FILTER_STYLE + `
+.item > .passage { border-top:1px solid var(--line); padding:0 16px; font-size:14px; color:var(--muted); }
+.passage a { display:inline-block; padding:10px 0; font-weight:600; }
+` });
 }
 
 export function projectPage(user: SiteUser, project: ProjectOverview, brains: BrainListing[], query: ProjectQuery): string {
@@ -908,6 +915,7 @@ ${images ? `<h2 class="section">Images</h2>${images}` : ""}
 }
 
 const DOCUMENT_STYLE = `
+#source-match { scroll-margin-top:clamp(120px, 30vh, 320px); outline:2px solid var(--accent); outline-offset:2px; }
 .doc-links { margin:0 0 16px; }
 .doc-links summary { width:fit-content; cursor:pointer; font-size:15px; font-weight:600; color:var(--accent); padding:6px 0; }
 .doc-links p { margin:4px 0 12px; color:var(--muted); font-size:14px; }
@@ -946,6 +954,7 @@ function sectionList(items: DocumentSection[]): string {
 
 export interface DocumentView {
   sections: DocumentSection[];
+  match?: { start: number; end: number };
   brain: Pick<BrainSummary, "reference" | "project" | "title">;
   id: string;
   title: string;
@@ -965,6 +974,12 @@ export function documentPage(user: SiteUser, d: DocumentView): string {
   const base = `${brainPath(d.brain.reference)}/documents/${d.id}`;
   const old = d.revision !== d.latestRevision;
   const sections = sectionList(d.sections);
+  const { markdown, match } = d;
+  // A span inside pre keeps the HTML parser from dropping a leading line break.
+  const source = match
+    ? esc(markdown.slice(0, match.start)) + `<mark id="source-match" tabindex="-1">${esc(markdown.slice(match.start, match.end))}</mark>` +
+      esc(markdown.slice(match.end))
+    : esc(markdown);
   const from = old ? d.revision : d.history[1]?.revision;
   const comparison = from && d.history.length >= 2
     ? `<a class="btn" href="${esc(`${base}/compare?from=${from}&to=${d.latestRevision}`)}">Compare revisions</a>`
@@ -1007,7 +1022,7 @@ ${old ? `<p class="notice">You are viewing an older revision. <a href="${esc(bas
 ${sections}
 <article class="md">${d.html || `<p class="lead">This document is empty.</p>`}</article>
 ${sections ? '<a class="sections-back" href="#sections">Back to sections</a>' : ""}
-<details class="source"><summary>Markdown source</summary><pre>${esc(d.markdown)}</pre></details>
+<details class="source"${match ? " open" : ""}><summary>Markdown source${match ? " · Revision " + d.revision : ""}</summary><pre><span>${source.replaceAll("\0", "\uFFFD")}</span></pre></details>
 <div class="compare-link"><h2 class="section">History</h2>${comparison}</div>${history}`,
     user,
     { styles: DOCUMENT_STYLE },

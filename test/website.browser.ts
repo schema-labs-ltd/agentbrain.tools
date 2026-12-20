@@ -1273,6 +1273,37 @@ test("keeps unbroken project, task and document names inside the page", async ({
 test.describe("Search categories without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 
+  test("opens a matching passage from the keyboard after an intervening edit", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const { reference } = (await call("create_brain", { project: "Fieldwork", title: "Early spring" })).body;
+    const before = "\n" + "We followed the shoreline. 🌊\n\n".repeat(120);
+    const phrase = "<Inlet> & 港";
+    const markdown = before + "We measured " + phrase + " at noon.\n\n" + "The tide turned.\n\n".repeat(55);
+    const { document: doc } = (await call("create_document", { reference, title: "Coastal diary", markdown })).body;
+    await page.goto(base + "/login");
+    await signIn(page);
+    const field = page.getByRole("searchbox");
+    await field.fill(phrase.toLowerCase());
+    await field.press("Enter");
+    const link = page.getByRole("link", { name: "Open match in source for Coastal diary" });
+    await expect(link).toHaveAttribute("href", /\?revision=1&match=\d+\.\d+#source-match$/);
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("passage-result.png") });
+    await call("replace_document", { reference, document_id: doc.id, base_revision: 1, markdown: "Updated diary" });
+    await link.press("Enter");
+    const match = page.locator("#source-match");
+    await expect(match).toHaveText(phrase);
+    await expect(match).toBeFocused();
+    await expect(match).toBeInViewport({ ratio: 1 });
+    expect((await match.boundingBox())!.y).toBeGreaterThan((await page.locator("header.top").boundingBox())!.height);
+    expect(await page.locator("details.source pre").textContent()).toBe(markdown);
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("passage.png") });
+    await page.getByRole("link", { name: "See the latest (revision 2)" }).press("Enter");
+    await expect(page.getByRole("article")).toHaveText("Updated diary");
+    await expect(page.locator("details.source")).not.toHaveAttribute("open");
+  });
+
   test("switches between image and request matches from the keyboard", async ({ page, site }, info) => {
     const { base, call } = site;
     const { reference } = (await call("create_brain", { project: "Fieldwork", title: "Early spring" })).body;

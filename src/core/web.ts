@@ -51,6 +51,27 @@ function positiveInteger(values: string[]): number | undefined {
   return values.length === 1 && Number.isSafeInteger(n) && n > 0 && String(n) === values[0] ? n : undefined;
 }
 
+// Search positions count UTF-8 bytes. Convert only complete characters to
+// string indices, keeping any leading BOM as part of the source.
+function sourceRange(markdown: string, values: string[]) {
+  const range = values.length === 1 && /^(0|[1-9]\d{0,15})\.([1-9]\d{0,2})$/.exec(values[0]!);
+  if (!range) return;
+  const offset = Number(range[1]);
+  const bytes = Number(range[2]);
+  if (bytes > 3 * SEARCH_MAX_LENGTH) return;
+  const source = new TextEncoder().encode(markdown);
+  if (offset + bytes > source.length) return;
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  try {
+    const length = decoder.decode(source.subarray(offset, offset + bytes)).length;
+    if (length > SEARCH_MAX_LENGTH) return;
+    const start = decoder.decode(source.subarray(0, offset)).length;
+    return { start, end: start + length };
+  } catch {
+    return; // The range splits a UTF-8 character.
+  }
+}
+
 function listQuery<S extends "inactive" | "closed">(url: string, other: S) {
   const params = new URL(url).searchParams;
   const raw = params.get("status") ?? "all";
@@ -497,20 +518,27 @@ export function registerWebsite(
   app.get(
     "/brains/:project/:brain/documents/:doc",
     signedIn((c, user) => {
-      const values = new URL(c.req.url).searchParams.getAll("revision");
+      const params = new URL(c.req.url).searchParams;
+      const values = params.getAll("revision");
       const revision = positiveInteger(values);
       const { brain, document } = store.documentForWebsite(user.userId, referenceOf(c), c.req.param("doc")!, revision);
       if (brain.status !== "active") return html(closedBrainPage(user, brain));
       if (!document) return html(messagePage("Not found", "That document does not exist or was deleted.", user), 404);
+      const match = revision && params.has("match") ? sourceRange(document.markdown, params.getAll("match")) : undefined;
+      if (params.has("match") && !match) {
+        return new Response(messagePage("Invalid passage", "Open the match again from the search results.", user), {
+          status: 400, headers: { ...SITE_HEADERS, "cache-control": "private, no-store" },
+        });
+      }
       if (values.length && !revision) return html(messagePage("Invalid revision", "Choose one revision number from the document history.", user), 400);
       const options = taskMarkdown(`/brains/${c.req.param("project")}/${c.req.param("brain")}`);
       // Include everything the page renders, including the current title and
       // history on an old draft. An unrelated edit elsewhere in the task need
       // not invalidate this document.
       const task = { reference: brain.reference, project: brain.project, title: brain.title };
-      const render = () => documentPage(user, { brain: task, ...document, ...renderDocument(document.markdown, options) });
+      const render = () => documentPage(user, { brain: task, ...document, match, ...renderDocument(document.markdown, options) });
       if (c.req.method !== "GET") return html(render());
-      const source = JSON.stringify([documentGeneration, user, task, document, options]);
+      const source = JSON.stringify([documentGeneration, user, task, document, options, match]);
       return validatedHtml(c, source, render);
     }),
   );

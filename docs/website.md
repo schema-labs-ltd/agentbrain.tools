@@ -186,6 +186,8 @@ Use the search box on **Projects** or choose **Search** from the header. Enter a
 
 Switching category keeps the last phrase you submitted. Press Enter in the box before switching if you have just edited it.
 
+Choose a document title to read the latest version. When the result comes from the body, **Open match in source** takes you to the first matching passage in the Markdown. The page highlights the original text, including any formatting marks. This link uses the revision number and position, so it keeps working after an edit for as long as that revision is available. The address omits your search phrase. You still need to sign in to the account that owns the task.
+
 To narrow the search, open a project and use **Search this project**. Within an active task, choose **Search this task** beside **Documents**. The breadcrumb shows where you are searching. Refining your phrase or going to the next page keeps the same location. Choose **Search this project** or **Search all projects** on the results page to widen the last search without retyping it.
 
 - Search looks for one literal phrase of up to 120 characters. It ignores case for A to Z. Punctuation, including `%` and `_`, has no special meaning.
