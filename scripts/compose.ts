@@ -1,10 +1,20 @@
 /** Disposable Docker Compose project for integration and upgrade checks. */
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { liveTarget } from "./test-client.js";
+import { liveTarget, type Target } from "./test-client.js";
 
 export const owner = { email: "ci@example.test", password: "ci-password-123456" };
-export const target = liveTarget("http://127.0.0.1:8787");
+const server = liveTarget("http://127.0.0.1:8787");
+// A restart closes the old server's sockets while the Docker CLI blocks our
+// event loop. Keep the client and credentials, but never reuse those sockets.
+export const target: Target = {
+  base: server.base,
+  fetch(input, init) {
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    headers.set("connection", "close");
+    return server.fetch(input, { ...init, headers });
+  },
+};
 
 export function docker(args: string[]) {
   return execFileSync("docker", args, { encoding: "utf8", timeout: 120_000 }).trim();
