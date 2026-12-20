@@ -22,7 +22,7 @@ If you host your own instance, use `/whats-new.xml` on its domain. The feed requ
 
 - **Projects:** every project with its number of active and closed tasks and when it was last active.
 - **Recent activity** shows changes across projects. Open a task, an item or a comparison from the [account timeline](#recent-activity).
-- **Tasks:** each project's brains, active ones first. A brain page shows its `agentBrain:` reference (tap or click to select it for copying), usage against the limits, its requests between agents (who asked whom, status, where to deliver, the result and the details), its documents, a gallery of its images and the most recent activity, with the client that made each change.
+- **Tasks** are listed [20 at a time](#browsing-project-tasks). A brain page shows its `agentBrain:` reference (tap or click to select it for copying), usage against the limits, its requests between agents (who asked whom, status, where to deliver, the result and the details), its documents, a gallery of its images and the most recent activity, with the client that made each change.
 - **Images:** each image on its own page with its description, type, size, dimensions, [Markdown reference and public link](#using-images).
 - **Documents:** the rendered Markdown, the Markdown source and the revision history. Open a saved revision or [compare two revisions](#compare-revisions) from History.
 - **Closed tasks:** listed with their closing time. Closing deletes a brain's documents, so there is nothing else to show.
@@ -40,6 +40,12 @@ Open a picture in the task gallery. Select the text in **Markdown for a document
 For example, `![Map](image:0123456789abcdef)` uses the image ID and “Map” as the alternative text. The example makes a multi-line title fit on one line. Keep the backslashes before special characters when copying the example. The original title stays unchanged. If an older example shows as text, copy it again from the image page.
 
 The separate **Public link** (`/i/<token>.<ext>`) lets anyone with the URL view the image without signing in, for example on GitHub. Its random token is unrelated to the project or task. The link returns 404 once the image is deleted or its task is closed. Caches may keep a copy for up to an hour.
+
+## Browsing project tasks
+
+Open a project and choose **All**, **Active** or **Closed** under **Tasks**. All shows active tasks first. Each group starts with the most recently updated task. For closed tasks, the last eight characters of the task reference and the closing time help distinguish entries after their titles and content are removed.
+
+Use **Previous** and **Next** above or below the list. The range shows where you are in the selected group. Switching status starts at the first page. Pages reflect current work, so an edit can move a task to a different page. **Search this project** searches across the project’s active tasks regardless of the selected page or status.
 
 ## Recent activity
 

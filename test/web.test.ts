@@ -76,6 +76,75 @@ const pathOf = (reference: string) => {
 };
 
 describe("website", () => {
+  it("pages through active and closed tasks in a single project and retains the selected status", async () => {
+    const t = testInstance({}, { now: () => 1_800_000_000_000 });
+    const actor = { userId: await ready(t), clientId: "editor" };
+    const create = (n: number) => t.store.createBrain(actor, { title: "Survey " + n, project: "Coast & cliffs" });
+    const all = Array.from({ length: 43 }, (_, i) => create(i));
+    const { project } = all[0]!;
+    for (const { reference } of all.slice(22)) t.store.closeBrain(actor, reference, false);
+    t.store.createBrain(actor, { project: "Elsewhere", title: "Different project" });
+    const cookie = await session(t);
+    const path = "/projects/" + project.token;
+    const get = async (query = "") => {
+      const res = await t.fetch(BASE + path + query, { headers: { cookie } });
+      expect(res.status).toBe(200);
+      const html = await res.text();
+      expect(html).toContain("22 active tasks");
+      expect(html).toContain("21 closed");
+      expect(html).not.toContain("Different project");
+      expect(html).toContain('name="project" value="' + project.token + '"');
+      return html;
+    };
+    const pages = async (suffix: string, n: number) => {
+      const results = [];
+      for (let page = 1; page <= n; page++) {
+        const html = await get(suffix + (suffix ? "&" : "?") + "page=" + page);
+        const paths = Array.from(html.matchAll(/href="(\/brains\/[^"]+)"/g), m => m[1]);
+        expect(paths.length).toBeLessThanOrEqual(20);
+        if (page < n) {
+          expect(paths).toHaveLength(20);
+          expect(html).toContain(`href="${path}${suffix}${suffix ? "&amp;" : "?"}page=${page + 1}"`);
+        }
+        if (page > 1) expect(html).toContain(">Previous</a>");
+        results.push(...paths);
+      }
+      return results;
+    };
+    const paths = all.map(b => pathOf(b.reference));
+    expect(await pages("", 3)).toEqual(paths);
+    expect(await pages("?status=active", 2)).toEqual(paths.slice(0, 22));
+    expect(await pages("?status=closed", 2)).toEqual(paths.slice(22));
+    const first = await get();
+    expect(first).toContain("1–20 of 43");
+    expect(first).not.toContain("Survey 20");
+    const closed = await get("?status=closed&page=2");
+    expect(closed).toContain("21 of 21");
+    expect(closed).toContain('href="' + path + '?status=closed" aria-current="page"');
+    expect(closed).not.toContain("Survey");
+    expect(closed).toContain(paths[42]!.slice(-8));
+    expect(await get("?status=closed&page=3")).toContain("First page");
+  });
+
+  it("handles empty projects, empty filters and invalid pages without losing the project boundary", async () => {
+    const t = testInstance();
+    const userId = await ready(t);
+    const { token } = t.store.openProject(userId, "Empty", true);
+    const other = t.store.upsertUser("other@example.test", "unused");
+    const foreign = t.store.openProject(other, "Separate", true);
+    const cookie = await session(t);
+    const get = (query: string, project = token) =>
+      t.fetch(BASE + "/projects/" + project + query, { headers: { cookie, ...HTML } });
+    expect(await (await get("")).text()).toContain("This project has no tasks yet.");
+    t.store.createBrain({ userId, clientId: "writer" }, { project: token, title: "Active" });
+    expect(await (await get("?status=closed")).text()).toContain("No closed tasks");
+    for (const query of ["?status=other", "?status=closed&status=active", "?page=0", "?page=1.5",
+      "?page=-1", "?page=", "?page=2&page=3", "?page=9007199254740992"]) {
+      expect((await get(query)).status, query).toBe(400);
+    }
+    expect((await get("?status=active&page=2", foreign.token)).status).toBe(403);
+  });
+
   it("links to the displayed revision's sections including forward links, without copying markup into navigation", async () => {
     const t = testInstance();
     const { actor, brain } = await seed(t);

@@ -121,11 +121,31 @@ describe("projects", () => {
       { reference: closed.reference, status: "closed", documents: 0, bytes: 0 },
     ]);
     const rows = reads.mock.results.flatMap((r) => r.type === "return" ? r.value : []);
-    expect(rows).toHaveLength(4);
+    expect(rows).toHaveLength(5); // Project identity, totals and three tasks.
+    expect(rows.filter(r => "project_name" in r)).toHaveLength(3);
     expect(rows.flatMap(Object.keys)).not.toContain("body");
     reads.mockRestore();
     expect(store.projectWithBrains(alice, empty.token)).toEqual({ project: summary.find((p) => p.token === empty.token), brains: [] });
     expect(code(() => store.projectWithBrains(alice, "First"))).toBe("not_found");
+  });
+
+  it("fetches only the visible task rows before looking up document sizes", () => {
+    const { sql, alice, a1, store } = setup();
+    const tasks = Array.from({ length: 50 }, (_, i) => store.createBrain(a1, { project: "Maps", title: "Map " + i }));
+    const { project, reference } = tasks[0]!;
+    store.createDocument(a1, reference, { title: "Legend", markdown: "📍" });
+    store.closeBrain(a1, tasks[49]!.reference, false);
+    const reads = vi.spyOn(sql, "all");
+    const listing = store.projectWithBrains(alice, project.token);
+    const rows = reads.mock.results.flatMap(r => r.type === "return" ? r.value : []);
+    const [query, ...args] = reads.mock.calls.find(([q]) => q.includes("JOIN documents"))!;
+    reads.mockRestore();
+    expect(listing.project).toMatchObject({ activeBrains: 49, closedBrains: 1 });
+    expect(listing.brains).toHaveLength(20);
+    expect(listing.brains[0]).toMatchObject({ reference, documents: 1, bytes: 4 });
+    expect(rows.filter(r => "project_name" in r)).toHaveLength(20);
+    const plan = sql.all<{ detail: string }>("EXPLAIN QUERY PLAN " + query, ...args).map(r => r.detail).join("\n");
+    expect(plan).toMatch(/MATERIALIZE selected[\s\S]+brains_active_project[\s\S]+SCAN selected[\s\S]+SEARCH d USING/);
   });
 
   it("reuses the existing project token when the same name is used again", () => {
