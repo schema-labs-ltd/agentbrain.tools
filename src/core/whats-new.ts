@@ -17,6 +17,14 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "faster-request-search",
+    type: "improved",
+    title: "Search a project’s requests faster",
+    text: "Choose Agent requests in Search and narrow the search to a project or task. A large backlog elsewhere in your account now has less effect on how long the search takes.",
+    link: { label: "Search your work", href: "/search" },
+  },
+  {
+    date: "2026-12-20",
     id: "download-document-history",
     type: "new",
     title: "Save earlier drafts in one download",

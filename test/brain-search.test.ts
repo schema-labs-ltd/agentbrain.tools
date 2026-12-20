@@ -95,6 +95,72 @@ describe("search_brains", () => {
     for (const hit of all) expect(hit).toMatchObject({ match: { field: "markdown", revision: 1, offset: 33000 } });
   });
 
+  it("looks up scoped request text by active task before and after SQLite statistics", async () => {
+    const { store, sql, brain, actor, reader } = await setup();
+    const { userId } = actor;
+    const a = brain("Coast", "Point");
+    const b = brain("Lake");
+    const excluded = brain("Inland");
+    const term = "Station";
+    const entries = Array.from({ length: 21 }, (_, i) =>
+      store.createRequest(actor, a.reference, { title: "Visit " + i, to: "Survey", details: "At " + term }).request.id);
+    const visible = store.createRequest(actor, b.reference, { title: term, to: "Survey" }).request.id;
+    sql.transaction(() => {
+      for (let i = 0; i < 40; i++) {
+        const other = brain(excluded.project.token);
+        for (let j = 0; j < 12; j++) store.createRequest(actor, other.reference, { title: term, to: "Remote" });
+      }
+    });
+    // Membership of a selected task alone is insufficient if the request owner disagrees.
+    const foreign = store.upsertUser("unrelated@example.test", "unused");
+    const mismatch = store.createRequest(actor, a.reference, { title: term, to: "Elsewhere" });
+    sql.run("UPDATE requests SET user_id = ? WHERE id = ?", foreign, mismatch.request.id);
+    const type = "requests";
+    const query = { type, query: term } as const;
+    const single = [a.project.token];
+    const both = [...single, b.project.token];
+    const requestPlan = (fn: () => unknown) => {
+      const calls = vi.spyOn(sql, "all");
+      fn();
+      const searches = calls.mock.calls.filter(([q]) => q.includes("JOIN requests"));
+      calls.mockRestore();
+      expect(searches).toHaveLength(1);
+      const [q, ...args] = searches[0]!;
+      return sql.all<{ detail: string }>("EXPLAIN QUERY PLAN " + q, ...args).map(r => r.detail).join("\n");
+    };
+    for (const analysed of [false, true]) {
+      if (analysed) sql.run("ANALYZE");
+      for (const input of [{ reference: a.reference }, { project: a.project.name }, { allowedProjects: single },
+        { allowedProjects: both }, { allowedProjects: both, project: a.project.token }]) {
+        const plan = requestPlan(() => store.searchBrains(userId, { ...query, ...input }));
+        expect(plan).toMatch(/SEARCH i USING .*\(brain_id=\?\)/);
+        expect(plan).not.toMatch(/SCAN i\b|SEARCH i .*\(user_id=\?\)/);
+        if (!analysed) expect(plan).not.toMatch(/SCAN projects\b|SEARCH projects .*\(user_id=\?\)/);
+        if (!("reference" in input)) expect(plan).toMatch(/SEARCH b USING .*\(project_id=\?\)/);
+      }
+      const task = { reference: a.reference, title: a.title };
+      for (const scope of [{ project: a.project }, { project: a.project, task }]) {
+        const plan = requestPlan(() => store.search(userId, term, 1, scope, type));
+        expect(plan).toMatch(/SEARCH i USING .*\(brain_id=\?\)/);
+        expect(plan).not.toMatch(/SCAN i\b|SEARCH i .*\(user_id=\?\)/);
+      }
+    }
+    expect(store.searchBrains(userId, { ...query, allowedProjects: [] }).hits).toEqual([]);
+    expect(store.searchBrains(userId, { ...query, allowedProjects: single, reference: b.reference }).hits).toEqual([]);
+    const { search } = await reader(both);
+    const top = await search(term, { type, include_location: true });
+    const rest = await search(term, { type, page: top.nextPage });
+    expect(top.hits).toHaveLength(20);
+    expect(top.hits[0]).toMatchObject({ requestId: visible, match: { field: "title", revision: 1 } });
+    expect(rest).toMatchObject({ hasMore: false, nextPage: null });
+    expect([...top.hits.slice(1), ...rest.hits].map(r => r.requestId)).toEqual(entries.sort());
+    const web = [1, 2].flatMap(p => store.search(userId, term, p, { project: a.project }, type).hits);
+    expect(web.map(row => row.item!.id)).toEqual(entries);
+    expect(web.every(row => row.match.field === "details" && row.excerpt === "At Station")).toBe(true);
+    store.closeBrain(actor, a.reference, false);
+    expect((await search(term, { type })).hits).toMatchObject([{ requestId: visible }]);
+  });
+
   it("returns compact image and request matches a reader can verify without changing the task", async () => {
     const { brain, reader, store, actor } = await setup();
     const { reference, project } = brain("Moorings", "Upper reach");
