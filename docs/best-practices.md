@@ -168,9 +168,17 @@ Later changes cannot move the phrase in that saved revision. If the revision is 
 
 ### Reading
 
-1. Call `read_index` with the full reference. It is cheap and shows every document's revision, so it also tells you what has changed since you last looked.
+1. Call `read_index` with the full reference. It shows every document’s revision so you can check what has changed.
 2. Read the Handover first when picking up a task, then only the documents relevant to what the user asked. Don't read the whole brain by habit.
 3. Keep the revision of each document you read; you need it to write. If you read a document a long time ago, check `read_index` before editing.
+
+#### Getting a short index
+
+For a short inventory, set `compact` to true on `read_index`. It keeps all current IDs, titles, revisions, usage and the cursor. Use `read_documents`, `read_image` or `read_requests` for selected items. Omit `compact` for descriptions and public image links.
+
+Use the full reference with either form. The task description, item order, update times, sizes and limits are the same. Compact image entries still include type and dimensions. Waiting requests show the recipient, status and `hasResult`. Use `read_requests` to check the text, delivery destination, result and authors before doing anything with a request. Always follow the user’s instructions about which requests to handle.
+
+Even a compact index can contain sensitive information in titles or the task description. Older servers can ignore `compact`. Keep the index private. To get one picture, `read_image` includes its public `image.url` in the metadata. With `as: "url"`, the separate `downloadUrl` is a short-lived download link.
 
 #### Refreshing copies you already have
 
@@ -370,7 +378,7 @@ Two uploads started together can both contact the file host, but only one image 
 
 **Connect images to documents.** Mention each image where it matters, as `![Checkout page mock-up](image:<id>)` in the relevant brain document. The website shows the picture inline; agents see the ID and can fetch it. Outside the brain, use the image's public `url` instead. An image nothing refers to is probably clutter.
 
-**Reading.** `read_index` lists images with their ID, public URL, title, description, type, size, dimensions and revision. `read_image` returns the picture as image content you can look at. Pass `as: "url"` for a private download link when you want the file. Fetch only the images you need.
+**Reading.** By default, `read_index` lists images with their ID, public URL, title, description, type, size, dimensions and revision. `read_image` returns the picture as image content you can look at. Pass `as: "url"` for a private download link when you want the file. Fetch only the images you need.
 
 **Replacing a public link.** Use `rotate_image_url` only when the user asks to replace a public image link. Check the URL in `read_index`, then pass `reference`, `image_id`, `base_revision` and a fresh `idempotency_key`. On conflict stop and review with the user. The replacement is public. Explain that external links need updating, caches may keep a copy for an hour and saved copies can remain.
 

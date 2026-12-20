@@ -20,6 +20,8 @@ export const SERVER_INSTRUCTIONS = `Agent Brain holds the shared context for one
 
 Before your first write in a conversation, call read_guide once for the full practices (what to write, when to create documents, consolidation, conflicts, requests, events, closing). When the user gives you an agentBrain:<project>.<task> reference, call read_index with the whole reference first, then read_documents for only the documents you need. Every document has a revision. Pass the revision you read as base_revision when you replace, patch, rename, restore or delete a document. On an ordinary edit "conflict", read the current version included in the error, reapply your change and retry. Never overwrite another agent's work blindly.
 
+For a short inventory, set compact to true on read_index. It keeps all current IDs, titles, revisions, usage and the cursor. Use read_documents, read_image or read_requests for selected items. Omit compact for descriptions and public image links.
+
 To refresh complete copies from this task on this server, pass known_revisions to read_documents alongside document_ids. For each copy you still have, give its document_id and revision. Reuse only IDs in unchanged, replace copies from documents and discard IDs in missing. Omit hints for partial text or revisions seen only in the index.
 
 For a long document, use document_history with the reference, document_id, exact revision and max_bytes: 4096. While hasMore is true, pass nextOffset as offset with the same revision. Read the complete text before replacing a document.
@@ -408,11 +410,16 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
     {
       title: "Read brain index",
       description:
-        "Read a brain's compact index: project, title, each document's and image's ID, title, description and revision, current usage, and the latest change cursor. Call this first.",
-      inputSchema: { reference },
+        "Call this first to read task metadata, documents, images, waiting requests, usage and the latest cursor. Set compact to true for a short inventory with the same item IDs, titles and revisions. Read selected items before acting.",
+      inputSchema: {
+        reference,
+        compact: z.boolean().optional().describe("Omit document and image descriptions, public image URLs, request results, destinations and authors. Keep hasResult on requests."),
+      },
       annotations: { readOnlyHint: true },
     },
-    run("brain:read", ({ reference }: { reference: string }) => store.getIndex(auth.userId, reference)),
+    run("brain:read", ({ reference, compact }: { reference: string; compact?: boolean }) =>
+      compact ? store.getCompactIndex(auth.userId, reference) : store.getIndex(auth.userId, reference),
+    ),
   );
 
   server.registerTool(

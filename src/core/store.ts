@@ -242,6 +242,12 @@ type CompactRequestRow = Pick<RequestRow, "id" | "to_name" | "title" | "status" 
 const REQUEST_META_COLUMNS = `r.id, r.to_name, r.title, r.deliver_to, r.status, r.revision,
   r.created_at, r.created_by, r.updated_at, r.updated_by`;
 const REQUEST_SUMMARY_COLUMNS = REQUEST_META_COLUMNS + ", r.result";
+const COMPACT_REQUEST_COLUMNS = "r.id, r.to_name, r.title, r.status, r.revision, r.updated_at, r.result IS NOT NULL AS has_result";
+const INDEX_REQUESTS = "FROM requests r WHERE r.brain_id = ? AND r.status IN ('open', 'accepted') ORDER BY r.created_at, r.rowid";
+const INDEX_DOCUMENTS = "FROM documents WHERE brain_id = ? AND deleted = 0 ORDER BY created_at, rowid";
+const INDEX_IMAGES = "FROM images WHERE brain_id = ? AND deleted = 0 ORDER BY created_at, rowid";
+const COMPACT_ITEM_COLUMNS = "id, title, bytes, revision, updated_at";
+type CompactItemRow = Pick<ImageRow, "id" | "title" | "bytes" | "revision" | "updated_at">;
 const INLINE_REQUEST_BYTES = 64 * 1024;
 
 /** A null details field means the Markdown is available on the request page. */
@@ -606,6 +612,22 @@ export class BrainStore {
 
   getIndex(userId: string, reference: string): BrainIndex {
     return this.index(this.loadActiveBrain(userId, reference));
+  }
+
+  /** An inventory with the usual cursor and limits, without reading image tokens or request text. */
+  getCompactIndex(userId: string, reference: string) {
+    const brain = this.loadActiveBrain(userId, reference);
+    const docs = this.sql.all<CompactItemRow>(`SELECT ${COMPACT_ITEM_COLUMNS} ${INDEX_DOCUMENTS}`, brain.id);
+    const images = this.sql.all<CompactItemRow & Pick<ImageRow, "mime_type" | "width" | "height">>(
+      `SELECT ${COMPACT_ITEM_COLUMNS}, mime_type, width, height ${INDEX_IMAGES}`, brain.id,
+    );
+    const requests = this.sql.all<CompactRequestRow>(`SELECT ${COMPACT_REQUEST_COLUMNS} ${INDEX_REQUESTS}`, brain.id);
+    return {
+      ...this.indexHeader(brain, docs, images),
+      documents: docs.map(compactItem),
+      images: images.map(r => ({ ...compactItem(r), mimeType: r.mime_type, width: r.width, height: r.height })),
+      requests: requests.map(compactRequest),
+    };
   }
 
   updateBrain(actor: Actor, reference: string, input: { title?: string; description?: string; expectedCursor?: string }): BrainIndex {
@@ -1322,9 +1344,7 @@ export class BrainStore {
     }
     // Both views page over the same visible rows. The compact view checks
     // whether a result exists without copying its text out of SQLite.
-    const columns = input.compact
-      ? "r.id, r.to_name, r.title, r.status, r.revision, r.updated_at, r.result IS NOT NULL AS has_result"
-      : REQUEST_SUMMARY_COLUMNS;
+    const columns = input.compact ? COMPACT_REQUEST_COLUMNS : REQUEST_SUMMARY_COLUMNS;
     type PageRow = (RequestSummaryRow | CompactRequestRow) & { brain_id: string; feed_seq: number; project_id: string; brain_title: string | null };
     const rows = this.sql.all<PageRow>(
       `SELECT ${columns}, r.brain_id, r.feed_seq, b.project_id, b.title AS brain_title
@@ -1337,10 +1357,7 @@ export class BrainStore {
       requests: rows.slice(0, size).map((r) => {
         const reference = formatReference(r.project_id, r.brain_id);
         if (!("has_result" in r)) return this.requestSummary(r, reference, r.brain_title);
-        return {
-          id: r.id, reference, brainTitle: r.brain_title, to: r.to_name, title: r.title,
-          status: r.status as RequestStatus, revision: r.revision, updatedAt: iso(r.updated_at), hasResult: !!r.has_result,
-        };
+        return { ...compactRequest(r), reference, brainTitle: r.brain_title };
       }),
       hasMore,
       nextCursor: hasMore ? String(rows[size - 1]!.feed_seq) : null,
@@ -2169,8 +2186,7 @@ export class BrainStore {
   private activeRequests(brain: BrainRow): RequestSummary[] {
     return this.sql
       .all<RequestSummaryRow>(
-        `SELECT ${REQUEST_SUMMARY_COLUMNS} FROM requests r
-         WHERE r.brain_id = ? AND r.status IN ('open', 'accepted') ORDER BY r.created_at, r.rowid`,
+        `SELECT ${REQUEST_SUMMARY_COLUMNS} ${INDEX_REQUESTS}`,
         brain.id,
       )
       .map((r) => this.requestSummary(r, formatReference(brain.project_id, brain.id), brain.title));
@@ -2237,7 +2253,7 @@ export class BrainStore {
   }
 
   private liveImages(brainId: string): ImageRow[] {
-    return this.sql.all<ImageRow>(`SELECT * FROM images WHERE brain_id = ? AND deleted = 0 ORDER BY created_at, rowid`, brainId);
+    return this.sql.all<ImageRow>(`SELECT * ${INDEX_IMAGES}`, brainId);
   }
 
   private findImage(brainId: string, id: string): ImageRow | undefined {
@@ -2375,16 +2391,21 @@ export class BrainStore {
 
   private overview(row: BrainRow): Omit<BrainIndex, "requests"> {
     const docs = this.sql.all<DocSummaryRow>(
-      `SELECT id, title, description, revision, bytes, updated_at
-       FROM documents WHERE brain_id = ? AND deleted = 0 ORDER BY created_at, rowid`,
+      `SELECT id, title, description, revision, bytes, updated_at ${INDEX_DOCUMENTS}`,
       row.id,
     );
     const images = this.liveImages(row.id);
     return {
-      ...this.summary(row),
-      cursor: String(row.last_seq),
+      ...this.indexHeader(row, docs, images),
       documents: docs.map(docSummary),
       images: images.map((r) => this.imageSummary(r)),
+    };
+  }
+
+  private indexHeader(row: BrainRow, docs: { bytes: number }[], images: { bytes: number }[]) {
+    return {
+      ...this.summary(row),
+      cursor: String(row.last_seq),
       usage: {
         documents: docs.length,
         bytes: docs.reduce((sum, doc) => sum + doc.bytes, 0),
@@ -2584,6 +2605,17 @@ export interface CloseResult {
 function subjectOf(type: string, id: string | null): { documentId: string | null; imageId: string | null; requestId?: string | null } {
   if (type.startsWith("request.")) return { documentId: null, imageId: null, requestId: id };
   return type.startsWith("image.") ? { documentId: null, imageId: id } : { documentId: id, imageId: null };
+}
+
+function compactItem(r: CompactItemRow) {
+  return { id: r.id, title: r.title, bytes: r.bytes, revision: r.revision, updatedAt: iso(r.updated_at) };
+}
+
+function compactRequest(r: CompactRequestRow) {
+  return {
+    id: r.id, to: r.to_name, title: r.title, status: r.status as RequestStatus,
+    revision: r.revision, updatedAt: iso(r.updated_at), hasResult: !!r.has_result,
+  };
 }
 
 function toImageSummary(r: ImageRow, url: string): ImageSummary {

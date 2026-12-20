@@ -82,6 +82,7 @@ describe("delivery scheduling", () => {
       await a.rpc("events/poll", { name: "brain.changed", arguments: { reference }, cursor: "0" });
       for (const [tool, args] of [
         ["read_index", { reference }],
+        ["read_index", { reference, compact: true }],
         ["read_documents", { reference, document_ids: [document.id] }],
         ["document_outline", { reference, document_id: document.id, revision: 1 }],
         ["get_changes", { reference, cursor: "0" }],

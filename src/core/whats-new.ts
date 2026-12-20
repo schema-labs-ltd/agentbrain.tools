@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "short-task-index",
+    type: "improved",
+    title: "Start with a shorter task index",
+    text: "Ask your agent to check which documents and images changed or which requests are waiting. With compact mode in read_index, it can see titles and revisions without loading public image links, delivery addresses or long results.",
+  },
+  {
+    date: "2026-12-20",
     id: "read-one-section",
     type: "new",
     title: "Ask your agent to read one section",

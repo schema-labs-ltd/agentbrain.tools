@@ -39,6 +39,10 @@ async function checkGuide({ client }: Agent) {
   assert.equal(requests.annotations?.readOnlyHint, true);
   assert(requests.inputSchema.properties?.compact, "Clients need to discover compact request lists.");
   assert(!requests.inputSchema.required?.length);
+  const index = inventory.tools.find(t => t.name === "read_index")!;
+  assert.equal(index.annotations?.readOnlyHint, true);
+  assert.deepEqual(index.inputSchema.required, ["reference"]);
+  assert(index.inputSchema.properties?.compact);
   const documents = inventory.tools.find(t => t.name === "read_documents")!;
   assert.equal(documents.annotations?.readOnlyHint, true);
   assert.deepEqual(documents.inputSchema.required, ["reference", "document_ids"]);
@@ -343,6 +347,15 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     assert.deepEqual(compact, {
       ...page, requests: [{ id, reference, brainTitle, to, title, status, revision, updatedAt, hasResult: false }],
     }, "list_requests must respect compact and preserve paging");
+    const short = await required(b, "read_index", { reference, compact: true });
+    assert.equal(short.cursor, newer.cursor, "read_index must return the same task cursor");
+    assert.equal(short.images[0].id, rotated.image.id);
+    assert.equal(short.images[0].revision, rotated.image.revision);
+    assert(!("url" in short.images[0]), "read_index must omit public image links in compact mode");
+    assert.equal(short.documents[0].id, document_id);
+    assert(!("description" in short.documents[0]));
+    assert.deepEqual(short.requests.map((r: { id: string }) => r.id), [older.request.id, newer.request.id]);
+    assert.deepEqual(short.requests[1], { id, to, title, status, revision, updatedAt, hasResult: false }, "read_index must omit request text");
     const selected = await required(b, "read_requests", { reference, request_ids: [compact.requests[0].id] });
     assert.deepEqual(selected.requests, [newer.request], "read_requests must return the selected request in full");
     assert.equal(selected.requests[0].deliverTo, "Field notebook");
