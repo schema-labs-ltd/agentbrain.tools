@@ -9,6 +9,28 @@ on:
   workflow_call:
 
 jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      base: ${{ steps.select.outputs.base }}
+      upgrade: ${{ steps.select.outputs.upgrade }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - id: select
+        name: Choose checks for the changed paths
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: node --experimental-strip-types scripts/checks.ts | tee -a "$GITHUB_OUTPUT"
+        shell: bash
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -23,10 +45,13 @@ jobs:
       - run: npm run build
 
   docker:
+    needs: changes
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      upgrade: ${{ steps.upgrade.outcome }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,6 +72,27 @@ jobs:
       - run: npm ci
       - name: Check Compose, health, anonymous endpoints, two-client smoke test and persistence
         run: npm run test:docker
+      # Use the candidate image already loaded above. The base checkout stays
+      # out of the candidate build context and gets no persisted credentials.
+      - name: Check out the previous server
+        if: needs.changes.outputs.upgrade == 'true'
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.changes.outputs.base }}
+          path: test/previous-version
+          persist-credentials: false
+      - name: Build the previous image
+        if: needs.changes.outputs.upgrade == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: test/previous-version
+          load: true
+          tags: agentbrain:base
+          cache-from: type=gha,scope=agentbrain-ci
+      - id: upgrade
+        name: Check an upgrade on the previous version's SQLite volume
+        if: needs.changes.outputs.upgrade == 'true'
+        run: npm run test:upgrade
 
   terraform:
     runs-on: ubuntu-latest
@@ -98,3 +144,21 @@ jobs:
           ALLOW_REPLACE: ${{ contains(github.event.pull_request.labels.*.name, 'infra-replace-ok') }}
         shell: bash
         run: node --experimental-strip-types scripts/plan-guard.ts plan.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+  verify:
+    if: always()
+    needs: [changes, test, docker, terraform]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Require every selected check to pass
+        env:
+          CI_RESULTS: ${{ toJSON(needs) }}
+        run: node --experimental-strip-types scripts/checks.ts verify

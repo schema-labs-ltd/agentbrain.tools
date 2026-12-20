@@ -9,6 +9,14 @@ export type Fetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Re
 export type Target = { base: string; fetch: Fetch };
 export type Owner = { email: string; password: string };
 
+/** Synthetic PNG header with distinct bytes on either side of the 1 MiB chunk boundary. */
+export function testPicture(): Uint8Array<ArrayBuffer> {
+  const picture = new Uint8Array(1_500_000);
+  picture.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 1, 0, 0, 0, 0, 200]);
+  for (let i = 24; i < picture.length; i++) picture[i] = (i * 31 + (i >>> 20)) & 0xff;
+  return picture;
+}
+
 /** Bound each live request, including cleanup. Never follow a sign-in redirect with credentials. */
 export function liveTarget(base: string): Target {
   return {

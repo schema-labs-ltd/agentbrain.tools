@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import { selectChecks, verify } from "../scripts/checks.js";
+
+describe("CI selection", () => {
+  it.each([
+    "src/core/schema.ts", "src/core/websession.ts", "src/core/oauth.ts", "src/core/store.ts", "src/core/events.ts",
+    "src/node/main.ts", "src/node/sqlite.ts", "Dockerfile", ".dockerignore", "compose.yaml", ".env.example",
+    "scripts/upgrade.ts", "scripts/compose.ts", "scripts/test-client.ts", "test/upgrade.test.ts",
+    "package.json", "package-lock.json", "tsconfig.build.json", ".github/workflows/ci.yml", "scripts/checks.ts",
+  ])("checks the previous version for %s", (path) => {
+    expect(selectChecks(["docs/self-hosting.md", path]).upgrade).toBe(true);
+  });
+
+  it("skips an unrelated upgrade for docs, client and hosting changes", () => {
+    expect(selectChecks(["docs/events.md", "src/channel/main.ts", "infra/README.md"]).upgrade).toBe(false);
+  });
+});
+
+describe("overall CI result", () => {
+  const needs = {
+    changes: { result: "success", outputs: { upgrade: "true" } },
+    docker: { result: "success", outputs: { upgrade: "success" } },
+    test: { result: "success" },
+    terraform: { result: "success" },
+  };
+
+  it("accepts a complete run or an intentional skip", () => {
+    expect(() => verify(needs)).not.toThrow();
+    expect(() => verify({
+      ...needs, changes: { result: "success", outputs: { upgrade: "false" } },
+      docker: { result: "success", outputs: { upgrade: "skipped" } },
+    })).not.toThrow();
+  });
+
+  it.each(["skipped", "failure", "cancelled"])("rejects a %s required check", (result) => {
+    expect(() => verify({ ...needs, docker: { result } })).toThrow("docker");
+    expect(() => verify({ ...needs, terraform: { result } })).toThrow("terraform");
+    expect(() => verify({ ...needs, docker: { result: "success", outputs: { upgrade: result } } })).toThrow("upgrade");
+  });
+
+  it("fails closed on missing jobs, selectors or step results", () => {
+    expect(() => verify({})).toThrow("changes");
+    expect(() => verify({ ...needs, changes: { result: "success" } })).toThrow("upgrade");
+    expect(() => verify({ ...needs, docker: { result: "success" } })).toThrow("upgrade");
+  });
+});
