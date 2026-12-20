@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
+import { runDockerCheck } from "./ci-reports.js";
 import { docker, owner, project, target } from "./compose.js";
 import { checkMcpLimits } from "./mcp-limits.js";
 import { checkMcpScenarios } from "./mcp-scenarios.js";
@@ -86,8 +87,8 @@ async function checkPersistence(first: string) {
   });
 }
 
-checkConfig();
-try {
+await runDockerCheck("docker", compose, async () => {
+  checkConfig();
   const id = start(image);
   assert.equal(docker(["exec", id, "id", "-un"]), "node");
   docker(["exec", id, "sh", "-ec", "test -s /data/agentbrain.db && test -w /data/agentbrain.db"]);
@@ -103,9 +104,4 @@ try {
   await checkOAuthScenarios(target, owner);
   console.log("OAuth consent, PKCE, scopes, resource binding, refresh rotation and revocation passed.");
   await checkPersistence(id);
-} catch (error) {
-  console.error(compose(["logs", "--no-color", "--tail", "100"]));
-  throw error;
-} finally {
-  compose(["down", "--volumes", "--timeout", "10"]);
-}
+});

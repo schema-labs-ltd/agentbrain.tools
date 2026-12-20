@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { pathToFileURL } from "node:url";
 import { newOpaqueId } from "../src/core/ids.js";
+import { runDockerCheck } from "./ci-reports.js";
 import { owner, project, target } from "./compose.js";
 import { connect, temporarySignIn, testPicture, withCleanup, type Owner, type Target } from "./test-client.js";
 
@@ -101,16 +102,11 @@ export async function checkUpgrade(server: Target, credentials: Owner, replaceSe
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { compose, start } = project();
-  try {
+  await runDockerCheck("upgrade", compose, async () => {
     const first = start(process.argv[2] ?? "agentbrain:base");
     await checkUpgrade(target, owner, () => {
       assert.notEqual(start(process.argv[3] ?? "agentbrain:ci", true), first);
     });
     console.log("Upgrade passed: OAuth, API key, browser session, revisions, images, changes and export.");
-  } catch (error) {
-    console.error(compose(["logs", "--no-color", "--tail", "100"]));
-    throw error;
-  } finally {
-    compose(["down", "--volumes", "--timeout", "10"]);
-  }
+  });
 }

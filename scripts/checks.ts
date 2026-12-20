@@ -8,7 +8,9 @@ export function selectChecks(paths: string[]) {
     p.startsWith(".github/workflows/"),
   );
   const server = paths.some((p) => p.startsWith("src/core/") || p.startsWith("src/node/"));
-  const docker = paths.some((p) => ["Dockerfile", ".dockerignore", ".env.example", "compose.yaml", "scripts/compose.ts"].includes(p));
+  const docker = paths.some((p) =>
+    ["Dockerfile", ".dockerignore", ".env.example", "compose.yaml", "scripts/compose.ts", "scripts/ci-reports.ts", "test/ci-reports.test.ts"].includes(p),
+  );
   const client = paths.includes("scripts/test-client.ts");
   return {
     docs: all || paths.some((p) =>

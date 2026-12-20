@@ -98,6 +98,16 @@ The Docker check and `npm test` share MCP scenarios for the tool list, packaged 
 
 Both targets also check OAuth registration, consent and denial, the five-attempt limit on one consent form, single-use codes, PKCE, read-only access and the token's intended resource. The checks rotate a refresh token and verify that reusing the old one ends that grant while an independent grant still works. They then revoke the independent grant and check that the next MCP request is refused. No third-party identity provider or live credential is involved.
 
+### Test reports
+
+GitHub Actions keeps three test artifacts for seven days. Download them from the workflow run.
+
+- `unit-tests` contains the Vitest JUnit report. It omits captured console output.
+- `docker-checks` contains one JUnit case per Docker command that ran. If a check fails, the command collects up to 100 recent server log entries before removing its temporary volume. It keeps known event names, levels, times, request methods, fixed routes, status codes and durations. It drops arbitrary paths, query strings, addresses, headers, error text and unstructured output. Read the job console for the failing assertion.
+- `website-browser` contains screenshots and the Playwright JUnit report when browser checks run.
+
+To generate reports locally, run `CI=true npm test` or prefix a Docker check with `CI=true`, for example `CI=true npm run test:docker`. Look under `test-results/vitest.xml` and `test-results/docker/`. These commands only use test fixtures. Do not include real credentials or production content in tests, assertion messages or screenshots.
+
 ### Testing an upgrade
 
 Build the previous revision as `agentbrain:base` and the proposed revision as `agentbrain:ci`. Run `npm run test:upgrade` from the proposed checkout with port 8787 free. To use other local image tags, run `npm run test:upgrade -- my-old-image my-new-image`.

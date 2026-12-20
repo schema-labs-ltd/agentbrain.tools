@@ -45,6 +45,8 @@ CI runs these checks on every PR:
 - **terraform:** `fmt` and `validate`, then plans production and refuses deletes or replacements.
 - **verify:** always runs and checks every required job and selected step. Keep the path rules and tests in `scripts/checks.ts` and `test/checks.test.ts` in step with the workflow.
 
+Actions keeps [test reports](docs/self-hosting.md#test-reports) for seven days. Use synthetic data in checks and only keep filtered diagnostics from the disposable containers.
+
 ## A merge is a production deploy
 
 Every push to `main` runs the Deploy workflow. It runs CI, then `terraform apply`, then deploys the new image to https://agentbrain.tools. So:
