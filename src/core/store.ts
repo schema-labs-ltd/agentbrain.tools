@@ -129,6 +129,36 @@ export interface Edit {
   replace: string;
 }
 
+export interface DocumentPatch {
+  id: string;
+  baseRevision: number;
+  edits: Edit[];
+  summary?: string;
+}
+
+export const MAX_PATCH_DOCUMENTS = 10;
+export const MAX_PATCH_EDITS = 50;
+
+function applyEdits(body: string, edits: Edit[]): string {
+  if (!edits.length) throw new BrainError("invalid_request", "At least one edit is required.");
+  edits.forEach((edit, i) => {
+    if (!edit.find) throw new BrainError("invalid_request", `Edit ${i + 1} has an empty "find" string.`);
+    const first = body.indexOf(edit.find);
+    if (first === -1) {
+      throw new BrainError("invalid_request", `Edit ${i + 1}: the "find" text does not occur in the document.`, { edit: i + 1 });
+    }
+    if (body.indexOf(edit.find, first + 1) !== -1) {
+      throw new BrainError(
+        "invalid_request",
+        `Edit ${i + 1}: the "find" text occurs more than once. Include more surrounding text so it is unique.`,
+        { edit: i + 1 },
+      );
+    }
+    body = body.slice(0, first) + edit.replace + body.slice(first + edit.find.length);
+  });
+  return body;
+}
+
 const SOFT_LIMIT_RATIO = 0.8;
 const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
 const encoder = new TextEncoder();
@@ -612,32 +642,36 @@ export class BrainStore {
     });
   }
 
-  patchDocument(
-    actor: Actor,
-    reference: string,
-    input: { id: string; baseRevision: number; edits: Edit[]; summary?: string },
-  ): WriteResult {
+  patchDocument(actor: Actor, reference: string, input: DocumentPatch): WriteResult {
     return this.sql.transaction(() => {
       const brain = this.loadActiveBrain(actor.userId, reference);
       const doc = this.checkRevision(brain.id, input.id, input.baseRevision);
-      if (input.edits.length === 0) throw new BrainError("invalid_request", "At least one edit is required.");
-      let body = doc.body;
-      input.edits.forEach((edit, i) => {
-        if (!edit.find) throw new BrainError("invalid_request", `Edit ${i + 1} has an empty "find" string.`);
-        const first = body.indexOf(edit.find);
-        if (first === -1) {
-          throw new BrainError("invalid_request", `Edit ${i + 1}: the "find" text does not occur in the document.`, { edit: i + 1 });
+      return this.writeBody(brain, doc, applyEdits(doc.body, input.edits), input.summary, actor);
+    });
+  }
+
+  /** Check every reviewed revision and compute all edits before the first write.
+   * One task transaction also covers history, events and the returned cursor. */
+  patchDocuments(actor: Actor, reference: string, patches: DocumentPatch[]) {
+    return this.sql.transaction(() => {
+      const brain = this.loadActiveBrain(actor.userId, reference);
+      if (patches.length < 2 || patches.length > MAX_PATCH_DOCUMENTS || new Set(patches.map(p => p.id)).size !== patches.length) {
+        throw new BrainError("invalid_request", `Patch 2 to ${MAX_PATCH_DOCUMENTS} distinct documents in this task. Use patch_document for one.`);
+      }
+      if (patches.reduce((n, p) => n + p.edits.length, 0) > MAX_PATCH_EDITS) {
+        throw new BrainError("invalid_request", `Supply at most ${MAX_PATCH_EDITS} edits across all documents.`);
+      }
+      const changes = patches.map(({ id, baseRevision, edits, summary }, index) => {
+        try {
+          const doc = this.checkRevision(brain.id, id, baseRevision, "batch");
+          return { doc, body: applyEdits(doc.body, edits), summary };
+        } catch (e) {
+          if (!(e instanceof BrainError)) throw e;
+          throw new BrainError(e.code, `Patch ${index + 1} failed. No documents were changed. ${e.message}`,
+            { ...e.details, documentId: id, patch: index + 1 });
         }
-        if (body.indexOf(edit.find, first + 1) !== -1) {
-          throw new BrainError(
-            "invalid_request",
-            `Edit ${i + 1}: the "find" text occurs more than once. Include more surrounding text so it is unique.`,
-            { edit: i + 1 },
-          );
-        }
-        body = body.slice(0, first) + edit.replace + body.slice(first + edit.find.length);
       });
-      return this.writeBody(brain, doc, body, input.summary, actor);
+      return this.writeBodies(brain, changes, actor);
     });
   }
 
@@ -1704,15 +1738,18 @@ export class BrainStore {
     return one<DocRow>(this.sql, `SELECT * FROM documents WHERE brain_id = ? AND id = ? AND deleted = 0`, brainId, id);
   }
 
-  private checkRevision(brainId: string, id: string, baseRevision: number, action: "edit" | "restore" = "edit"): DocRow {
+  private checkRevision(brainId: string, id: string, baseRevision: number, action: "edit" | "restore" | "batch" = "edit"): DocRow {
     const doc = this.findDoc(brainId, id);
     if (!doc) throw new BrainError("not_found", `Document ${id} does not exist in this brain (it may have been deleted).`);
     if (doc.revision !== baseRevision) {
+      const advice = {
+        restore: "Stop and review the latest changes with the user. Do not retry the restore automatically.",
+        batch: "Review all affected documents again and preserve intervening changes before resubmitting the full set.",
+        edit: `Read the current version below, reapply your change to it and retry with baseRevision ${doc.revision}.`,
+      };
       throw new BrainError(
         "conflict",
-        `Document ${id} has changed since revision ${baseRevision}. ` + (action === "restore"
-          ? "Stop and review the latest changes with the user. Do not retry the restore automatically."
-          : `Read the current version below, reapply your change to it and retry with baseRevision ${doc.revision}.`),
+        `Document ${id} has changed since revision ${baseRevision}. ` + advice[action],
         {
           current: {
             ...docSummary(doc),
@@ -1729,33 +1766,50 @@ export class BrainStore {
     brain: BrainRow, doc: DocRow, body: string, summary: string | undefined, actor: Actor,
     restored?: { title: string; description: string },
   ): WriteResult {
-    const { title, description } = restored ?? doc;
-    const bytes = byteLength(body);
+    const { documents, cursor, warnings } = this.writeBodies(brain, [{ doc, body, summary, restored }], actor);
+    return { document: documents[0]!, cursor, warnings };
+  }
+
+  private writeBodies(
+    brain: BrainRow,
+    changes: { doc: DocRow; body: string; summary?: string; restored?: { title: string; description: string } }[],
+    actor: Actor,
+  ) {
+    // Moving a passage between documents should work at the task limit
+    // in either order. Check the final size and the largest resulting document.
     const usage = this.usage(brain.id);
-    this.checkLimits(usage, { addDocuments: 0, deltaBytes: bytes - doc.bytes, documentBytes: bytes });
-    const revision = doc.revision + 1;
-    this.sql.run(
-      `UPDATE documents SET title = ?, description = ?, body = ?, bytes = ?, revision = ?, updated_at = ?, updated_by = ?
-       WHERE brain_id = ? AND id = ?`,
-      title,
-      description,
-      body,
-      bytes,
-      revision,
-      this.now(),
-      actorString(actor),
-      brain.id,
-      doc.id,
-    );
-    this.recordRevision(brain.id, doc.id, revision, restored ? "restored" : "updated", title, description, body, summary, actor);
-    return this.finishWrite(brain, doc.id, "document.updated", actor);
+    const sizes = changes.map(change => byteLength(change.body));
+    const deltaBytes = changes.reduce((n, change, i) => n + sizes[i]! - change.doc.bytes, 0);
+    const documentBytes = Math.max(...sizes);
+    const largest = sizes.indexOf(documentBytes);
+    this.checkLimits(usage, { addDocuments: 0, deltaBytes, documentBytes },
+      changes.length > 1 ? { documentId: changes[largest]!.doc.id, patch: largest + 1 } : undefined);
+
+    let cursor = brain.last_seq;
+    const documents = changes.map(({ doc, body, summary, restored }, i) => {
+      const { title, description } = restored ?? doc;
+      const bytes = sizes[i]!;
+      const revision = doc.revision + 1;
+      const now = this.now();
+      this.sql.run(
+        `UPDATE documents SET title = ?, description = ?, body = ?, bytes = ?, revision = ?, updated_at = ?, updated_by = ?
+         WHERE brain_id = ? AND id = ?`,
+        title, description, body, bytes, revision, now, actorString(actor), brain.id, doc.id,
+      );
+      this.recordRevision(brain.id, doc.id, revision, restored ? "restored" : "updated", title, description, body, summary, actor);
+      cursor = this.appendEvent(brain.id, "document.updated", doc.id, revision, actor);
+      return docSummary({ id: doc.id, title, description, revision, bytes, updated_at: now });
+    });
+    this.touch(brain.id);
+    const warnings = this.softWarnings({ documents: usage.documents, bytes: usage.bytes + deltaBytes }, documents);
+    return { documents, cursor: String(cursor), warnings };
   }
 
   private finishWrite(brain: BrainRow, docId: string, type: string, actor: Actor): WriteResult {
     const doc = this.findDoc(brain.id, docId)!;
     const seq = this.appendEvent(brain.id, type, docId, doc.revision, actor);
     this.touch(brain.id);
-    return { document: docSummary(doc), cursor: String(seq), warnings: this.softWarnings(brain.id, doc) };
+    return { document: docSummary(doc), cursor: String(seq), warnings: this.softWarnings(this.usage(brain.id), [doc]) };
   }
 
   private usage(brainId: string): { documents: number; bytes: number } {
@@ -1770,6 +1824,7 @@ export class BrainStore {
   private checkLimits(
     usage: { documents: number; bytes: number },
     change: { addDocuments: number; deltaBytes: number; documentBytes: number },
+    target?: { documentId: string; patch: number },
   ): void {
     const { limits } = this;
     if (change.documentBytes > limits.documentBytes) {
@@ -1777,6 +1832,7 @@ export class BrainStore {
         limit: "documentBytes",
         maximum: limits.documentBytes,
         attempted: change.documentBytes,
+        ...target,
       });
     }
     if (usage.documents + change.addDocuments > limits.brainDocuments) {
@@ -1796,12 +1852,14 @@ export class BrainStore {
     }
   }
 
-  private softWarnings(brainId: string, doc: DocRow): string[] {
+  private softWarnings(usage: { documents: number; bytes: number }, docs: { id: string; bytes: number }[]): string[] {
     const { limits } = this;
-    const usage = this.usage(brainId);
     const warnings: string[] = [];
-    if (doc.bytes >= limits.documentBytes * SOFT_LIMIT_RATIO) {
-      warnings.push(`Document is ${doc.bytes} of ${limits.documentBytes} bytes. Consolidate repeated material before it reaches the limit.`);
+    for (const doc of docs) {
+      if (doc.bytes >= limits.documentBytes * SOFT_LIMIT_RATIO) {
+        const label = docs.length === 1 ? "Document" : "Document " + doc.id;
+        warnings.push(`${label} is ${doc.bytes} of ${limits.documentBytes} bytes. Consolidate repeated material before it reaches the limit.`);
+      }
     }
     if (usage.documents >= limits.brainDocuments * SOFT_LIMIT_RATIO) {
       warnings.push(`Brain has ${usage.documents} of ${limits.brainDocuments} documents. Merge related documents where the subject allows.`);

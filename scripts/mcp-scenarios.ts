@@ -7,7 +7,7 @@ type Agent = Awaited<ReturnType<typeof connect>>;
 
 const tools = [
   "read_guide", "open_project", "list_projects", "list_brains", "search_brains", "create_brain", "read_index", "update_brain",
-  "read_documents", "create_document", "replace_document", "patch_document", "rename_document", "delete_document",
+  "read_documents", "create_document", "replace_document", "patch_document", "patch_documents", "rename_document", "delete_document",
   "document_history", "compare_document", "restore_document", "get_changes", "upload_image", "create_image_upload", "read_image", "update_image", "delete_image",
   "create_request", "list_requests", "read_requests", "update_request", "close_brain",
 ];
@@ -35,6 +35,10 @@ async function checkGuide({ client }: Agent) {
   assert.equal(compare.annotations?.readOnlyHint, true);
   assert.deepEqual(compare.inputSchema.required, ["reference", "document_id", "from_revision", "to_revision"]);
   assert(compare.inputSchema.properties?.offset);
+  const batch = inventory.tools.find(t => t.name === "patch_documents")!;
+  assert.deepEqual(batch.inputSchema.required, ["reference", "patches"]);
+  assert(batch.inputSchema.properties?.idempotency_key);
+  assert(!batch.annotations?.readOnlyHint);
   const restore = inventory.tools.find((t) => t.name === "restore_document")!;
   assert.equal(restore.annotations?.destructiveHint, true);
   assert.deepEqual(restore.inputSchema.required, ["reference", "document_id", "source_revision", "base_revision"]);
@@ -62,6 +66,31 @@ async function required(agent: Agent, name: string, args: Record<string, unknown
   const result = await agent.call(name, args);
   assert(!result.isError, `${name} failed: ${result.body.error?.code}`);
   return result.body;
+}
+
+async function checkRelatedEdits(a: Agent, b: Agent, reference: string) {
+  const ids: string[] = [];
+  for (const title of ["Decisions", "Handover"]) {
+    const result = await required(a, "create_document", { reference, title, markdown: "Friday" });
+    ids.push(result.document.id);
+  }
+  const patches = ids.map(document_id => ({ document_id, base_revision: 1, edits: [{ find: "Friday", replace: "Monday" }] }));
+  const args = { reference, patches, idempotency_key: crypto.randomUUID() };
+  const changed = await required(b, "replace_document", { reference, document_id: ids[1], base_revision: 1, markdown: "Friday afternoon" });
+  const stale = await a.call("patch_documents", args);
+  assert.equal(stale.body.error?.code, "conflict");
+  assert.equal(stale.body.error?.documentId, ids[1], "patch_documents must identify the stale document");
+  assert.equal((await required(b, "read_index", { reference })).cursor, changed.cursor);
+  patches[1]!.base_revision = changed.document.revision;
+  const saved = await required(a, "patch_documents", args);
+  assert.deepEqual(await required(a, "patch_documents", args), { ...saved, replayed: true });
+  const current = await required(b, "read_documents", { reference, document_ids: ids });
+  assert.deepEqual(current.documents.map((d: { markdown: string }) => d.markdown), ["Monday", "Monday afternoon"]);
+  assert.equal((await required(b, "read_index", { reference })).cursor, saved.cursor);
+  assert.equal(saved.documents.length, 2);
+  for (const doc of saved.documents) {
+    await required(a, "delete_document", { reference, document_id: doc.id, base_revision: doc.revision });
+  }
 }
 
 async function raceEdits(a: Agent, b: Agent, reference: string, document_id: string, cursor: string) {
@@ -213,6 +242,7 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     assert.equal(read.documents[0].markdown, input.markdown);
     assert.equal((await required(a, "document_history", { ...doc, revision: 3 })).markdown, merged);
     await required(a, "restore_document", { ...doc, source_revision: 3, base_revision: 4 });
+    await checkRelatedEdits(a, b, reference);
 
     const photo = await required(a, "upload_image", {
       reference, title: "Scale", description: "Reference drawing",
