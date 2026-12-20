@@ -174,6 +174,8 @@ With Clerk configured, the sign-in page shows Clerk's sign-in and anyone invited
 
 Opening a project or brain that belongs to another account shows a "Belongs to another account" page (HTTP 403).
 
+Your browser can keep a private copy of a document page. When it checks for changes, the server checks your sign-in and access to that version before allowing reuse. A change to the document, its history or the task title refreshes the page. The server can skip Markdown rendering when the copy is current. Restarting the server makes the next check load the page again.
+
 - A successful sign-in sets an `HttpOnly`, `SameSite=Lax` session cookie that lasts seven days. On HTTPS deployments it is a `Secure`, `__Host-` cookie. The server stores only a SHA-256 hash of the cookie value.
 - Sign-in and sign-out reject posts from other sites (the `Origin` header must match `PUBLIC_URL`).
 - After 10 failed attempts from one address in 15 minutes, further attempts from that address are refused until the window passes. The address comes from the `X-Real-IP` header, which the reverse proxy in front of the server must set (the AWS deployment's Caddy does).

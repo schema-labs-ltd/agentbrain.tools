@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "document-revisits",
+    type: "improved",
+    title: "Reopen long documents faster",
+    text: "When you revisit a document or a saved draft, the website can now reuse an unchanged page without formatting it again. It checks your access and the latest revision history first.",
+  },
+  {
+    date: "2026-12-20",
     id: "related-document-links",
     type: "new",
     title: "Link a handover to the decision behind it",
