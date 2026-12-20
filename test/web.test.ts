@@ -5,7 +5,7 @@ import { checkArchiveSize } from "../src/core/store.js";
 import { documentReference, renderDocument, renderMarkdown, safeHref } from "../src/core/markdown.js";
 import * as markdownRenderer from "../src/core/markdown.js";
 import { createInstance } from "../src/core/instance.js";
-import { hashPassword } from "../src/core/crypto.js";
+import { hashPassword, sha256Hex } from "../src/core/crypto.js";
 import { CLERK_SIGNIN_URL } from "../src/core/clerkui.js";
 import { setLogSink, type LogEntry } from "../src/core/log.js";
 import { etagMatches } from "../src/core/web.js";
@@ -252,6 +252,97 @@ describe("website", () => {
     expect(old).toContain('href="#elsewhere">Missing</a>');
     expect(old).toContain('href="https://example.test/#résumé"');
     expect(await (await t.fetch(url, { headers })).text()).not.toContain('aria-label="Document sections"');
+  });
+
+  it("saves the original image after a rename and public link replacement without changing the task", async () => {
+    const t = testInstance();
+    const { actor, brain: { reference }, userId } = await seed(t);
+    const cookie = await session(t);
+    const data = testPicture();
+    const { image } = t.store.createImage(actor, reference, { title: "Map", data });
+    if (!("url" in image)) throw new Error("Missing link");
+    const { id } = image;
+    const path = pathOf(reference) + "/images/" + id;
+    const view = await t.fetch(BASE + path, { headers: { cookie } });
+    const html = await view.text();
+    expect(html).toContain(`method="post" action="${path}/download"`);
+    expect(html).toContain("Download original");
+    t.store.updateImage(actor, reference, { id, baseRevision: 1, title: 'Café "west" / Plan.PNG' });
+    t.store.rotateImageUrl(actor, reference, { id, baseRevision: 2 });
+    expect((await t.fetch(image.url)).status).toBe(404);
+    const before = t.store.getIndex(userId, reference);
+    const res = await t.fetch(BASE + path + "/download", { method: "POST", headers: { cookie, origin: BASE } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("image/png");
+    expect(res.headers.get("content-disposition")).toBe('attachment; filename="Cafe-west-Plan.png"');
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(res.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+    expect(res.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+    expect(res.headers.has("etag")).toBe(false);
+    expect(Buffer.from(data).equals(Buffer.from(await res.arrayBuffer()))).toBe(true);
+    expect(t.store.getIndex(userId, reference)).toEqual(before);
+    expect(t.sql.all("SELECT kind FROM image_links")).toEqual([]);
+  });
+
+  it("keeps image extensions on inline and attachment responses for every supported format", async () => {
+    const t = testInstance();
+    const { actor, brain: { reference } } = await seed(t);
+    const cookie = await session(t);
+    for (const [title, data, type, filename] of [
+      ["a".repeat(180), testPicture().slice(0, 80), "image/png", "a".repeat(76) + ".png"],
+      ["../Photo.JPEG", Uint8Array.of(255, 216, 255, 217), "image/jpeg", "Photo.jpg"],
+      ["東京 🌌", Buffer.from("GIF89a"), "image/gif", "image.gif"],
+      ["CON.png", testPicture().slice(0, 80), "image/png", "image-CON.png"],
+      ["Map.txt.png", Buffer.from("RIFFabcdWEBP"), "image/webp", "Map-txt.webp"],
+    ] as const) {
+      const { image } = t.store.createImage(actor, reference, { title, data });
+      if (!("url" in image)) throw new Error("Missing link");
+      const page = BASE + pathOf(reference) + "/images/" + image.id;
+      const token = "fixture-" + image.id;
+      t.store.createDownloadLink(actor, reference, image.id, await sha256Hex(token));
+      for (const url of [page + "/raw", image.url, BASE + "/images/download/" + token, page + "/download"]) {
+        const save = url.endsWith("/download");
+        const response = await t.fetch(url, { method: save ? "POST" : "GET", headers: { origin: BASE, cookie } });
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-type")).toBe(type);
+        expect(response.headers.get("content-disposition")).toBe(`${save ? "attachment" : "inline"}; filename="${filename}"`);
+        expect(response.headers.get("cache-control")).toBe(url === image.url ? "public, max-age=3600" : "private, no-store");
+        expect(Buffer.from(await response.arrayBuffer())).toEqual(Buffer.from(data));
+      }
+    }
+  });
+
+  it("requires a signed-in owner and a deliberate same-origin image download from an open task", async () => {
+    const t = testInstance();
+    const { actor, brain: { reference } } = await seed(t);
+    const cookie = await session(t);
+    const data = testPicture().slice(0, 80);
+    const { id } = t.store.createImage(actor, reference, { title: "Private map", data }).image;
+    const path = (ref: string) => pathOf(ref) + "/images/" + id;
+    const url = BASE + path(reference) + "/download";
+    const save = (headers: Record<string, string>, target = url) => t.fetch(target, { method: "POST", headers, redirect: "manual" });
+    const out = await save({ origin: BASE });
+    expect(out.status).toBe(303);
+    expect(out.headers.get("location")).toBe("/login?next=" + encodeURIComponent(path(reference)));
+    const expired = await save({ origin: BASE }, url + "?revision=4");
+    expect(expired.headers.get("location")).toBe(out.headers.get("location"));
+    const ok = { cookie, origin: BASE };
+    const other = { ...actor, userId: t.store.upsertUser("other@example.test", "unused") };
+    const foreign = t.store.createBrain(other, { project: "Other" });
+    const blocked = async (res: Response, status: number) => {
+      expect(res.status).toBe(status);
+      expect(res.headers.has("content-disposition")).toBe(false);
+      expect(await res.text()).not.toContain("Private map");
+    };
+    await blocked(await t.fetch(url, { headers: ok }), 404);
+    await blocked(await save({ cookie }), 403);
+    await blocked(await save({ cookie, origin: "https://elsewhere.example" }), 403);
+    await blocked(await save(ok, BASE + path(foreign.reference) + "/download"), 403);
+    t.store.deleteImage(actor, reference, { id, baseRevision: 1 });
+    await blocked(await save(ok), 404);
+    t.store.closeBrain(actor, reference, false);
+    await blocked(await save(ok), 410);
   });
 
   it("treats a stale private image link as gone after closure without logging a server error", async () => {

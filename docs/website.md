@@ -33,6 +33,10 @@ On **API keys**, set **Key lifetime** to end temporary access after an hour, a d
 
 ## Using images
 
+To save one picture, open it in the task gallery and choose **Download original**. The button uses your website sign-in and saves the uploaded bytes directly, without opening the public address or creating a transfer link. If your session expires, sign in again and choose the button once more.
+
+The suggested filename uses a shortened form of the current title or `image` if the title has no usable filename characters. The extension comes from the image type, even for very long titles. A rename can change the suggested name. Replacing a public address leaves the picture intact. Deleting the picture or closing the task ends downloads from Agent Brain. Copies you have already saved remain on your device.
+
 Pictures embedded in the website use a private image address that requires sign-in. If you open that address after the task closes, you’ll see **Task closed** (HTTP 410). A picture deleted from an active task returns 404.
 
 Open a picture in the task gallery. Select the text in **Markdown for a document on this task** and copy it. With a keyboard, focus the field and use Select All, then Copy. Ask an agent to include the example in a document on the same task. The picture in the document links back to its image page.

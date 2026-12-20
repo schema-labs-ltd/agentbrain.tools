@@ -7,7 +7,7 @@ import { taskArchive } from "./archive.js";
 import { clerkCsp, clerkPage } from "./clerkui.js";
 import { SPECULATION_RULES_URL } from "./assets.js";
 import { sha256Hex, verifyPassword } from "./crypto.js";
-import { extensionFor, imageHeaders } from "./images.js";
+import { imageFilename, imageHeaders } from "./images.js";
 import { BrainError } from "./errors.js";
 import { newOpaqueId, parseReference } from "./ids.js";
 import { renderDocument, taskMarkdown } from "./markdown.js";
@@ -179,7 +179,7 @@ export function registerWebsite(
       // Resume at the page the user was reading. A download always takes a fresh button press.
       if (c.req.method === "POST" && url.pathname.endsWith("/archive")) next = url.pathname.slice(0, -"/archive".length);
       if (c.req.method === "POST" && url.pathname.endsWith("/download")) {
-        const revision = positiveInteger(url.searchParams.getAll("revision"));
+        const revision = url.pathname.includes("/documents/") && positiveInteger(url.searchParams.getAll("revision"));
         next = url.pathname.slice(0, -"/download".length) + (revision ? "?revision=" + revision : "");
       }
       return redirect(`/login?next=${encodeURIComponent(next)}`);
@@ -519,12 +519,22 @@ export function registerWebsite(
     }),
   );
 
+  app.post(
+    "/brains/:project/:brain/images/:image/download",
+    signedIn((c, user) => {
+      if (!sameOrigin(c, true)) return html(messagePage("Download blocked", "Start the download from the image page.", user), 403);
+      // Image bytes are immutable, even if the title or public address changes.
+      const { image, data } = store.imageForWebsite(user.userId, referenceOf(c), c.req.param("image")!.toLowerCase());
+      return download(data, image.mimeType, imageFilename(image.mimeType, image.title));
+    }),
+  );
+
   // The image bytes, for <img> tags on these pages. Signed-out requests get a redirect, never the bytes.
   app.get(
     "/brains/:project/:brain/images/:image/raw",
     signedIn((c, user) => {
       const { image, data } = store.imageForWebsite(user.userId, referenceOf(c), c.req.param("image")!.toLowerCase());
-      return new Response(data as Uint8Array<ArrayBuffer>, { headers: imageHeaders(image.mimeType, `${image.title}.${extensionFor(image.mimeType)}`) });
+      return new Response(data as Uint8Array<ArrayBuffer>, { headers: imageHeaders(image.mimeType, image.title) });
     }),
   );
 

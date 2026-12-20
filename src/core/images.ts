@@ -94,14 +94,25 @@ export function extensionFor(mimeType: string): string {
   return { "image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/webp": "webp" }[mimeType] ?? "bin";
 }
 
+/** Leave room for the detected extension even when a title fills the filename. */
+export function imageFilename(mimeType: string, title: string): string {
+  const suffix = "." + extensionFor(mimeType);
+  const stem = title.normalize("NFKD").replace(/\p{M}/gu, "")
+    .replace(/\.(?:png|jpe?g|gif|webp)$/i, "")
+    .replace(/[^a-z0-9_]+/gi, "-").replace(/^-/, "")
+    .slice(0, 80 - suffix.length).replace(/-$/, "");
+  const reserved = /^(?:con|prn|aux|nul|com\d|lpt\d)$/i.test(stem);
+  return (reserved ? "image-" + stem : stem || "image") + suffix;
+}
+
 /** Headers for image bytes served to agents and browsers. The image is shown inline but never interpreted as a page. */
-export function imageHeaders(mimeType: string, name: string): Record<string, string> {
+export function imageHeaders(mimeType: string, title: string): Record<string, string> {
   return {
     "content-type": mimeType,
     "cache-control": "private, no-store",
     "x-content-type-options": "nosniff",
     "content-security-policy": "default-src 'none'; sandbox",
-    "content-disposition": `inline; filename="${name.replace(/[^A-Za-z0-9._-]+/g, "-").slice(0, 80) || "image"}"`,
+    "content-disposition": `inline; filename="${imageFilename(mimeType, title)}"`,
     "cross-origin-resource-policy": "same-origin",
   };
 }

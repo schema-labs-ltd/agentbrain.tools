@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "save-original-image",
+    type: "new",
+    title: "Save one original picture",
+    text: "Open a picture in the task gallery and choose Download original to save it without using its public link. Even long titles now keep the right file extension.",
+  },
+  {
+    date: "2026-12-20",
     id: "temporary-record-cleanup",
     type: "improved",
     title: "Faster cleanup on busy servers",

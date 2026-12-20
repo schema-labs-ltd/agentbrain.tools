@@ -1137,7 +1137,8 @@ ${content}`}`,
 }
 
 export function imagePage(user: SiteUser, brain: BrainSummary, i: ImageSummary): string {
-  const raw = `${brainPath(brain.reference)}/images/${i.id}/raw`;
+  const base = `${brainPath(brain.reference)}/images/${i.id}`;
+  const raw = base + "/raw";
   return page(
     i.title,
     `${crumbs([
@@ -1150,6 +1151,10 @@ export function imagePage(user: SiteUser, brain: BrainSummary, i: ImageSummary):
 ${i.description ? `<p class="lead">${esc(i.description)}</p>` : ""}
 <div class="meta"><span>${esc(imageType(i.mimeType))}</span>${dimensions(i) ? `<span>${dimensions(i)}</span>` : ""}<span>${size(i.bytes)}</span><span>Revision ${i.revision}</span><span>Updated ${when(i.updatedAt)}</span></div>
 <figure class="figure"><a href="${esc(raw)}"><img src="${esc(raw)}" alt="${esc(i.description || i.title)}"></a></figure>
+<form class="archive" method="post" action="${esc(base)}/download">
+<button type="submit" class="btn" aria-describedby="download-note">Download original</button>
+<span id="download-note">Save the ${esc(imageType(i.mimeType))} file (${size(i.bytes)}) without using the public link.</span>
+</form>
 <label for="image-markdown">Markdown for a document on this task</label>
 <textarea class="ref" readonly rows="3" id="image-markdown">${esc(imageReference(i.id, i.title))}</textarea>
 <p class="lead">Public link, for GitHub and other tools (anyone with it can view the image):</p>
