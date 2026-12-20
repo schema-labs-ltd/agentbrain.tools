@@ -1254,12 +1254,13 @@ export class BrainStore {
     const rows = this.sql.all<{
       seq: number; type: string; document_id: string | null; revision: number | null; actor: string; created_at: number;
       title: string | null; summary: string | null; comparable: number; image_title: string | null;
-      request_title: string | null; request_status: string | null; request_to: string | null;
+      request_title: string | null; request_status: string | null; request_to: string | null; request_revision: number | null;
     }>(
       `SELECT e.seq, e.type, e.document_id, e.revision, e.actor, e.created_at, r.title, r.summary,
          EXISTS (SELECT 1 FROM revisions p WHERE p.brain_id = r.brain_id AND p.document_id = r.document_id
            AND p.revision = r.revision - 1) AS comparable,
-         i.title AS image_title, rq.title AS request_title, rq.status AS request_status, rq.to_name AS request_to
+         i.title AS image_title, rq.title AS request_title, rq.status AS request_status, rq.to_name AS request_to,
+         rq.revision AS request_revision
        FROM events e
        LEFT JOIN revisions r ON e.type GLOB 'document.*' AND r.brain_id = e.brain_id
          AND r.document_id = e.document_id AND r.revision = e.revision
@@ -1280,6 +1281,7 @@ export class BrainStore {
       requestTitle: r.request_title,
       requestTo: r.request_to,
       requestStatus: r.request_status,
+      requestRevision: r.request_revision,
       imageTitle: r.image_title,
       revision: r.revision,
       clientName: parseActor(r.actor).clientName,
@@ -1786,6 +1788,8 @@ export interface ActivityItem {
   requestTitle?: string | null;
   requestTo?: string | null;
   requestStatus?: string | null;
+  /** Requests keep only the current text. The event's own revision can be older. */
+  requestRevision?: number | null;
   revision: number | null;
   clientName: string | null;
   at: string;

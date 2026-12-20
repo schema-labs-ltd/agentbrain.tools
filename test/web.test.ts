@@ -603,6 +603,51 @@ describe("website", () => {
     }
   });
 
+  it("links each activity entry to its request without attributing a later edit to the original author", async () => {
+    const t = testInstance();
+    const { brain: { reference }, actor } = await seed(t);
+    const path = pathOf(reference);
+    const cookie = await session(t);
+    const read = async (suffix = "") => (await t.fetch(BASE + path + suffix, { headers: { cookie } })).text();
+    const history = "/activity?type=request";
+    const { request } = t.store.createRequest(actor, reference, { title: "Sort samples", to: "Beth", details: "Private notes" });
+    const target = `${path}#request-${request.id}`;
+    for (const html of [await read(), await read(history)]) {
+      expect(html).toContain("Asked “Sort samples” of Beth");
+    }
+    const next = { ...actor, clientName: "Harvest editor" };
+    t.store.updateRequest(next, reference, {
+      id: request.id, baseRevision: 1, title: "Write <results>", to: "Dara & team", status: "accepted",
+    });
+    for (const html of [await read(), await read(history)]) {
+      expect(html).not.toContain("Asked “Write &lt;results&gt;” of Dara");
+      expect(html).toContain("Created request · Revision 1");
+      expect(html).toContain("Updated request · Revision 2");
+      expect(html).toContain("Harvest editor");
+      expect(html).toContain("Claude Code");
+      expect(html).toContain("Current request");
+      expect(html).toContain("Write &lt;results&gt;");
+      expect(html).toContain("Dara &amp; team");
+      expect(html).toContain("now in progress");
+      expect(html).not.toMatch(/<results>|Beth|Sort samples/);
+      expect(html.split(`href="${target}"`).length - 1).toBe(2);
+    }
+    t.store.updateRequest(next, reference, { id: request.id, baseRevision: 2, status: "done", result: "Private report" });
+    const done = await read(history);
+    expect(done).not.toMatch(/Private notes|Private report/);
+    expect(done).toContain("now done");
+    expect(done).toContain("Updated request · Revision 3");
+    const card = await read();
+    expect(card).toContain(`id="request-${request.id}"`);
+    expect(card).toContain("Private report");
+    t.store.updateRequest(next, reference, { id: request.id, baseRevision: 3, status: "open" });
+    const reopened = await read(history);
+    expect(reopened).toContain("now open");
+    expect(reopened.split(`href="${target}"`).length - 1).toBe(4);
+    expect(reopened).not.toMatch(/Private notes|Private report|now done/);
+    expect(await read()).not.toContain("Private report");
+  });
+
   it("keeps task activity private and handles pruned, empty, invalid and closed views", async () => {
     const t = testInstance({ LIMIT_EVENTS_PER_BRAIN: "2" });
     const { actor, brain } = await seed(t);

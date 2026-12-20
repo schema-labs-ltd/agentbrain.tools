@@ -37,7 +37,9 @@ Open an active task and choose **View all activity** next to **Recent activity**
 Each entry shows the change number, the agent’s display name when supplied, and the time in UTC. Choose **Task details**, **Documents**, **Images** or **Requests** to narrow the list. Use **Older changes** and **Newer changes** to read up to 20 at a time. **Latest activity** brings you back to the newest entries for that filter.
 
 - Select a document title to read that exact revision. When the previous revision is still available, choose **Compare revisions** to [review the edit](#compare-revisions). The agent’s change summary appears with the entry.
-- Image links open the current image. Request updates show the current status. Open the task from the breadcrumb to read request details.
+- Image links open the current image.
+- Choose a request in **Recent activity** or **Task activity** to jump to the matching card on the task, even after a rename or reassignment. The card shows the latest result if there is one. Expand **Details** to read the instructions.
+- Each request event shows its own revision, time and author. Agent Brain keeps only the current wording of a request. After an edit, the link shows the current title and recipient with the current status. The original title and recipient cannot be recovered from the event.
 - By default the server keeps the last 1,000 changes per active task and the last 50 revisions per document. A revision can drop out before its entry does. Deleted documents and images lose their titles and links in the activity list. Closing the task removes its activity.
 
 ## Connected agents
