@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "external-image-preference",
+    type: "new",
+    title: "Read notes without loading outside pictures",
+    text: "In Projects, choose External images to stop this browser loading pictures from other sites in documents and requests. Pictures saved on the task stay visible. Reload any notes you already have open.",
+  },
+  {
+    date: "2026-12-20",
     id: "faster-search-for-selected-projects",
     type: "improved",
     title: "Find notes and pictures faster in selected projects",

@@ -414,6 +414,53 @@ test("sign in, browse revisions, read wide Markdown and sign out", async ({ page
 
 test.describe("Images without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
+  test("blocks external images on this browser and keeps task pictures visible by keyboard", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const { reference } = (await call("create_brain", { project: "Survey", title: "Estuary" })).body;
+    const task = base + "/brains/" + reference.slice("agentBrain:".length).replace(".", "/");
+    const data_base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const { image } = (await call("upload_image", { reference, title: "Saved chart", data_base64 })).body;
+    const external = "https://outside.example.test/shore.png";
+    const markdown = `![Beach & dunes](${external})\n\n![Local chart](image:${image.id})`;
+    const { document } = (await call("create_document", { reference, title: "Beach report", markdown })).body;
+    const { request } = (await call("create_request", { reference, title: "Review", to: "Editor", details: markdown })).body;
+    await call("update_request", { reference, request_id: request.id, base_revision: 1, status: "done", result: markdown });
+    let loads = 0;
+    await page.route(external, async route => {
+      loads++;
+      await route.fulfill({ contentType: "image/png", body: Buffer.from(data_base64, "base64") });
+    });
+    const doc = task + "/documents/" + document.id;
+    await page.goto(doc);
+    await signIn(page);
+    const remote = page.getByRole("img", { name: "Beach & dunes" });
+    await expect(remote).toHaveJSProperty("naturalWidth", 1);
+    expect(loads).toBe(1);
+    await page.goto(base + "/");
+    await page.getByRole("link", { name: "External images", exact: true }).press("Enter");
+    await page.getByRole("button", { name: "Block external images" }).press("Enter");
+    await expect(page.getByRole("heading", { name: "Blocked in this browser" })).toBeVisible();
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("image-settings.png") });
+    for (const path of [doc, task, task + "/requests/" + request.id]) {
+      await page.goto(path);
+      const local = page.getByRole("img", { name: "Local chart" }).first();
+      await local.scrollIntoViewIfNeeded();
+      await expect(local).toHaveJSProperty("naturalWidth", 1);
+      await expect(page.getByText("External image blocked", { exact: false }).first()).toBeVisible();
+      await expect(page.locator('img[src^="https://"]')).toHaveCount(0);
+      await checkPage(page);
+      expect(loads).toBe(1);
+      if (path === doc) await page.screenshot({ path: info.outputPath("blocked-image.png") });
+    }
+    await page.goto(base + "/image-settings");
+    await page.getByRole("button", { name: "Allow external images" }).press("Enter");
+    await expect(page.getByRole("heading", { name: "Allowed in this browser" })).toBeVisible();
+    await page.goto(doc);
+    await expect(remote).toHaveJSProperty("naturalWidth", 1);
+    expect(loads).toBe(2);
+  });
+
   test("copies the image reference into a document and follows the picture", async ({ page, site }, info) => {
     const { base, call } = site;
     const { reference } = (await call("create_brain", { project: "Survey", title: "Test prints" })).body;

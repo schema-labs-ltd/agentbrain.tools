@@ -33,11 +33,13 @@ import {
   webhooksPage,
   documentPage,
   imagePage,
+  imageSettingsPage,
   landingPage,
   loginPage,
   messagePage,
   projectPage,
   projectsPage,
+  readingHeaders,
   renameKeyPage,
   requestPage,
   searchPage,
@@ -127,6 +129,7 @@ export function registerWebsite(
   const secure = base.startsWith("https://");
   // __Host- cookies must be Secure, host-only and Path=/, which also stops subdomains from setting them.
   const cookieName = secure ? "__Host-agentbrain_session" : "agentbrain_session";
+  const imagePreference = secure ? "__Host-agentbrain_images" : "agentbrain_images";
   const origin = new URL(base).origin;
 
   const html = (body: string, status = 200) => new Response(body, { status, headers: SITE_HEADERS });
@@ -176,7 +179,7 @@ export function registerWebsite(
       await sessions.destroy(getCookie(c, cookieName));
       return undefined;
     }
-    return user;
+    return { ...user, blockExternalImages: getCookie(c, imagePreference) === "block" };
   };
 
   /** Only same-site paths may be used after sign-in, so the form cannot redirect elsewhere. */
@@ -419,8 +422,8 @@ export function registerWebsite(
     "/brains/:project/:brain",
     signedIn((c, user) => {
       const task = store.taskForWebsite(user.userId, referenceOf(c));
-      if (task.closed) return html(closedBrainPage(user, task.brain));
-      return html(brainPage(user, task.brain, task.activity, task.requests));
+      const body = task.closed ? closedBrainPage(user, task.brain) : brainPage(user, task.brain, task.activity, task.requests);
+      return new Response(body, { headers: readingHeaders(user) });
     }),
   );
 
@@ -431,7 +434,9 @@ export function registerWebsite(
       const headers = { ...SITE_HEADERS, "cache-control": "private, no-store" };
       if (brain.status !== "active") return new Response(closedBrainPage(user, brain), { status: 410, headers });
       if (!request) return new Response(messagePage("Not found", "This request is unavailable.", user), { status: 404, headers });
-      return new Response(requestPage(user, brain, request), { headers });
+      return new Response(requestPage(user, brain, request), {
+        headers: { ...readingHeaders(user), "cache-control": "private, no-store" },
+      });
     }),
   );
 
@@ -575,15 +580,15 @@ export function registerWebsite(
         });
       }
       if (values.length && !revision) return html(messagePage("Invalid revision", "Choose one revision number from the document history.", user), 400);
-      const options = taskMarkdown(`/brains/${c.req.param("project")}/${c.req.param("brain")}`);
+      const options = taskMarkdown(`/brains/${c.req.param("project")}/${c.req.param("brain")}`, user.blockExternalImages);
       // Include everything the page renders, including the current title and
       // history on an old draft. An unrelated edit elsewhere in the task need
       // not invalidate this document.
       const task = { reference: brain.reference, project: brain.project, title: brain.title };
       const render = () => documentPage(user, { brain: task, ...document, match, ...renderDocument(document.markdown, options) });
-      if (c.req.method !== "GET") return html(render());
+      if (c.req.method !== "GET") return new Response(render(), { headers: readingHeaders(user) });
       const source = JSON.stringify([documentGeneration, user, task, document, options, match]);
-      return validatedHtml(c, source, render);
+      return validatedHtml(c, source, render, 200, readingHeaders(user));
     }),
   );
 
@@ -613,6 +618,31 @@ export function registerWebsite(
     signedIn((c, user) => {
       const { image, data } = store.imageForWebsite(user.userId, referenceOf(c), c.req.param("image")!.toLowerCase());
       return new Response(data as Uint8Array<ArrayBuffer>, { headers: imageHeaders(image.mimeType, image.title) });
+    }),
+  );
+
+  app.get(
+    "/image-settings",
+    signedIn((_c, user) => new Response(imageSettingsPage(user), {
+      headers: { ...SITE_HEADERS, "cache-control": "private, no-store" },
+    })),
+  );
+
+  app.post(
+    "/image-settings",
+    signedIn(async (c, user) => {
+      if (!sameOrigin(c, true)) return html(messagePage("Request blocked", "Choose External images from Projects.", user), 403);
+      const { images } = await c.req.parseBody({ all: true });
+      if (images !== "allow" && images !== "block") {
+        return html(messagePage("Invalid choice", "Choose whether to load external images.", user, {
+          href: "/image-settings", label: "Back to external images",
+        }), 400);
+      }
+      setCookie(c, imagePreference, images === "block" ? "block" : "", {
+        path: "/", httpOnly: true, secure, sameSite: "Lax", maxAge: images === "block" ? 180 * 86400 : 0,
+      });
+      c.header("cache-control", "no-store");
+      return c.redirect("/image-settings", 303);
     }),
   );
 

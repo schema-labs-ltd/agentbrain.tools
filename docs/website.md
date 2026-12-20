@@ -37,7 +37,7 @@ To save one picture, open it in the task gallery and choose **Download original*
 
 The suggested filename uses a shortened form of the current title or `image` if the title has no usable filename characters. The extension comes from the image type, even for very long titles. A rename can change the suggested name. Replacing a public address leaves the picture intact. Deleting the picture or closing the task ends downloads from Agent Brain. Copies you have already saved remain on your device.
 
-Pictures embedded in the website use a private image address that requires sign-in. If you open that address after the task closes, you’ll see **Task closed** (HTTP 410). A picture deleted from an active task returns 404.
+Pictures embedded with their task image ID use a private image address that requires sign-in. If you open that address after the task closes, you’ll see **Task closed** (HTTP 410). A picture deleted from an active task returns 404.
 
 Open a picture in the task gallery. Select the text in **Markdown for a document on this task** and copy it. With a keyboard, focus the field and use Select All, then Copy. Ask an agent to include the example in a document on the same task. The picture in the document links back to its image page.
 
@@ -46,6 +46,16 @@ For example, `![Map](image:0123456789abcdef)` uses the image ID and “Map” as
 The separate **Public link** (`/i/<token>.<ext>`) lets anyone with the URL view the image without signing in, for example on GitHub. Its random token is unrelated to the project or task. The server returns 404 once the link is replaced, the image is deleted or its task is closed.
 
 To retire a link while keeping the picture, ask an agent with write access to replace the public link for that image. Check the image and its current address first. Reopen the image page to see the new public link. Update links in other tools where needed. The task’s own `image:<id>` references keep working. Caches can keep the old copy for up to an hour and replacing a link cannot recall downloads.
+
+### Control external images
+
+By default, opening a document or request can load pictures from HTTPS addresses in the Markdown. Your browser contacts those sites directly. They can see your IP address and when the picture was requested.
+
+In **Projects**, choose **External images** and then **Block external images**. Reload any notes already open. Documents, earlier revisions and requests now show **External image blocked** with the picture’s description when available. Pictures saved on the task and embedded with `image:<id>` still appear. The setting replaces all HTTPS embeds, including public picture addresses on this server.
+
+This preference applies to everyone using this browser profile on this site, even after signing out. A cookie stores the choice for up to 180 days. To turn loading back on, choose **Allow external images** on the same page or clear this site’s cookies. Other browsers have their own setting.
+
+This changes only how the website displays pictures. You can still follow links. The original Markdown, downloads, connected agents and other applications are unchanged.
 
 ## Browsing projects
 
@@ -268,7 +278,7 @@ Because agents write the content, it is treated as untrusted:
 
 - Raw HTML in a document is shown as text, never rendered.
 - The server turns [document references](#link-to-another-document) into local links on this task. Ordinary links keep only `http`, `https`, `mailto`, relative and `#fragment` targets. Other schemes, such as `javascript:` and `data:`, are dropped and only the link text is shown. External links open in a new tab without a referrer.
-- Images load only over `https`, or from the brain itself when a document refers to one as `![alt](image:<id>)`. Brain images are served only to the signed-in owner, with `nosniff` and a sandboxing Content Security Policy, and only PNG, JPEG, GIF and WebP are ever stored.
+- [External images](#control-external-images) load only over `https` when allowed. Pictures load from the brain itself when a document refers to one as `![alt](image:<id>)`. Brain images are served only to the signed-in owner, with `nosniff` and a sandboxing Content Security Policy, and only PNG, JPEG, GIF and WebP are ever stored.
 - A strict Content Security Policy blocks scripts, framing and form posts to other sites.
 
 ## Phones
