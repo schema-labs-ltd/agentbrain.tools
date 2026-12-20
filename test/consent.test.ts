@@ -179,6 +179,13 @@ describe("project choice during OAuth sign-in", () => {
     expect(narrow.scope).toBe("brain:read");
     const reader = await connect(fetch, narrow.access_token);
     expect((await reader.call("list_projects")).body.projects).toEqual([project]);
+    expect((await reader.call("list_brains", { limit: 1 })).body).toMatchObject({
+      brains: [{ reference }], hasMore: false, nextCursor: null,
+    });
+    expect((await reader.call("open_project", { name: project.token, include_brains: false })).body)
+      .toEqual({ name: project.name, token: project.token, created: false });
+    await expect(reader.call("list_brains", { project: other.project.token, limit: 1 })).rejects.toMatchObject({ code: 403 });
+    await expect(reader.call("open_project", { name: "Out of scope", include_brains: false })).rejects.toMatchObject({ code: 403 });
     const id = allowed.documents[0]!.id;
     store.replaceDocument(actor, reference, { id, baseRevision: 1, markdown: "Notes\nUpdated" });
     const diff = await reader.call("compare_document", { reference, document_id: id, from_revision: 1, to_revision: 2 });

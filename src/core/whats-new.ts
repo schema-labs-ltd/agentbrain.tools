@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "task-list-pages",
+    type: "improved",
+    title: "Browse a large project a few tasks at a time",
+    text: "Ask your agent for the 20 most recently updated tasks, then ask for more. Agents can also open a project to get its name and token without loading every task.",
+  },
+  {
+    date: "2026-12-20",
     id: "document-section-links",
     type: "improved",
     title: "Jump to a section of a document",

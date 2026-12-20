@@ -350,6 +350,11 @@ export class BrainStore {
     });
   }
 
+  /** Resolve just the project identity when the caller does not need its active tasks. */
+  openProjectDetails(userId: string, name: string, create: boolean) {
+    return this.sql.transaction(() => this.findOrCreateProject(userId, name, create));
+  }
+
   /** Called inside the open or create transaction. Only openProject needs a task list. */
   private findOrCreateProject(userId: string, name: string, create: boolean) {
     const key = projectKey(name);
@@ -446,17 +451,62 @@ export class BrainStore {
   }
 
   listBrains(userId: string, projectToken?: string, projects?: readonly string[] | null): BrainSummary[] {
-    const rows = this.sql.all<BrainRow>(
-      `SELECT b.*, p.name AS project_name FROM brains b JOIN projects p ON p.id = b.project_id
-       WHERE b.user_id = ? AND b.status = 'active'
-       ${projectToken ? "AND b.project_id = ?" : ""}
-       ${projects ? "AND b.project_id IN (SELECT value FROM json_each(?))" : ""}
-       ORDER BY b.updated_at DESC, b.rowid`,
-      userId,
-      ...(projectToken ? [projectToken] : []),
-      ...(projects ? [JSON.stringify(projects)] : []),
+    return this.activeBrainRows(userId, projectToken, projects).map(r => this.summary(r));
+  }
+
+  listBrainPage(
+    userId: string,
+    input: { project?: string; projects?: readonly string[] | null; limit?: number; cursor?: string },
+  ) {
+    const limit = input.limit ?? 20;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new BrainError("invalid_request", "limit must be an integer from 1 to 100.");
+    const project = input.project === undefined ? undefined : this.resolveProject(userId, input.project).id;
+    const rows = this.activeBrainRows(userId, project, input.projects, limit + 1, input.cursor);
+    const hasMore = rows.length > limit;
+    const last = rows[limit - 1];
+    return {
+      brains: rows.slice(0, limit).map(r => this.summary(r)),
+      hasMore,
+      nextCursor: hasMore && last ? `${last.updated_at}.${last.id}` : null,
+    };
+  }
+
+  private activeBrainRows(
+    userId: string, projectToken?: string, projects?: readonly string[] | null, take?: number, cursor?: string,
+  ): BrainRow[] {
+    const where = ["b.user_id = ?", "b.status = 'active'"];
+    const params: SqlValue[] = [userId];
+    const single = projectToken ?? (projects?.length === 1 ? projects[0] : undefined);
+    if (single !== undefined) {
+      if (projects && !projects.includes(single)) return [];
+      where.push("b.project_id = ?");
+      params.push(single);
+    } else if (projects) {
+      where.push("b.project_id IN (SELECT value FROM json_each(?))");
+      params.push(JSON.stringify(projects));
+    }
+    if (cursor !== undefined) {
+      // Keep the timestamp as it was on the first page. A task keeps its tie-break position
+      // even if edited or closed. Look it up by public ID within the same permissions.
+      const parts = /^(0|[1-9]\d{0,15})\.([0-9a-hjkmnp-tv-z]{26})$/.exec(cursor);
+      const invalid = () => new BrainError("invalid_request", "Invalid task list cursor. Start a new list for the selected projects.");
+      if (!parts || !Number.isSafeInteger(Number(parts[1]))) throw invalid();
+      const row = one<{ pos: string; project_id: string }>(this.sql,
+        "SELECT CAST(rowid AS TEXT) AS pos, project_id FROM brains WHERE id = ? AND user_id = ?", parts[2]!, userId);
+      if (!row || (projectToken && row.project_id !== projectToken) || (projects && !projects.includes(row.project_id))) throw invalid();
+      const time = Number(parts[1]);
+      where.push("b.updated_at <= ? AND (b.updated_at < ? OR b.rowid > CAST(? AS INTEGER))");
+      params.push(time, time, row.pos);
+    }
+    // With several permitted projects SQLite otherwise favours reading the
+    // owner's timeline in order, walking every newer task outside the grant.
+    const index = projects && single === undefined ? "INDEXED BY brains_active_project" : "";
+    return this.sql.all<BrainRow>(
+      `SELECT b.*, p.name AS project_name FROM brains b ${index} JOIN projects p ON p.id = b.project_id
+       WHERE ${where.join(" AND ")}
+       ORDER BY b.updated_at DESC, b.rowid${take ? " LIMIT ?" : ""}`,
+      ...params, ...(take ? [take] : []),
     );
-    return rows.map((r) => this.summary(r));
   }
 
   listBrainsForProject(userId: string, project: string, projects?: readonly string[] | null): BrainSummary[] {

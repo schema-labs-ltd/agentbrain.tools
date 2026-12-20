@@ -22,7 +22,7 @@ Use compare_document to review changes between two saved revisions. Pass the ref
 
 Use restore_document only when the user explicitly asks to restore a whole document. Review the older title, description and Markdown with document_history and the current version with read_documents. Pass source_revision and the current base_revision. On a restore conflict, stop and review with the user. Never retry a restore automatically after a conflict.
 
-Use list_projects to see which projects this sign-in or API key can access. If the project you need is unavailable, ask the user to connect to that project. Never create a duplicate elsewhere.
+Use list_projects to see which projects this sign-in or API key can access. If the project you need is unavailable, ask the user to connect to that project. Never create a duplicate elsewhere. For a large project, pass limit: 20 to list_brains. While hasMore is true, pass nextCursor as cursor with the same project and limit. To get just the project details, call open_project with include_brains: false.
 
 Create a brain only for work that must outlive one conversation or be shared with another agent, and check list_brains for an existing one for the same task first. Write what another agent could not cheaply rediscover: purpose, current state, decisions with reasons, findings with sources, dead ends, open questions and pointers to files, URLs, commits and issues. Never write secrets, raw logs or pasted files, copies of code or tickets, or task assignments and instructions to other agents in documents.
 
@@ -268,12 +268,16 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
     {
       title: "Open project",
       description:
-        "Open a project by name or token. Names are case-insensitive. Creates a missing project only with all-project write access. Returns the project's stable token and its active brains.",
-      inputSchema: { name: z.string().min(1).max(200).describe('The project name, for example "AFX Markets".') },
+        "Open a project by name or token. Names are case-insensitive. Creates a missing project only with all-project write access. Returns the project's stable token and, by default, all active brains. Set include_brains to false if you only need the project details.",
+      inputSchema: {
+        name: z.string().min(1).max(200).describe('The project name, for example "AFX Markets".'),
+        include_brains: z.boolean().optional().describe("Return all active brains. Pass false to skip them and use list_brains for pages."),
+      },
     },
-    run("brain:read", ({ name }: { name: string }) => {
+    run("brain:read", ({ name, include_brains }: { name: string; include_brains?: boolean }) => {
       gate.project(name);
-      return store.openProject(auth.userId, name, auth.scopes.includes("brain:write"));
+      const create = auth.scopes.includes("brain:write");
+      return include_brains === false ? store.openProjectDetails(auth.userId, name, create) : store.openProject(auth.userId, name, create);
     }),
   );
 
@@ -287,14 +291,23 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
     "list_brains",
     {
       title: "List brains",
-      description: "List active brains, optionally only those in one project (by name or token).",
-      inputSchema: { project: z.string().optional().describe("Project name or token.") },
+      description: "List active brains, most recently updated first. Pass limit for a small page. While hasMore, pass nextCursor as cursor with the same project and limit. Without limit or cursor this returns all active brains.",
+      inputSchema: {
+        project: z.string().optional().describe("Project name or token."),
+        limit: z.number().int().min(1).max(100).optional().describe("Maximum tasks per page. Try 20."),
+        cursor: z.string().optional().describe("The nextCursor from the previous task page."),
+      },
+      annotations: { readOnlyHint: true },
     },
-    run("brain:read", ({ project }: { project?: string }) => ({
-      brains: project
-        ? store.listBrainsForProject(auth.userId, project, gate.projects)
-        : store.listBrains(auth.userId, undefined, gate.projects),
-    })),
+    run("brain:read", (args: { project?: string; limit?: number; cursor?: string }) => {
+      if (args.limit !== undefined || args.cursor !== undefined) {
+        return store.listBrainPage(auth.userId, { ...args, projects: gate.projects });
+      }
+      const brains = args.project
+        ? store.listBrainsForProject(auth.userId, args.project, gate.projects)
+        : store.listBrains(auth.userId, undefined, gate.projects);
+      return { brains };
+    }),
   );
 
   server.registerTool(

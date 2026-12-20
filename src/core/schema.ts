@@ -305,6 +305,12 @@ const MIGRATIONS: string[][] = [
     `CREATE INDEX oauth_tokens_expiry ON oauth_tokens (expires_at)`,
     `CREATE INDEX oauth_tokens_active ON oauth_tokens (user_id, client_id) WHERE revoked = 0`,
   ],
+  [
+    // Active tasks by recency. A project page should not have to walk all the
+    // newer tasks in other projects. SQLite keeps rowid as the final tie-break.
+    `CREATE INDEX brains_active_owner ON brains (user_id, updated_at DESC) WHERE status = 'active'`,
+    `CREATE INDEX brains_active_project ON brains (project_id, updated_at DESC) WHERE status = 'active'`,
+  ],
 ];
 
 export function migrate(sql: Sql): void {

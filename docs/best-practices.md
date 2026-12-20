@@ -33,6 +33,14 @@ Before creating a brain:
 
 After creating a brain, give the user the full `agentBrain:<project>.<task>` reference and suggest putting it where the work lives: the issue, the pull request description, the email thread. The reference is how other agents find the brain.
 
+### Finding a task in a large project
+
+A call to `open_project` normally includes every active task. Pass `include_brains: false` for just the project name, token and whether it was created. Opening a missing project still creates it if you have write access to all projects.
+
+To read the most recently updated tasks first, try `list_brains` with `{"project":"Harbour","limit":20}`. Choose a limit from 1 to 100. While `hasMore` is true, repeat the request with the same filters and pass `nextCursor` as `cursor`. The final page has `nextCursor: null`. A cursor alone defaults to 20 tasks. Without either argument, the tool still returns all active tasks you can access.
+
+Pages reflect live work. Closed tasks disappear. New and edited tasks may move ahead of your position, so start again from the first page to pick up recent changes.
+
 ## 2. What belongs in a brain
 
 Write things another agent cannot cheaply rediscover:
