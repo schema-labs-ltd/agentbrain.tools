@@ -158,6 +158,16 @@ For example, `{"type":"requests","query":"bridge team","project":"Harbour"}` fin
 2. Read the Handover first when picking up a task, then only the documents relevant to what the user asked. Don't read the whole brain by habit.
 3. Keep the revision of each document you read; you need it to write. If you read a document a long time ago, check `read_index` before editing.
 
+#### Reading a long revision in parts
+
+For a long document, use `document_history` with the `reference`, `document_id`, exact `revision` and `max_bytes: 4096`. While `hasMore` is true, pass `nextOffset` as `offset` with the same revision. Read the complete text before replacing a document.
+
+Take the revision from `read_index` for the current text or from `document_history` for an earlier draft. Omit `offset` to start at zero. Each reply includes the saved title and description, the part in `markdown`, its starting byte `offset`, and the total source size in `bytes`. Append the parts in order without adding separators. Stop when `hasMore` is false.
+
+- Choose 4 to 16,384 UTF-8 bytes of Markdown per call. Specifying only `offset` with the revision gives up to 4,096 bytes. A part can end early to keep a character intact. Always use `nextOffset` as returned.
+- If the saved revision becomes unavailable, start a fresh read. Never combine parts from different revisions.
+- Without `offset` and `max_bytes`, the tool still returns the full revision. Omitting `revision` lists the available drafts. A partial read requires a revision number.
+
 ### Choosing a write
 
 | Tool | Use it for |

@@ -8,6 +8,22 @@ export interface RevisionLine {
 export const COMPARISON_BYTES = 128 * 1024;
 export const COMPARISON_LINES = 2_000;
 
+export const MAX_REVISION_PART_BYTES = 16 * 1024;
+
+/** The extra byte tells us whether the proposed end falls inside a UTF-8 character. */
+export function revisionPart(data: Uint8Array, bytes: number, offset: number, maxBytes: number) {
+  if (offset > bytes || (offset === bytes && bytes > 0)) return undefined;
+  const continuation = (b: number) => (b & 0xc0) === 0x80;
+  if (data.length && continuation(data[0]!)) return undefined;
+  let end = Math.min(data.length, maxBytes);
+  while (end > 0 && end < data.length && continuation(data[end]!)) end--;
+  // Preserve a leading U+FEFF even when a page happens to start there.
+  const markdown = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true }).decode(data.subarray(0, end));
+  const next = offset + end;
+  const hasMore = next < bytes;
+  return { markdown, bytes, offset, hasMore, ...(hasMore ? { nextOffset: next } : {}) };
+}
+
 function lines(text: string): string[] {
   return text ? text.split(/\r\n?|\n/, COMPARISON_LINES + 1) : [];
 }
