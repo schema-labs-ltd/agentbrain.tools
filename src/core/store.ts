@@ -275,6 +275,15 @@ function requestStatuses(status?: RequestStatus | "all") {
   return !status ? ACTIVE_REQUEST_STATUSES : status === "all" ? REQUEST_STATUSES : [status];
 }
 
+// For one task or a small project, use the task's primary key range. Unary +
+// keeps SQLite from walking an account feed for each task. Both paths check
+// the owner of the request and its task before paging.
+function requestTables(byTask: boolean) {
+  return byTask
+    ? { from: "FROM brains b CROSS JOIN requests r ON r.brain_id = b.id AND +r.user_id = b.user_id", owner: "b.user_id = ?" }
+    : { from: "FROM requests r CROSS JOIN brains b ON b.id = r.brain_id AND b.user_id = r.user_id", owner: "r.user_id = ?" };
+}
+
 /** Normalise an addressee for matching: trimmed, whitespace collapsed, case-insensitive. */
 export function agentKey(name: string): string {
   return name.trim().replace(/\s+/g, " ").toLowerCase();
@@ -1222,13 +1231,9 @@ export class BrainStore {
        WHERE b.user_id = ? AND b.project_id = ? AND b.status = 'active' LIMIT 1 OFFSET 1000`,
       userId, projectId,
     ));
-    // Unary + keeps SQLite from scanning requests_feed once per task.
-    // Both paths check the owner of the task and the request.
-    const from = byTask
-      ? "FROM brains b CROSS JOIN requests r ON r.brain_id = b.id AND +r.user_id = b.user_id"
-      : "FROM requests r CROSS JOIN brains b ON b.id = r.brain_id AND b.user_id = r.user_id";
+    const { from, owner } = requestTables(!!byTask);
     const statuses = requestStatuses(query.status);
-    const where = [byTask ? "b.user_id = ?" : "r.user_id = ?", "b.status = 'active'", `r.status IN (${statuses.map(() => "?").join(",")})`];
+    const where = [owner, "b.status = 'active'", `r.status IN (${statuses.map(() => "?").join(",")})`];
     const params: SqlValue[] = [userId, ...statuses];
     if (projectId) {
       where.push("b.project_id = ?");
@@ -1351,11 +1356,12 @@ export class BrainStore {
   ) {
     type FeedRow = Pick<RequestRow, "brain_id" | "id" | "to_name" | "title" | "deliver_to" | "status" | "revision" | "feed_seq" | "created_at" | "created_by">
       & { project_id: string; brain_title: string | null };
+    const { from, owner } = requestTables(!!input.brainId);
     const rows = this.sql.all<FeedRow>(
       `SELECT r.brain_id, r.id, r.to_name, r.title, r.deliver_to, r.status, r.revision, r.feed_seq, r.created_at, r.created_by,
               b.project_id, b.title AS brain_title
-       FROM requests r JOIN brains b ON b.id = r.brain_id AND b.user_id = r.user_id
-       WHERE r.user_id = ? AND r.feed_seq > ? AND r.to_key = ? AND b.status = 'active' ${input.brainId ? "AND r.brain_id = ?" : ""}
+       ${from}
+       WHERE ${owner} AND r.feed_seq > ? AND r.to_key = ? AND b.status = 'active' ${input.brainId ? "AND b.id = ?" : ""}
        ${input.projects ? "AND b.project_id IN (SELECT value FROM json_each(?))" : ""}
        ORDER BY r.feed_seq LIMIT ?`,
       userId,

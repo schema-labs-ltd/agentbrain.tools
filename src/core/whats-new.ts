@@ -17,6 +17,14 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "recipient-request-lookup",
+    type: "improved",
+    title: "Find one agent’s requests faster",
+    text: "Enter an agent’s name in Recipient and choose Apply filters. Large inboxes can now skip unrelated requests. Agents checking a single task for new requests can also skip other tasks.",
+    link: { label: "Review agent requests", href: "/requests" },
+  },
+  {
+    date: "2026-12-20",
     id: "rename-api-key",
     type: "new",
     title: "Rename an API key",

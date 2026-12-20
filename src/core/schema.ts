@@ -341,6 +341,10 @@ const MIGRATIONS: string[][] = [
        UPDATE event_subscriptions SET review_id = lower(hex(randomblob(16))) WHERE id = NEW.id;
      END`,
   ],
+  [
+    // Read one recipient in feed order for inbox pages and notification cursors.
+    `CREATE INDEX requests_recipient_feed ON requests (user_id, to_key, feed_seq)`,
+  ],
 ];
 
 export function migrate(sql: Sql): void {
