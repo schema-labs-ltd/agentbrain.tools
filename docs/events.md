@@ -35,7 +35,7 @@ How delivery works:
 - **API keys.** Read-only and read/write [API keys](api-keys.md#receiving-events) can subscribe. A key limited to selected projects needs a brain reference from one of those projects, including for `request.opened`. Each key has its own subscriptions. A subscription and its `refreshBefore` deadline cannot outlast the key, even after renewal. Expiry or revocation stops queued deliveries even when another key or OAuth client still has access. [Replace the key](api-keys.md#when-a-key-expires) before the deadline if you need uninterrupted access.
 - **Safety.** Callback URLs must be public HTTPS without credentials. Redirects are not followed. The host name must also resolve only to public addresses. Each user can hold up to 100 subscriptions.
 
-Delivery starts in the background after each MCP request, retries use a timer, and a sweep every minute catches anything left over after a restart.
+The Node server checks for pending deliveries in the background after successful write and close calls, uploads through a link and webhook subscriptions. Reading a task, listing tools or polling for changes skips that work. A timer retries failed deliveries even when no clients are connected. The server also checks at startup and once a minute.
 
 If you run a receiver, verify the raw request body and headers before echoing a challenge or processing an event. Parsing and reformatting JSON can change the signed bytes. Use `eventId` to recognise retries. The [receiver tests](../test/events.test.ts) use the independent `standardwebhooks` package and show how to verify a delivery during a secret change.
 

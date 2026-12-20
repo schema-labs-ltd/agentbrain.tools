@@ -87,7 +87,7 @@ export interface InstanceDeps {
   fetch?: FetchFn;
   now?: () => number;
   events?: EventOptions;
-  /** Called after MCP requests; the runtime decides how to run delivery in the background. */
+  /** Schedule background delivery after a write, linked upload or successful subscription. */
   afterMcpRequest?: () => void;
   /** Log every request as structured JSON (production); see log.ts. */
   accessLog?: boolean;
