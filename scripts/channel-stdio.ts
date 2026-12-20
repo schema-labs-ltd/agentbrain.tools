@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
+import { runDockerCheck } from "./ci-reports.js";
 import { owner, project, target } from "./compose.js";
 import { connect, temporarySignIn, withCleanup, type Defer, type Target } from "./test-client.js";
 
@@ -212,10 +213,8 @@ export async function checkChannel(server: Target) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { start, compose } = project();
-  try {
+  await runDockerCheck("channel-stdio", compose, async () => {
     start(process.argv[2] ?? "agentbrain:ci");
     await checkChannel(target);
-  } finally {
-    compose(["down", "--volumes", "--timeout", "10"]);
-  }
+  });
 }

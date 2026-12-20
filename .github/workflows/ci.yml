@@ -38,16 +38,29 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm test
+      - id: unit
+        run: npm test
       - run: npm run build
+      - name: Keep the Vitest report
+        if: always() && steps.unit.outcome != 'skipped'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-tests
+          path: test-results/vitest.xml
+          retention-days: 7
+          if-no-files-found: error
 
   docs:
     needs: changes
@@ -160,7 +173,8 @@ jobs:
           cache-from: type=gha,scope=agentbrain-ci
           cache-to: type=gha,scope=agentbrain-ci,mode=max
       - run: npm ci
-      - name: Check Compose, health, anonymous endpoints, two-client smoke test and persistence
+      - id: runtime
+        name: Check Compose, health, anonymous endpoints, two-client smoke test and persistence
         run: npm run test:docker
       - id: channel
         name: channel-stdio (built bridge and loopback OAuth)
@@ -193,6 +207,16 @@ jobs:
         name: Check an upgrade on the previous version's SQLite volume
         if: needs.changes.outputs.upgrade == 'true'
         run: npm run test:upgrade
+      - name: Keep Docker reports and filtered failure logs
+        if: always() && steps.runtime.outcome != 'skipped'
+        uses: actions/upload-artifact@v7
+        with:
+          name: docker-checks
+          path: |
+            test-results/docker/*.xml
+            test-results/docker/*.log
+          retention-days: 7
+          if-no-files-found: error
 
   terraform:
     runs-on: ubuntu-latest

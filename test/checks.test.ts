@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 import { selectChecks, verify } from "../scripts/checks.js";
 
 describe("CI selection", () => {
+  it.each(["scripts/ci-reports.ts", "test/ci-reports.test.ts"])("exercises each Docker reporter for %s", (path) => {
+    expect(selectChecks([path])).toMatchObject({ upgrade: true, channel: true, events: true });
+  });
+
   it.each([
     "src/core/schema.ts", "src/core/websession.ts", "src/core/oauth.ts", "src/core/store.ts", "src/core/events.ts",
     "src/node/main.ts", "src/node/sqlite.ts", "Dockerfile", ".dockerignore", "compose.yaml", ".env.example",

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { Webhook } from "standardwebhooks";
 import { z } from "zod";
+import { runDockerCheck } from "./ci-reports.js";
 import { docker, owner, project, target } from "./compose.js";
 import { connect, temporarySignIn, withCleanup } from "./test-client.js";
 
@@ -122,12 +123,7 @@ async function checkEvents(id: string) {
   });
 }
 
-try {
+await runDockerCheck("docker-events", compose, async () => {
   await checkEvents(start(image));
   console.log("Signed webhook challenge, ordered timer retry, startup delivery, 410 and final closure passed.");
-} catch (error) {
-  console.error(compose(["logs", "--no-color", "--tail", "50"]));
-  throw error;
-} finally {
-  compose(["down", "--volumes", "--timeout", "10"]);
-}
+});
