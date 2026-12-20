@@ -14,7 +14,9 @@ async function fixture() {
   const project = "Coastal Survey";
   const { reference, project: { token } } = t.store.createBrain(actor, { project, title: "Spring tides", description: "North harbour" });
   const path = "/brains/" + reference.slice("agentBrain:".length).replace(".", "/");
-  const get = (path: string) => t.fetch(BASE + path, { headers: { cookie, accept: "text/html" } });
+  const get = (path: string, tag?: string) => t.fetch(BASE + path, {
+    headers: { cookie, accept: "text/html", ...(tag ? { "if-none-match": tag } : {}) },
+  });
   const search = async (q: string, page = "1") => (await get("/search?" + new URLSearchParams({ q, page }))).text();
   return { ...t, actor, project, reference, token, path, search, get };
 }
@@ -168,8 +170,10 @@ describe("website search", () => {
       const next = /href="([^"]+)">Next</.exec(first)![1]!;
       expect(next).toContain(retained);
       const second = await (await get(next.replaceAll("&amp;", "&"))).text();
-      expect(first.match(/\/documents\//g)).toHaveLength(20);
-      expect(second.match(/\/documents\//g)).toHaveLength(remaining);
+      for (const [results, count] of [[first, 20], [second, remaining]] as const) {
+        expect(results.match(/\/documents\/[^"?]+"/g)).toHaveLength(count);
+        expect(results.match(/\/documents\/[^"?]+\?revision=1&amp;match=0\.6#source-match"/g)).toHaveLength(count);
+      }
       expect(second).toContain(retained + '">Previous');
       expect(first + second).not.toMatch(/Outside|Removable/);
       expect(await view(scope, other.reference)).toContain("No matches");
@@ -206,6 +210,91 @@ describe("website search", () => {
     }
     expect(search).not.toHaveBeenCalled();
     expect((await fetch(BASE + "/search?reference=" + reference + "&q=private")).headers.get("location")).toBe("/login?next=%2Fsearch");
+  });
+
+  it("links only body matches to the exact saved passage in escaped Markdown while keeping the current document link", async () => {
+    const { actor, store, reference, path, get, search } = await fixture();
+    const before = "\uFEFF🌊\0\n" + "tidal pool ".repeat(4800) + "\r\n";
+    const phrase = "<Bay> & 港";
+    const { document: { id } } = store.createDocument(actor, reference, {
+      title: "Observer notes", description: "Morning visit", markdown: before + phrase + " then " + phrase,
+    });
+    const doc = path + "/documents/" + id;
+    const pinned = doc + "?revision=1&match=" + Buffer.byteLength(before) + "." + Buffer.byteLength(phrase);
+    const results = await search("<bay> & 港");
+    expect(results).toContain('href="' + doc + '"');
+    expect(results).toContain('href="' + pinned.replace("&", "&amp;") + '#source-match"');
+    for (const q of ["Observer", "Morning", "Spring", "Coastal", reference]) {
+      expect(await search(q)).not.toContain("#source-match");
+    }
+    store.replaceDocument(actor, reference, { id, baseRevision: 1, markdown: "Moved away" });
+    const page = await (await get(pinned)).text();
+    expect(page).toContain('<details class="source" open>');
+    expect(page).toContain('\uFEFF🌊�\n');
+    expect(page).toContain('\r\n<mark id="source-match" tabindex="-1">&lt;Bay&gt; &amp; 港</mark> then &lt;Bay&gt; &amp; 港');
+    expect(page).not.toContain("<Bay>");
+    expect(page).toContain("See the latest (revision 2)");
+    expect(await (await get(doc)).text()).toContain("Moved away");
+    expect(await (await get(doc + "?revision=1")).text()).toContain('<details class="source"><summary>');
+  });
+
+  it("requires one explicit revision and a complete, bounded UTF-8 passage, including at either end", async () => {
+    const { actor, store, reference, path, get, search } = await fixture();
+    const { document: { id } } = store.createDocument(actor, reference, { title: "Record", markdown: "🌊又" });
+    const doc = path + "/documents/" + id + "?";
+    const first = "revision=1&match=0.4";
+    expect(await search("🌊")).toContain("revision=1&amp;match=0.4#source-match");
+    expect(await (await get(doc + first)).text()).toContain('tabindex="-1">🌊</mark>又');
+    expect(await (await get(doc + "revision=1&match=4.3")).text()).toContain('tabindex="-1">又</mark>');
+    for (const params of ["match=0.4", first + "&revision=1", first + "&match=4.3",
+      ...["", "00.4", "0.04", "0.0", "-1.1", "0.3", "1.3", "4.4", "7.1", "1.2.3", "9007199254740992.1"]
+        .map(v => "revision=1&match=" + v)]) {
+      const res = await get(doc + params);
+      expect(res.status, params).toBe(400);
+      expect(res.headers.has("etag")).toBe(false);
+      expect(await res.text()).not.toContain("🌊");
+    }
+    const wide = store.createDocument(actor, reference, { title: "Second", markdown: "波".repeat(180) });
+    const link = path + "/documents/" + wide.document.id + "?revision=1&match=0.";
+    expect(await search("波".repeat(120))).toContain("revision=1&amp;match=0.360#source-match");
+    expect((await get(link + "360")).status).toBe(200);
+    expect((await get(link + "540")).status).toBe(400);
+  });
+
+  it("revalidates each passage privately and observes sign-in, ownership, pruning, deletion and closure", async () => {
+    const { actor, store, reference, path, get, fetch } = await fixture();
+    const { document: { id } } = store.createDocument(actor, reference, { title: "Notebook", markdown: "Original" });
+    const doc = path + "/documents/" + id;
+    const link = doc + "?revision=1&match=0.4";
+    expect((await fetch(BASE + link)).headers.get("location")).toBe("/login?next=" + encodeURIComponent(link));
+    const res = await get(link);
+    const tag = res.headers.get("etag")!;
+    expect(tag).toBeTruthy();
+    expect(res.headers.get("cache-control")).toContain("private");
+    expect((await get(link, tag)).status).toBe(304);
+    expect((await get(doc, tag)).status).toBe(200);
+    expect((await get(doc + "?revision=1&match=4.4", tag)).status).toBe(200);
+
+    const userId = store.upsertUser("other@example.test", "unused");
+    const other = { userId, clientId: "other" };
+    const foreign = store.createBrain(other, { project: "Offshore" });
+    const entry = store.createDocument(other, foreign.reference, { title: "Log", markdown: "Private data" });
+    const response = await get("/brains/" + foreign.reference.slice("agentBrain:".length).replace(".", "/") +
+      "/documents/" + entry.document.id + "?revision=1&match=0.7", tag);
+    expect(response.status).toBe(403);
+    expect(await response.text()).not.toContain("Private data");
+
+    for (let i = 1; i <= store.limits.revisionsPerDocument; i++) {
+      store.replaceDocument(actor, reference, { id, baseRevision: i, markdown: "Revision " + (i + 1) });
+    }
+    expect((await get(link, tag)).status).toBe(404);
+    const latest = store.limits.revisionsPerDocument + 1;
+    store.deleteDocument(actor, reference, { id, baseRevision: latest });
+    expect((await get(doc + "?revision=" + latest + "&match=0.4", tag)).status).toBe(404);
+    store.closeBrain(actor, reference, false);
+    const closed = await get(link, tag);
+    expect(closed.status).toBe(200);
+    expect(await closed.text()).not.toMatch(/Original|id="source-match"/);
   });
 
   it("links to matching projects, tasks and the current document, with context around a literal match", async () => {
@@ -297,7 +386,12 @@ describe("website search", () => {
     for (let n = 0; n < 23; n++) store.createDocument(actor, reference, { title: "Sample " + n, markdown: "A&B" });
     const first = await search("A&B");
     const second = await search("A&B", "2");
-    const urls = (html: string) => [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]!).filter((url) => url.startsWith(path + "/documents/"));
+    const urls = (html: string) => {
+      const links = [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]!).filter((url) => url.startsWith(path + "/documents/"));
+      const current = links.filter(url => !url.includes("?"));
+      expect(links).toEqual(current.flatMap(url => [url, url + "?revision=1&amp;match=0.3#source-match"]));
+      return current;
+    };
     expect(urls(first)).toHaveLength(20);
     expect(urls(second)).toHaveLength(3);
     expect(new Set([...urls(first), ...urls(second)]).size).toBe(23);

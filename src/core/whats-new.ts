@@ -17,6 +17,14 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "open-matching-passage",
+    type: "new",
+    title: "Jump to a matching passage",
+    text: "Choose Open match in source in a document search result to see the words highlighted in the saved Markdown. If the document has changed, you can read the original passage and follow the link to the latest version.",
+    link: { label: "Search your work", href: "/search" },
+  },
+  {
+    date: "2026-12-20",
     id: "webhook-subscriptions",
     type: "new",
     title: "Review and stop webhook notifications",
