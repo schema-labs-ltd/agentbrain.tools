@@ -21,6 +21,7 @@ describe("CI selection", () => {
     "src/core/schema.ts", "src/core/websession.ts", "src/core/oauth.ts", "src/core/store.ts", "src/core/events.ts",
     "src/node/main.ts", "src/node/sqlite.ts", "Dockerfile", ".dockerignore", "compose.yaml", ".env.example",
     "scripts/upgrade.ts", "scripts/compose.ts", "scripts/test-client.ts", "test/upgrade.test.ts",
+    ".railway/railway.ts", "test/railway.test.ts",
     "package.json", "package-lock.json", "tsconfig.build.json", ".github/workflows/ci.yml", "scripts/checks.ts",
   ])("checks the previous version for %s", (path) => {
     expect(selectChecks(["docs/self-hosting.md", path]).upgrade).toBe(true);

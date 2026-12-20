@@ -82,6 +82,10 @@ The `agentbrain-dump/1` transfer file used by the [instance importer](../src/nod
 
 Transfers keep row IDs as exact decimal strings. For text containing a zero byte, the writer encodes the bytes as a SQLite BLOB and restores their text type on import. Earlier writers could truncate such text or repeat or skip rows with large IDs. A successful import verifies the file you provided. It cannot recover bytes or rows missing from that file. If affected, create a fresh transfer from the original database or restore a verified SQLite backup.
 
+## Railway
+
+Follow the [Railway setup guide](railway.md) for an optional single-service installation with a persistent volume, owner sign-in and a generated HTTPS domain. The template uses the same Dockerfile and health endpoint as Compose.
+
 ## AWS
 
 The public instance at https://agentbrain.tools runs this image on AWS, defined in Terraform under [`infra/`](../infra/README.md): one EC2 instance with Caddy for HTTPS, the database on a separate encrypted EBS volume with daily snapshots, and secrets in SSM Parameter Store. Every push to `main` applies the Terraform and deploys the new image. The same layout works for your own account: change the account ID, state bucket, region and domain in `infra/`.
@@ -132,7 +136,7 @@ Build the previous revision as `agentbrain:base` and the proposed revision as `a
 
 The test creates an isolated Compose project. It signs in and stores a document with two revisions and a multi-chunk image. It replaces the container on the original volume, checks the old credentials and content, edits the document again, exports the brain and rotates the OAuth grant. It revokes the temporary credentials and removes the test volume. It never opens your running instance or uses its `.env` file.
 
-The Docker job runs this check for changes to the server, image, Compose settings, dependencies, build configuration, workflows or upgrade checks. It compares against the pull request base or the previous push to `main`. A manual deploy compares against the preceding commit.
+The Docker job runs this check for changes to the server, image, Compose settings, Railway template, dependencies, build configuration, workflows or upgrade checks. It compares against the pull request base or the previous push to `main`. A manual deploy compares against the preceding commit.
 
 ### Testing writes
 

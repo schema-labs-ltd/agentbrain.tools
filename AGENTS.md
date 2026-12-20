@@ -42,6 +42,7 @@ CI runs these checks on every PR:
 - **plugin:** for plugin, guide, MCP or shared build changes, compares the release with the base commit and validates both the marketplace and the plugin using the Claude Code CLI. See [checking a release](docs/plugins.md#checking-a-release).
 - **website-browser:** for server, browser or shared build changes, checks the compiled Node server over local HTTPS in Chromium on desktop and phone layouts, including a restart with a signed-in session.
 - **docker:** builds the image and checks its size, Compose configuration, `HEALTHCHECK`, `/healthz`, anonymous endpoints, smoke test, storage, restart and graceful shutdown. Server, container, build and workflow changes also run the [upgrade check](docs/self-hosting.md#testing-an-upgrade).
+  - **Railway:** [template](.railway/railway.ts) changes also select the Docker upgrade check. Unit tests render the project with the SDK offline. See [the setup guide](docs/railway.md) for separate live checks.
   - **channel-stdio:** checks the built Claude Code bridge over stdio against this image for channel, server, container or shared build changes.
   - **docker-events:** checks signed webhooks, the Node retry timer and startup delivery for server, container, receiver or shared build changes.
   - **docker-metadata:** checks HTTPS OAuth client metadata and signed client assertions on the shipped server for server, container, fixture or shared build changes.
