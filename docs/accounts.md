@@ -22,6 +22,8 @@ Refreshing rotates the refresh token. The server saves both replacements and ret
 
 Clients should coordinate refreshes so only one is in progress for a grant. Reusing a rotated token revokes that grant, including any replacements. Independent sign-ins keep working. Revoking either token at `/revoke` also ends the grant.
 
+If the client loses its last read grant, a fresh sign-in does not restore its old [event subscriptions](events.md). To resume notifications, subscribe again with the last cursor the agent processed.
+
 ## Adding and removing people
 
 Sign-up is by invitation only (Clerk's restricted sign-up mode). In the [Clerk dashboard](https://dashboard.clerk.com), open the Agent Brain application, then **Users → Create user** or **Invite**. The person signs in at the instance's address with their email; their account starts empty.

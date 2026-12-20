@@ -401,7 +401,7 @@ export function registerWebsite(
       if (!sameOrigin(c, true)) return html(messagePage("Request blocked", "Disconnect an agent from your account page.", user), 403);
       const { connection } = await c.req.parseBody({ all: true });
       if (typeof connection !== "string" || !connection) return html(messagePage("Choose one sign-in", "Select one connection to disconnect.", user), 400);
-      if (!oauth.disconnect(user.userId, connection, base)) {
+      if (!oauth.disconnect(user.userId, connection)) {
         return html(messagePage("Sign-in unavailable", "This sign-in is no longer available to you.", user), 404);
       }
       return redirect("/connections?disconnected=1");

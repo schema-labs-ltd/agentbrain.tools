@@ -257,7 +257,7 @@ describe("MCP events (webhooks, as used by ChatGPT)", () => {
     const reference = (await a.call("create_brain", { project: "P" })).body.reference;
     const subscribe = a.rpc("events/subscribe", subscribeParams(reference));
     const challenge = await arrived.promise;
-    expect(t.oauth.disconnect(user, t.oauth.listConnections(user).items[0]!.id, BASE)).toBe(true);
+    expect(t.oauth.disconnect(user, t.oauth.listConnections(user).items[0]!.id)).toBe(true);
     await signIn(t.fetch, "Reconnected", "brain:read", { clientId: a.tokens.clientId, redirect: "http://127.0.0.1:9999/callback" });
     pending.resolve(Response.json({ challenge }));
     await expect(subscribe).rejects.toMatchObject({ code: -32024 });
@@ -274,14 +274,14 @@ describe("MCP events (webhooks, as used by ChatGPT)", () => {
     const first = t.oauth.listConnections(user).items[0]!;
     const client = { clientId: a.tokens.clientId, redirect: "http://127.0.0.1:9999/callback" };
     await signIn(t.fetch, "Second", "brain:read", client);
-    expect(t.oauth.disconnect(user, first.id, BASE)).toBe(true);
+    expect(t.oauth.disconnect(user, first.id)).toBe(true);
     expect(t.events.subscriptionCount()).toBe(1);
     t.store.createDocument({ userId: user, clientId: "other" }, reference, { title: "One", markdown: "x" });
     await t.events.deliver();
     expect(t.hooks()).toHaveLength(1);
     const second = t.oauth.listConnections(user).items[0]!;
     await signIn(t.fetch, "No read", "brain:write", client);
-    expect(t.oauth.disconnect(user, second.id, BASE)).toBe(true);
+    expect(t.oauth.disconnect(user, second.id)).toBe(true);
     expect(t.events.subscriptionCount()).toBe(0);
     // A later sign-in must not revive the old callback.
     await signIn(t.fetch, "Reconnected", "brain:read", client);
@@ -305,6 +305,80 @@ describe("MCP events (webhooks, as used by ChatGPT)", () => {
     await t.events.deliver();
     expect(t.hooks()).toHaveLength(0);
     expect(t.events.subscriptionCount()).toBe(0);
+  });
+
+  it.each(["revoke", "reuse", "expired"])("keeps retired callbacks out of a fresh sign-in after %s", async (reason) => {
+    const t = setup();
+    const a = await agent(t);
+    const { reference } = (await a.call("create_brain", { project: "Retired" })).body;
+    await a.rpc("events/subscribe", subscribeParams(reference, { ttlMs: 30 * 86_400_000 }));
+    const { clientId, refresh_token } = a.tokens;
+    const userId = t.store.findUserByEmail(OWNER.email)!.id;
+    const rotate = () => t.oauth.refresh(clientId, refresh_token, null, null);
+    t.advance(60 * 60_000 + 1); // A live refresh grant alone can keep a callback until rotation.
+    const latest = await rotate();
+    expect(t.events.subscriptionCount()).toBe(1);
+    if (reason === "revoke") {
+      const res = await t.fetch(BASE + "/revoke", {
+        method: "POST", body: new URLSearchParams({ client_id: clientId, token: latest.access_token }),
+      });
+      expect(res.status).toBe(200);
+    } else if (reason === "reuse") {
+      await expect(rotate()).rejects.toMatchObject({ error: "invalid_grant" });
+    } else {
+      // Simulate a grant that lapsed before this instance was restarted.
+      t.sql.run("UPDATE oauth_tokens SET expires_at = 0");
+    }
+    expect(await t.oauth.verifyAccessToken(latest.access_token)).toBeUndefined();
+    const before = t.events.subscriptionCount();
+    const fresh = await signIn(t.fetch, "New", "brain:read", { clientId, redirect: "http://127.0.0.1:9999/callback" });
+    t.store.createDocument({ userId, clientId: "writer" }, reference, { title: "After", markdown: "x" });
+    await t.events.deliver();
+    expect(t.hooks()).toHaveLength(0);
+    expect(t.events.subscriptionCount()).toBe(0);
+    if (reason !== "expired") expect(before).toBe(0);
+    expect(await t.oauth.verifyAccessToken(fresh.access_token)).toBeDefined();
+    await a.client.close();
+  });
+
+  it("retains callbacks for a separate read grant and leaves another account alone", async () => {
+    const t = setup();
+    const a = await agent(t);
+    const { reference } = (await a.call("create_brain", { project: "Shared app" })).body;
+    await a.rpc("events/subscribe", subscribeParams(reference));
+    const { clientId } = a.tokens;
+    const client = { clientId, redirect: "http://127.0.0.1:9999/callback" };
+    const other = t.store.upsertUser("second@example.test", "unused");
+    t.sql.run(`INSERT INTO event_subscriptions
+      SELECT 'other', ?, client_id, name, args, brain_id, url, secrets, delivered_seq, attempts, next_attempt_at,
+             expires_at, created_at, updated_at FROM event_subscriptions`, other);
+    const current = await signIn(t.fetch, "Another device", "brain:read", client);
+    await t.oauth.revoke("other-app", current.access_token);
+    await t.oauth.revoke(clientId, a.tokens.refresh_token);
+    expect(t.events.subscriptionCount()).toBe(2);
+    expect(await t.oauth.verifyAccessToken(current.access_token)).toBeDefined();
+    await signIn(t.fetch, "Write only", "brain:write", client);
+    await t.oauth.revoke(clientId, current.refresh_token);
+    expect(t.sql.all("SELECT user_id FROM event_subscriptions")).toEqual([{ user_id: other }]);
+    await a.client.close();
+  });
+
+  it("rolls back token revocation if subscription cleanup fails", async () => {
+    const t = setup();
+    const a = await agent(t);
+    const { reference } = (await a.call("create_brain", { project: "Device" })).body;
+    await a.rpc("events/subscribe", subscribeParams(reference));
+    t.sql.run(`CREATE TEMP TRIGGER fail_cleanup BEFORE DELETE ON event_subscriptions
+               BEGIN SELECT RAISE(ABORT, 'storage error'); END`);
+    const revoke = () => t.oauth.revoke(a.tokens.clientId, a.tokens.access_token);
+    await expect(revoke()).rejects.toThrow("storage error");
+    expect(await t.oauth.verifyAccessToken(a.tokens.access_token)).toBeDefined();
+    expect(t.events.subscriptionCount()).toBe(1);
+    t.sql.run("DROP TRIGGER fail_cleanup");
+    await revoke();
+    expect(await t.oauth.verifyAccessToken(a.tokens.access_token)).toBeUndefined();
+    expect(t.events.subscriptionCount()).toBe(0);
+    await a.client.close();
   });
 });
 
@@ -498,7 +572,7 @@ describe.each(["brain.changed", "request.opened"] as const)("%s delivery in flig
     const { t, a, finish } = await pendingBatch(name);
     const user = t.store.findUserByEmail(OWNER.email)!.id;
     const signInId = t.oauth.listConnections(user).items[0]!.id;
-    expect(t.oauth.disconnect(user, signInId, BASE)).toBe(true);
+    expect(t.oauth.disconnect(user, signInId)).toBe(true);
     await signIn(t.fetch, "Reconnected", "brain:read", { clientId: a.tokens.clientId, redirect: "http://127.0.0.1:9999/callback" });
     expect(await finish(204)).toBeNull();
     expect(t.events.subscriptionCount()).toBe(0);
@@ -650,6 +724,54 @@ describe("API key webhooks", () => {
     } as never, z.object({ id: z.string() }));
     return { client, subscribe, key, revoke: () => t.apiKeys.revoke(userId, summary.id), userId };
   }
+
+  it("rejects a subscription when the API key is revoked during callback verification", async () => {
+    const arrived = deferred<string>();
+    const pending = deferred<Response>();
+    const t = setup((hit) => {
+      if (hit.json.type !== "verification") return;
+      arrived.resolve(hit.json.challenge);
+      return pending.promise;
+    });
+    const a = await agent(t);
+    const { reference, project } = (await a.call("create_brain", { project: "Selected" })).body;
+    const bot = await receiver(t, "read", [project.token]);
+    const subscribe = bot.subscribe("brain.changed", { reference });
+    const challenge = await arrived.promise;
+    expect(bot.revoke()).toBe(true);
+    pending.resolve(Response.json({ challenge }));
+    await expect(subscribe).rejects.toMatchObject({ code: -32024 });
+    expect(t.events.subscriptionCount()).toBe(0);
+    await bot.client.close();
+    await a.client.close();
+  });
+
+  it("atomically retires just the revoked API key's subscriptions and releases its slots", async () => {
+    const t = setup(undefined, 0, { maxSubscriptionsPerUser: 2 });
+    const a = await agent(t);
+    const { reference } = (await a.call("create_brain", { project: "Allowed" })).body;
+    const bot = await receiver(t, "read");
+    const other = await receiver(t, "read");
+    await bot.subscribe("brain.changed", { reference });
+    await other.subscribe("brain.changed", { reference });
+    t.sql.run(`CREATE TEMP TRIGGER fail_cleanup BEFORE DELETE ON event_subscriptions
+               BEGIN SELECT RAISE(ABORT, 'storage error'); END`);
+    expect(bot.revoke).toThrow("storage error");
+    expect(await t.apiKeys.verify(bot.key)).toBeDefined();
+    expect(t.events.subscriptionCount()).toBe(2);
+    t.sql.run("DROP TRIGGER fail_cleanup");
+    expect(bot.revoke()).toBe(true);
+    expect(bot.revoke()).toBe(false);
+    expect(t.events.subscriptionCount()).toBe(1);
+    expect(await t.apiKeys.verify(bot.key)).toBeUndefined();
+    await a.rpc("events/subscribe", subscribeParams(reference));
+    await a.call("create_document", { reference, title: "After", markdown: "x" });
+    await t.events.deliver();
+    expect(t.hooks()).toHaveLength(2);
+    await other.client.close();
+    await bot.client.close();
+    await a.client.close();
+  });
 
   it.each(["read", "write"] as const)("delivers signed changes and requests within a %s key's project", async (access) => {
     const t = setup(undefined, Date.now());

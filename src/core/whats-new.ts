@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "retire-notifications",
+    type: "fixed",
+    title: "Keep old notifications off after reconnecting",
+    text: "Ending an app’s last sign-in with read access or revoking an API key removes its subscriptions. A message already sent may still arrive. To pick up where you left off, ask your agent to subscribe again with the last cursor it processed.",
+  },
+  {
+    date: "2026-12-20",
     id: "follow-updates",
     type: "new",
     title: "Follow updates in your RSS reader",
