@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "faster-project-and-item-reads",
+    type: "improved",
+    title: "Open a project and read selected items faster",
+    text: "Opening a project now loads only its tasks. Agents can also fetch several documents or requests together in one database lookup, in the order they asked for them.",
+  },
+  {
+    date: "2026-12-20",
     id: "end-image-transfers",
     type: "improved",
     title: "End temporary image transfers with a key",

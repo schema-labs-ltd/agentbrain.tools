@@ -61,6 +61,37 @@ describe("references", () => {
 });
 
 describe("projects", () => {
+  it("opens just the selected project with matching counts, activity and live document sizes", () => {
+    const { sql, alice, a1 } = setup();
+    let now = 1_800_000_000_000;
+    const store = new BrainStore(sql, DEFAULT_LIMITS, () => now++);
+    const first = store.createBrain(a1, { project: "First", title: "Earlier" });
+    const second = store.createBrain(a1, { project: "First", title: "Later" });
+    const deleted = store.createDocument(a1, second.reference, { title: "Removed", markdown: "old" }).document;
+    store.createDocument(a1, second.reference, { title: "One", markdown: "🌍" });
+    store.createDocument(a1, second.reference, { title: "Two", markdown: "two" });
+    store.deleteDocument(a1, second.reference, { id: deleted.id, baseRevision: 1 });
+    const closed = store.createBrain(a1, { project: "First", title: "Closed" });
+    store.closeBrain(a1, closed.reference, false);
+    const empty = store.openProject(alice, "Empty", true);
+    store.createBrain(a1, { project: "Unrelated" });
+    const summary = store.projectsOverview(alice);
+    const reads = vi.spyOn(sql, "all");
+    const { project, brains } = store.projectWithBrains(alice, " " + first.project.token.toUpperCase() + " ");
+    expect(project).toEqual(summary.find((p) => p.name === "First"));
+    expect(brains).toMatchObject([
+      { reference: second.reference, documents: 2, bytes: 7 },
+      { reference: first.reference, documents: 0, bytes: 0 },
+      { reference: closed.reference, status: "closed", documents: 0, bytes: 0 },
+    ]);
+    const rows = reads.mock.results.flatMap((r) => r.type === "return" ? r.value : []);
+    expect(rows).toHaveLength(4);
+    expect(rows.flatMap(Object.keys)).not.toContain("body");
+    reads.mockRestore();
+    expect(store.projectWithBrains(alice, empty.token)).toEqual({ project: summary.find((p) => p.token === empty.token), brains: [] });
+    expect(code(() => store.projectWithBrains(alice, "First"))).toBe("not_found");
+  });
+
   it("reuses the existing project token when the same name is used again", () => {
     const { store, alice, a1 } = setup();
     const first = store.openProject(alice, "AFX Markets", true);
@@ -164,6 +195,56 @@ describe("task indexes", () => {
     reads.mockRestore();
     expect(store.readDocuments(alice, reference, [first.id]).documents[0]?.markdown).toBe("🍏\0");
     expect(store.readRequests(alice, reference, [open.id]).requests).toEqual([open]);
+  });
+});
+
+describe("selected item reads", () => {
+  it("looks up a full selection with one authorised task read and one batched query", () => {
+    const { sql, store, a1, alice } = setup();
+    const { reference } = store.createBrain(a1, { project: "Collection" });
+    const docs = [], requests = [];
+    for (let n = 0; n < 50; n++) {
+      docs.push(store.createDocument(a1, reference, { title: "Note " + n, markdown: "Text " + n }).document.id);
+      requests.push(store.createRequest(a1, reference, { title: "Action " + n, to: "B", details: "Details " + n }).request.id);
+    }
+    docs.reverse();
+    requests.reverse();
+    const reads = vi.spyOn(sql, "all");
+    expect(store.readDocuments(alice, reference, docs).documents.map(d => d.id)).toEqual(docs);
+    expect(reads).toHaveBeenCalledTimes(2);
+    reads.mockClear();
+    expect(store.readRequests(alice, reference, requests).requests.map(r => r.id)).toEqual(requests);
+    expect(reads).toHaveBeenCalledTimes(2);
+    reads.mockRestore();
+  });
+
+  it("retains duplicate, whitespace and missing ID behaviour without loading unselected rows", () => {
+    const { sql, store, a1, alice, bob } = setup();
+    const { reference } = store.createBrain(a1, { project: "A" });
+    const other = store.createBrain(a1, { project: "B" }).reference;
+    const doc = (ref: string) => store.createDocument(a1, ref, { title: "Notes", markdown: "🌍\0body" }).document.id;
+    const request = (ref: string) => store.createRequest(a1, ref, { to: "Agent", title: "Task", details: "Details" }).request.id;
+    const keep = doc(reference), deleted = doc(reference), foreign = doc(other);
+    const completed = request(reference), outside = request(other);
+    doc(reference);
+    request(reference);
+    store.deleteDocument(a1, reference, { id: deleted, baseRevision: 1 });
+    const done = store.updateRequest(a1, reference, { id: completed, baseRevision: 1, status: "done", result: "OK" }).request;
+    expect(store.readDocuments(alice, reference, [])).toEqual({ documents: [], missing: [] });
+    expect(store.readRequests(alice, reference, [])).toEqual({ requests: [], missing: [] });
+    const reads = vi.spyOn(sql, "all");
+    const missing = [" " + keep, deleted, foreign, "absent", keep + "\0"];
+    const docs = store.readDocuments(alice, reference, [keep, ...missing, deleted, keep]);
+    expect(docs).toMatchObject({ documents: [{ id: keep, markdown: "🌍\0body" }], missing });
+    const requests = store.readRequests(alice, reference, [" " + completed, outside, " lost ", completed, outside]);
+    expect(requests).toEqual({ requests: [done, done], missing: [outside, " lost ", outside] });
+    expect(reads.mock.results.flatMap((r) => r.type === "return" ? r.value : [])).toHaveLength(4);
+    reads.mockRestore();
+    expect(code(() => store.readRequests(bob, reference, [completed, outside]))).toBe("forbidden");
+    expect(code(() => store.readDocuments(bob, reference, []))).toBe("forbidden");
+    store.closeBrain(a1, reference, false);
+    expect(code(() => store.readDocuments(alice, reference, [keep]))).toBe("brain_closed");
+    expect(code(() => store.readRequests(alice, reference, []))).toBe("brain_closed");
   });
 });
 
