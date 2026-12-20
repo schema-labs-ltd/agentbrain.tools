@@ -905,6 +905,41 @@ export class BrainStore {
       sections, hasMore, ...(hasMore ? { nextPage: page + 1 } : {}) };
   }
 
+  /** Keep the observed range and saved sources together. Pack only after releasing SQLite. */
+  historySnapshot(userId: string, reference: string, id: string, from: number, to: number) {
+    return this.sql.transaction(() => {
+      const brain = this.loadActiveBrain(userId, reference);
+      const range = one<{ current: number; first: number | null; last: number | null; count: number; bytes: number }>(
+        this.sql,
+        `SELECT d.revision AS current, MIN(r.revision) AS first, MAX(r.revision) AS last,
+                COUNT(r.revision) AS count, COALESCE(SUM(octet_length(r.body)), 0) AS bytes
+         FROM documents d LEFT JOIN revisions r ON r.brain_id = d.brain_id AND r.document_id = d.id
+         WHERE d.brain_id = ? AND d.id = ? AND d.deleted = 0 GROUP BY d.revision`,
+        brain.id, id,
+      );
+      if (!range) throw new BrainError("not_found", "This document is unavailable.");
+      if (range.first !== from || range.last !== to || range.current !== to || range.count !== to - from + 1) {
+        throw new BrainError("conflict", "The saved history has changed. Reopen the document and review the available revisions.");
+      }
+      checkArchiveSize(range.bytes, range.count);
+      const rows = this.sql.all<RevisionRow & { description: string; source: Uint8Array | ArrayBuffer }>(
+        `SELECT revision, kind, title, description, summary, octet_length(body) AS bytes, actor, created_at,
+                CAST(body AS BLOB) AS source
+         FROM revisions WHERE brain_id = ? AND document_id = ? ORDER BY revision`,
+        brain.id, id,
+      );
+      return {
+        reference: formatReference(brain.project_id, brain.id),
+        documentId: id,
+        exportedAt: iso(this.now()),
+        revisions: rows.map(row => {
+          const { client, ...info } = revisionInfo(row);
+          return { ...info, description: row.description, source: toBytes(row.source) };
+        }),
+      };
+    });
+  }
+
   /** A fixed saved revision prevents a concurrent edit from mixing two drafts. */
   readRevisionPart(userId: string, reference: string, id: string, revision: number, offset = 0, maxBytes = 4096, endOffset?: number) {
     const brain = this.loadActiveBrain(userId, reference);

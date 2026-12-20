@@ -12,8 +12,7 @@ function label(title: string): string {
   return title.replace(/[\p{Cc}\p{Bidi_Control}\p{Zl}\p{Zp}]/gu, " ");
 }
 
-/** Package the saved snapshot without fetching image URLs or rewriting the owner's Markdown. */
-export function taskArchive({ snapshot, files }: ReturnType<BrainStore["archiveSnapshot"]>): Uint8Array {
+function archive() {
   const entries: Record<string, Uint8Array> = Object.create(null);
   const encoder = new TextEncoder();
   let bytes = 0;
@@ -25,6 +24,35 @@ export function taskArchive({ snapshot, files }: ReturnType<BrainStore["archiveS
     return path;
   }
 
+  // Raster files are already compressed. Keep downloads simple and bound the
+  // amount of CPU work on the server while packaging the files.
+  return { add, finish: () => zipSync(entries, { level: 0 }) };
+}
+
+export function historyArchive(snapshot: ReturnType<BrainStore["historySnapshot"]>): Uint8Array {
+  const { add, finish } = archive();
+  const index = [
+    "Document history", snapshot.reference, "document:" + snapshot.documentId,
+    "Saved " + snapshot.exportedAt, "",
+    "Retained revisions only. Images stay linked. See manifest.json for metadata.",
+    "Keep this copy private. Closing the task does not delete it.", "",
+  ];
+  const revisions = snapshot.revisions.map(({ source, ...item }) => {
+    const path = add(`r${item.revision}.md`, source);
+    index.push(`${path}   ${label(item.title)} (revision ${item.revision})`,
+      `  ${item.at}   ${label(item.kind)} by ${label(item.clientName ?? "Unnamed client")}`);
+    if (item.summary) index.push("  " + label(item.summary));
+    index.push("");
+    return { ...item, path };
+  });
+  add("index.txt", index.join("\n"));
+  add("manifest.json", JSON.stringify({ format: "agentbrain-document-history/1", ...snapshot, revisions }, null, 2) + "\n");
+  return finish();
+}
+
+/** Package the saved snapshot without fetching image URLs or rewriting the owner's Markdown. */
+export function taskArchive({ snapshot, files }: ReturnType<BrainStore["archiveSnapshot"]>): Uint8Array {
+  const { add, finish } = archive();
   const { reference, project, title, description, createdAt, exportedAt, finalCursor: cursor } = snapshot;
   const index = [
     label(title ?? "Untitled task"),
@@ -61,6 +89,5 @@ export function taskArchive({ snapshot, files }: ReturnType<BrainStore["archiveS
   const manifest = { format: "agentbrain-archive/1", reference, project, title, description, createdAt, exportedAt, cursor, documents, images, requests };
   add("index.txt", index.join("\n") + "\n");
   add("manifest.json", JSON.stringify(manifest, null, 2) + "\n");
-  // The largest files are already compressed raster images. Store them without another compression pass.
-  return zipSync(entries, { level: 0 });
+  return finish();
 }

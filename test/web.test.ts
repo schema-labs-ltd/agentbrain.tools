@@ -649,6 +649,126 @@ describe("website", () => {
     await refused(path + suffix, 410);
   });
 
+  it("saves the reviewed history of one document with exact sources and safe filenames", async () => {
+    const t = testInstance({ LIMIT_REVISIONS_PER_DOCUMENT: "4" });
+    const { actor, brain: { reference }, userId } = await seed(t);
+    const { store } = t;
+    const cookie = await session(t);
+    const image = store.createImage(actor, reference, { title: "Unrelated image", data: testPicture() }).image;
+    store.createRequest(actor, reference, { to: "agent", title: "Unrelated request", details: "Private details" });
+    const markdown = "\uFEFF# Café 🗺️\r\n\r\n![Chart](image:" + image.id + ")\0  \r\n";
+    const author = { ...actor, clientId: "raw-id-not-for-export", clientName: "Field recorder" };
+    const title = "../../Rain\n\u202Etest";
+    const { id } = store.createDocument(author, reference, { title, markdown: "A pruned version" }).document;
+    const path = pathOf(reference) + "/documents/" + id;
+    const post = (suffix: string) => t.fetch(BASE + path + "/archive" + suffix, { method: "POST", headers: { origin: BASE, cookie } });
+    const view = async (suffix = "") => (await t.fetch(BASE + path + suffix, { headers: { cookie } })).text();
+    expect(await view()).not.toContain("Download history ZIP");
+    store.replaceDocument(author, reference, { id, baseRevision: 1, markdown, summary: "Initial map" });
+    store.renameDocument(author, reference, { id, baseRevision: 2, title: "Revised", description: "With a chart", summary: "New name" });
+    store.replaceDocument(author, reference, { id, baseRevision: 3, markdown: "" });
+    store.restoreDocument(author, reference, { id, baseRevision: 4, sourceRevision: 2, summary: "Restore the map" });
+    const before = store.getIndex(userId, reference);
+    const history = store.documentHistory(userId, reference, id);
+    for (const page of [await view(), await view("?revision=3")]) {
+      expect(page).toContain("Download history ZIP");
+      expect(page).toContain('method="post" action="' + path + '/archive?from=2&amp;to=5"');
+      expect(page).toContain("revisions 2 to 5");
+    }
+    const sqlReads = vi.spyOn(t.sql, "all");
+    const res = await post("?from=2&to=5");
+    const rows = sqlReads.mock.results.flatMap(r => r.type === "return" ? r.value : []);
+    sqlReads.mockRestore();
+    expect(rows.filter(row => "source" in row)).toHaveLength(4);
+    expect(rows.some(row => "body" in row || "public_token" in row || "details" in row)).toBe(false);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/zip");
+    expect(res.headers.get("content-disposition")).toBe('attachment; filename="agentbrain-' + id + '-r2-r5.zip"');
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    expect(res.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(res.headers.get("cross-origin-resource-policy")).toBe("same-origin");
+    const archive = unzipSync(new Uint8Array(await res.arrayBuffer()));
+    expect(Object.keys(archive).sort()).toEqual(["index.txt", "manifest.json", "r2.md", "r3.md", "r4.md", "r5.md"]);
+    const manifest = JSON.parse(strFromU8(archive["manifest.json"]!));
+    const index = strFromU8(archive["index.txt"]!);
+    expect(index).toContain("r2.md");
+    expect(index).toContain("Restore the map");
+    expect(index).not.toMatch(/\u202e|Rain\ntest/);
+    expect(manifest).toMatchObject({ format: "agentbrain-document-history/1", reference, documentId: id });
+    expect(manifest.revisions.map((r: { revision: number }) => r.revision)).toEqual([2, 3, 4, 5]);
+    for (const [i, source] of [markdown, markdown, "", markdown].entries()) {
+      const revision = i + 2;
+      const path = "r" + revision + ".md";
+      const { client, ...info } = history.revisions.find(r => r.revision === revision)!;
+      expect(manifest.revisions[i]).toEqual({ ...info, path, description: store.readRevision(userId, reference, id, revision).description });
+      expect(Buffer.from(archive[path]!)).toEqual(Buffer.from(source));
+    }
+    expect(JSON.stringify(manifest) + index).not.toMatch(/raw-id-not-for-export|Unrelated|Private details|pruned version|Second \*\*version|\/i\//);
+    expect(store.getIndex(userId, reference)).toEqual(before);
+    expect(store.documentHistory(userId, reference, id)).toEqual(history);
+  });
+
+  it("requires a fresh owner POST for a complete, unchanged document history", async () => {
+    const t = testInstance();
+    const { actor, brain: { reference }, docId: id } = await seed(t);
+    const path = pathOf(reference) + "/documents/" + id;
+    const range = "?from=1&to=2";
+    const archive = path + "/archive";
+    const cookie = await session(t);
+    const post = (at: string, headers: Record<string, string>) => t.fetch(BASE + at, { method: "POST", headers });
+    const expired = await post(archive + range, { origin: BASE });
+    expect(expired.status).toBe(303);
+    expect(expired.headers.get("location")).toBe("/login?next=" + encodeURIComponent(path));
+    expect((await t.fetch(BASE + archive + range, { headers: { cookie } })).status).toBe(404);
+    const refused = async (at: string, status: number, headers: Record<string, string> = { origin: BASE }) => {
+      const res = await post(at, { cookie, ...headers });
+      expect(res.status, at).toBe(status);
+      expect(res.headers.has("content-disposition")).toBe(false);
+      expect(res.headers.get("cache-control")).toContain("no-store");
+      expect(await res.text()).not.toContain("Second **version**");
+    };
+    for (const suffix of ["", "?from=2", "?to=2", "?from=0&to=2", "?from=2&to=1", "?from=2&to=2",
+      "?from=1.0&to=2", "?from=1&from=1&to=2", "?from=1&to=1&to=2"]) await refused(archive + suffix, 400);
+    await refused(archive + range, 403, {});
+    await refused(archive + range, 403, { origin: "https://other.test" });
+    await refused(path + "-missing/archive" + range, 404);
+    const other = { ...actor, userId: t.store.upsertUser("other@example.test", "unused") };
+    const hidden = t.store.createBrain(other, { project: "Other" });
+    await refused(pathOf(hidden.reference) + "/documents/" + id + "/archive" + range, 403);
+    t.store.replaceDocument(actor, reference, { id, baseRevision: 2, markdown: "Another draft" });
+    await refused(archive + range, 409);
+    await refused(archive + "?from=2&to=3", 409);
+    t.sql.run("DELETE FROM revisions WHERE document_id = ? AND revision = 2", id);
+    await refused(archive + "?from=1&to=3", 409);
+    t.store.deleteDocument(actor, reference, { id, baseRevision: 3 });
+    await refused(archive + range, 404);
+    t.store.closeBrain(actor, reference, false);
+    await refused(archive + range, 410);
+  });
+
+  it("rejects an oversized document history before reading revision bodies", async () => {
+    const t = testInstance();
+    const { brain: { reference }, docId: id } = await seed(t);
+    const cookie = await session(t);
+    t.sql.run(
+      'WITH RECURSIVE counter(n) AS (SELECT 3 UNION ALL SELECT n+1 FROM counter WHERE n<1001) ' +
+      'INSERT INTO revisions SELECT brain_id, document_id, n, kind, title, description, body, summary, actor, created_at ' +
+      'FROM revisions, counter WHERE document_id = ? AND revision = 2', id,
+    );
+    t.sql.run("UPDATE documents SET revision = 1001 WHERE id = ?", id);
+    const reads = vi.spyOn(t.sql, "all");
+    const res = await t.fetch(BASE + pathOf(reference) + "/documents/" + id + "/archive?from=1&to=1001", {
+      method: "POST", headers: { cookie, origin: BASE },
+    });
+    const rows = reads.mock.results.flatMap(r => r.type === "return" ? r.value : []);
+    reads.mockRestore();
+    expect(rows.some(row => "body" in row || "source" in row)).toBe(false);
+    expect(res.status).toBe(413);
+    expect(res.headers.has("content-disposition")).toBe(false);
+    expect(await res.text()).toContain("1,000");
+  });
+
   it("offers an active task as a private ZIP without closing or changing it", async () => {
     const t = testInstance();
     const { brain, userId } = await seed(t);
