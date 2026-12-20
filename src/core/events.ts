@@ -238,6 +238,8 @@ export interface EventPrincipal {
 export class EventService {
   private running: Promise<number | null> | undefined;
   private rerun = false;
+  /** Subscription IDs are stable across renewals. Discard the old snapshot for the rest of this serial pass. */
+  private readonly superseded = new Set<string>();
   private readonly opts: Required<Omit<EventOptions, "checkCallbackUrl">> & Pick<EventOptions, "checkCallbackUrl">;
 
   constructor(
@@ -273,7 +275,7 @@ export class EventService {
       throw eventError(EVENT_ERRORS.InvalidParams, 'delivery.secret must be "whsec_" followed by base64 of 24 to 64 bytes.');
     }
     if (!principal.canRead) throw eventError(EVENT_ERRORS.Forbidden, "This connection was not granted the brain:read permission.");
-    const feed = this.feedFor(principal, name, args);
+    const start = this.feedFor(principal, name, args).last;
     if (principal.allowProject && !args.reference) {
       // A project-limited API key cannot hold a subscription that spans every brain.
       throw eventError(EVENT_ERRORS.Forbidden, "This API key is limited to some projects, so request.opened needs a reference to one brain.");
@@ -286,17 +288,14 @@ export class EventService {
       }
     }
     const id = await this.subscriptionId(principal, name, args, url.toString());
-    const existing = one<SubRow>(this.sql, `SELECT * FROM event_subscriptions WHERE id = ?`, id);
-    if (!existing) {
-      const count = one<{ n: number }>(this.sql, `SELECT COUNT(*) AS n FROM event_subscriptions WHERE user_id = ?`, principal.userId)!.n;
-      if (count >= this.opts.maxSubscriptionsPerUser) {
-        throw eventError(EVENT_ERRORS.ResourceExhausted, "Too many event subscriptions.", { limit: "subscriptions", max: this.opts.maxSubscriptionsPerUser });
-      }
-    }
+    this.checkCapacity(principal.userId, id);
     await this.verifyCallback(principal.userId, url.toString(), id, secret as string);
 
-    // Cursor: resume after the given position, otherwise keep the current position (or start at now).
-    let deliveredSeq = existing ? Math.min(existing.delivered_seq, feed.last) : feed.last;
+    // Delivery and other renewals can finish during validation. Read the current state together,
+    // keeping the original start position for events created while verifying a new subscription.
+    const feed = this.feedFor(principal, name, args);
+    const existing = this.checkCapacity(principal.userId, id);
+    let deliveredSeq = Math.min(existing?.delivered_seq ?? start, feed.last);
     if (params.cursor !== undefined && params.cursor !== null) deliveredSeq = feed.parseCursor(params.cursor);
     const truncated = deliveredSeq < feed.oldest - 1;
     if (truncated) deliveredSeq = feed.oldest - 1;
@@ -325,6 +324,7 @@ export class EventService {
       now,
       now,
     );
+    this.invalidateDelivery(id);
     return { id, refreshBefore: new Date(expiresAt).toISOString(), cursor: String(deliveredSeq), truncated };
   }
 
@@ -333,6 +333,7 @@ export class EventService {
     const url = this.deliveryUrl(params);
     const id = await this.subscriptionId(principal, name, args, url.toString());
     this.sql.run(`DELETE FROM event_subscriptions WHERE id = ? AND user_id = ?`, id, principal.userId);
+    this.invalidateDelivery(id);
     return {};
   }
 
@@ -380,6 +381,12 @@ export class EventService {
 
   // ---------------------------------------------------------------- delivery
 
+  private invalidateDelivery(id: string) {
+    if (!this.running) return;
+    this.superseded.add(id);
+    this.rerun = true;
+  }
+
   /**
    * Deliver every pending event. Safe to call often: concurrent calls share one
    * run. Returns the time (ms) of the next retry that is due, or null if nothing waits.
@@ -394,10 +401,12 @@ export class EventService {
         let next: number | null = null;
         do {
           this.rerun = false;
+          this.superseded.clear();
           next = await this.deliverOnce();
         } while (this.rerun);
         return next;
       } finally {
+        this.superseded.clear();
         this.running = undefined;
       }
     })();
@@ -409,6 +418,7 @@ export class EventService {
     this.sql.run(`DELETE FROM event_subscriptions WHERE expires_at <= ?`, now);
     const subs = this.sql.all<SubRow>(`SELECT * FROM event_subscriptions WHERE next_attempt_at <= ? ORDER BY next_attempt_at, id`, now);
     for (const sub of subs) {
+      if (this.superseded.has(sub.id)) continue;
       if (!this.accessAlive(sub)) {
         this.drop(sub.id);
         continue;
@@ -429,7 +439,7 @@ export class EventService {
       const reference = formatReference(brain.project_id, brain.id);
       if (brain.status !== "active") {
         if (brain.status !== "closed") continue; // closing right now; try again on the next run
-        const closed = await this.send(sub, `evt_closed_${brain.id}`, {
+        await this.send(sub, `evt_closed_${brain.id}`, {
           reference,
           brainTitle: null,
           type: "brain.closed",
@@ -442,12 +452,14 @@ export class EventService {
           at: new Date(now).toISOString(),
           note: `${PAYLOAD_NOTE} The brain is closed and its content deleted; this subscription has ended.`,
         }, null);
-        if (closed !== "retry") this.drop(sub.id);
         continue;
       }
       let seq = sub.delivered_seq;
       const oldest = one<{ seq: number | null }>(this.sql, `SELECT MIN(seq) AS seq FROM events WHERE brain_id = ?`, brain.id)?.seq ?? brain.last_seq + 1;
-      if (seq < oldest - 1) seq = oldest - 1; // events older than the retained history are gone
+      if (seq < oldest - 1) {
+        seq = oldest - 1; // events older than the retained history are gone
+        this.sql.run(`UPDATE event_subscriptions SET delivered_seq = ? WHERE id = ?`, seq, sub.id);
+      }
       const rows = this.sql.all<EventRow>(
         `SELECT id, seq, type, document_id, revision, actor, created_at FROM events WHERE brain_id = ? AND seq > ? ORDER BY seq LIMIT ?`,
         brain.id,
@@ -455,21 +467,8 @@ export class EventService {
         BATCH + 1,
       );
       if (rows.length > BATCH) this.rerun = true;
-      let dropped = false;
       for (const row of rows.slice(0, BATCH)) {
-        const outcome = await this.send(sub, row.id, this.payload(reference, brain.id, brain.title, row), String(row.seq));
-        if (outcome === "gone") {
-          this.drop(sub.id);
-          dropped = true;
-          break;
-        }
-        if (outcome === "retry") break;
-        seq = row.seq;
-        this.sql.run(`UPDATE event_subscriptions SET delivered_seq = ?, attempts = 0, next_attempt_at = 0 WHERE id = ?`, seq, sub.id);
-        sub.attempts = 0;
-      }
-      if (!dropped && seq !== sub.delivered_seq) {
-        this.sql.run(`UPDATE event_subscriptions SET delivered_seq = MAX(delivered_seq, ?) WHERE id = ?`, seq, sub.id);
+        if (!await this.send(sub, row.id, this.payload(reference, brain.id, brain.title, row), row.seq)) break;
       }
     }
     const waiting = one<{ t: number | null }>(this.sql, `SELECT MIN(next_attempt_at) AS t FROM event_subscriptions WHERE next_attempt_at > ?`, now);
@@ -555,37 +554,48 @@ export class EventService {
     };
   }
 
-  /** POST one event. "ok" acknowledges it, "skip" gives up on it, "gone" ends the subscription, "retry" backs off. */
-  private async send(sub: SubRow, eventId: string, data: Record<string, unknown>, cursor: string | null): Promise<"ok" | "skip" | "gone" | "retry"> {
+  /** POST one event and commit its outcome together. A false result stops this batch. */
+  private async send(sub: SubRow, eventId: string, data: Record<string, unknown>, seq: number | null): Promise<boolean> {
+    if (this.superseded.has(sub.id)) return false;
+    const cursor = seq === null ? null : String(seq);
     const body = JSON.stringify({ eventId, name: sub.name, timestamp: new Date(this.now()).toISOString(), data, cursor });
-    if (new TextEncoder().encode(body).length > MAX_BODY_BYTES) return "skip";
-    let status = 0;
-    try {
-      const res = await this.post(sub.url, sub.id, eventId, body, JSON.parse(sub.secrets) as string[]);
-      status = res.status;
-      await res.body?.cancel().catch(() => undefined);
-    } catch {
-      status = 0;
+    let status = 413;
+    if (new TextEncoder().encode(body).length <= MAX_BODY_BYTES) {
+      try {
+        const request = await this.signedRequest(sub.id, eventId, body, JSON.parse(sub.secrets) as string[]);
+        if (this.superseded.has(sub.id)) return false;
+        const res = await this.fetchFn(sub.url, request);
+        status = res.status;
+        await res.body?.cancel().catch(() => undefined);
+      } catch {
+        status = 0;
+      }
     }
-    if (status >= 200 && status < 300) return "ok";
-    if (status === 410) return "gone";
-    if (status === 413) return "skip";
-    const attempts = sub.attempts + 1;
-    if (attempts >= this.opts.maxAttempts) {
-      sub.attempts = 0;
-      this.sql.run(`UPDATE event_subscriptions SET attempts = 0, next_attempt_at = 0 WHERE id = ?`, sub.id);
-      return "skip";
+
+    // No awaits between checking the snapshot and applying the result, even for a late 410.
+    if (this.superseded.has(sub.id)) return false;
+    const retryable = (status < 200 || status >= 300) && status !== 410 && status !== 413;
+    if (retryable && sub.attempts + 1 < this.opts.maxAttempts) {
+      const attempts = sub.attempts + 1;
+      const backoff = Math.min(1000 * 2 ** attempts, 60 * 60 * 1000);
+      this.sql.run(`UPDATE event_subscriptions SET attempts = ?, next_attempt_at = ? WHERE id = ?`, attempts, this.now() + backoff, sub.id);
+      return false;
     }
-    sub.attempts = attempts;
-    const backoff = Math.min(1000 * 2 ** attempts, 60 * 60 * 1000);
-    this.sql.run(`UPDATE event_subscriptions SET attempts = ?, next_attempt_at = ? WHERE id = ?`, attempts, this.now() + backoff, sub.id);
-    return "retry";
+    if (status === 410 || seq === null) {
+      this.drop(sub.id);
+      return false;
+    }
+    // Acknowledgement, oversized event or exhausted retries. Advance to the next event.
+    this.sql.run(`UPDATE event_subscriptions SET delivered_seq = ?, attempts = 0, next_attempt_at = 0 WHERE id = ?`, seq, sub.id);
+    sub.attempts = 0;
+    sub.delivered_seq = seq;
+    return true;
   }
 
-  private async post(url: string, subscriptionId: string, webhookId: string, body: string, secrets: string[]): Promise<Response> {
+  private async signedRequest(subscriptionId: string, webhookId: string, body: string, secrets: string[]): Promise<RequestInit> {
     const timestamp = Math.floor(this.now() / 1000);
     const signatures = await Promise.all(secrets.map((s) => signWebhook(s, webhookId, timestamp, body)));
-    return this.fetchFn(url, {
+    return {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -598,7 +608,7 @@ export class EventService {
       body,
       redirect: "manual",
       signal: AbortSignal.timeout(this.opts.requestTimeoutMs),
-    });
+    };
   }
 
   // ---------------------------------------------------------------- helpers
@@ -698,22 +708,11 @@ export class EventService {
     const args = JSON.parse(sub.args) as { to: string };
     const page = this.store.requestFeed(sub.user_id, { to: args.to, brainId: sub.brain_id || undefined, after: sub.delivered_seq, limit: BATCH });
     if (page.raw >= BATCH) this.rerun = true;
-    let complete = true;
     for (const item of page.items) {
-      const outcome = await this.send(sub, item.request.id, requestPayload(item), String(item.seq));
-      if (outcome === "gone") {
-        this.drop(sub.id);
-        return;
-      }
-      if (outcome === "retry") {
-        complete = false;
-        break;
-      }
-      this.sql.run(`UPDATE event_subscriptions SET delivered_seq = ?, attempts = 0, next_attempt_at = 0 WHERE id = ?`, item.seq, sub.id);
-      sub.attempts = 0;
+      if (!await this.send(sub, item.request.id, requestPayload(item), item.seq)) return;
     }
     // Once every matching request is delivered, move past rows that matched nothing.
-    if (complete && page.last > sub.delivered_seq) {
+    if (!this.superseded.has(sub.id) && page.last > sub.delivered_seq) {
       this.sql.run(`UPDATE event_subscriptions SET delivered_seq = MAX(delivered_seq, ?) WHERE id = ?`, page.last, sub.id);
     }
   }
@@ -728,6 +727,15 @@ export class EventService {
     }
   }
 
+  private checkCapacity(userId: string, id: string): SubRow | undefined {
+    const existing = one<SubRow>(this.sql, `SELECT * FROM event_subscriptions WHERE id = ?`, id);
+    if (existing) return existing;
+    const count = one<{ n: number }>(this.sql, `SELECT COUNT(*) AS n FROM event_subscriptions WHERE user_id = ?`, userId)!.n;
+    if (count >= this.opts.maxSubscriptionsPerUser) {
+      throw eventError(EVENT_ERRORS.ResourceExhausted, "Too many event subscriptions.", { limit: "subscriptions", max: this.opts.maxSubscriptionsPerUser });
+    }
+  }
+
   private async subscriptionId(principal: EventPrincipal, name: string, args: SubArgs, url: string): Promise<string> {
     return `sub_${(await sha256Hex(JSON.stringify([principal.userId, principal.clientId, url, name, canonicalJson(args)]))).slice(0, 32)}`;
   }
@@ -738,7 +746,8 @@ export class EventService {
     const body = JSON.stringify({ type: "verification", challenge });
     let res: Response;
     try {
-      res = await this.post(url, subscriptionId, `msg_verification_${newOpaqueId()}`, body, [secret]);
+      const request = await this.signedRequest(subscriptionId, `msg_verification_${newOpaqueId()}`, body, [secret]);
+      res = await this.fetchFn(url, request);
     } catch (e) {
       const reason = e instanceof Error && (e.name === "TimeoutError" || e.name === "AbortError") ? "timeout" : "connection_refused";
       throw eventError(EVENT_ERRORS.CallbackEndpointError, "The callback URL could not be reached.", { reason });
