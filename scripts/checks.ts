@@ -32,7 +32,7 @@ export function selectChecks(paths: string[]) {
       ["scripts/oauth-metadata.ts", "scripts/docker-metadata.ts", "scripts/metadata-server.mjs", "test/oauth-metadata.test.ts"].includes(p),
     ),
     browser: all || server || client || paths.some((p) =>
-      ["playwright.config.ts", "test/helpers.ts", "test/browser-fixture.ts", "test/browser-server.ts"].includes(p) || p.endsWith(".browser.ts"),
+      ["playwright.config.ts", "test/helpers.ts"].includes(p) || /^test\/browser-.*\.ts$/.test(p) || p.endsWith(".browser.ts"),
     ),
   };
 }
