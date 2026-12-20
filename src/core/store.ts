@@ -621,26 +621,52 @@ export class BrainStore {
     userId: string,
     reference: string,
     ids: string[],
-  ): { documents: (DocumentSummary & { markdown: string; updatedBy: { client: string; clientName: string | null } })[]; missing: string[] } {
+    known?: { id: string; revision: number }[],
+  ): {
+    documents: (DocumentSummary & { markdown: string; updatedBy: { client: string; clientName: string | null } })[];
+    missing: string[];
+    unchanged?: string[];
+  } {
     const brain = this.loadActiveBrain(userId, reference);
-    if (!ids.length) return { documents: [], missing: [] };
-    const documents = [];
-    const missing: string[] = [];
-    const selected = [...new Set(ids)];
-    const rows = this.sql.all<DocRow>(
-      `SELECT * FROM documents WHERE brain_id = ? AND deleted = 0 AND id IN (${selected.map(() => "?").join(",")})`,
+    const selection = new Set(ids);
+    const hints = known ?? [];
+    const seen = new Set<string>();
+    for (const { id, revision } of hints) {
+      if (!selection.has(id) || seen.has(id) || !Number.isSafeInteger(revision) || revision < 1) {
+        throw new BrainError("invalid_request", "Give one positive known revision per selected document that you already have.");
+      }
+      seen.add(id);
+    }
+    if (!selection.size) return known ? { documents: [], missing: [], unchanged: [] } : { documents: [], missing: [] };
+    const selected = [...selection];
+    // A live document's body is never NULL. Use that marker only for exact matches,
+    // so SQLite can check and return the selection in one snapshot without copying those bodies.
+    const body = hints.length
+      ? `CASE WHEN (id, revision) IN (VALUES ${hints.map(() => "(?, ?)").join(",")}) THEN NULL ELSE body END`
+      : "body";
+    const rows = this.sql.all<DocSummaryRow & { body: string | null; updated_by: string }>(
+      `SELECT id, title, description, revision, bytes, updated_at, updated_by, ${body} AS body
+       FROM documents WHERE brain_id = ? AND deleted = 0 AND id IN (${selected.map(() => "?").join(",")})`,
+      ...hints.flatMap(hint => [hint.id, hint.revision]),
       brain.id, ...selected,
     );
     const byId = new Map(rows.map((row) => [row.id, row]));
+    const documents = [];
+    const missing: string[] = [];
+    const unchanged: string[] = [];
     for (const id of selected) {
       const doc = byId.get(id);
       if (!doc) {
         missing.push(id);
         continue;
       }
+      if (doc.body === null) {
+        unchanged.push(id);
+        continue;
+      }
       documents.push({ ...docSummary(doc), markdown: doc.body, updatedBy: parseActor(doc.updated_by) });
     }
-    return { documents, missing };
+    return known ? { documents, missing, unchanged } : { documents, missing };
   }
 
   createDocument(

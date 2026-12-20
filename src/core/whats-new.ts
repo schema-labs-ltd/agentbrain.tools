@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "refresh-selected-documents",
+    type: "improved",
+    title: "Refresh documents without downloading unchanged text",
+    text: "Agents that have already read a document can check its revision and receive the full text only if it changed. The same check also tells them which copies to discard after a deletion.",
+  },
+  {
+    date: "2026-12-20",
     id: "quieter-reads",
     type: "improved",
     title: "Less work when agents check for updates",

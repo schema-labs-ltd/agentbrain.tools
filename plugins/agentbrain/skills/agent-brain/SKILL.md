@@ -28,6 +28,8 @@ Every practice below follows from one test: **could a new agent, reading only th
 3. Keep each document's revision; you need it to write.
 4. Summarise for the user where things stand, then do what they asked.
 
+To refresh complete copies from this task on this server, pass `known_revisions` to `read_documents` alongside `document_ids`. For each copy you still have, give its `document_id` and `revision`. Reuse only IDs in `unchanged`, replace copies from `documents` and discard IDs in `missing`. Omit hints for partial text or revisions seen only in the index.
+
 For a long document, use `document_history` with the `reference`, `document_id`, exact `revision` and `max_bytes: 4096`. While `hasMore` is true, pass `nextOffset` as `offset` with the same revision. Read the complete text before replacing a document.
 
 ### Finding a task by phrase
