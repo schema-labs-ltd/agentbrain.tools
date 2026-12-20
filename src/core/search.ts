@@ -92,9 +92,9 @@ export function searchLive(sql: Sql, userId: string, query: string, page: number
 
   // Apply the same account and key restrictions before either lookup. A hidden
   // result must never take a place on a page or change the continuation flag.
-  // For a request allowlist, use the project IDs even when the owner has
+  // For a project allowlist, use the project IDs even when the owner has
   // many other projects. The + leaves the owner comparison as a filter.
-  const projects = [type === "requests" && scope.allowedProjects ? "+user_id = ?" : "user_id = ?"];
+  const projects = [scope.allowedProjects ? "+user_id = ?" : "user_id = ?"];
   const params: SqlValue[] = [userId];
   if (scope.allowedProjects) {
     projects.push("id IN (SELECT value FROM json_each(?))");
@@ -108,9 +108,10 @@ export function searchLive(sql: Sql, userId: string, query: string, page: number
   params.push(userId);
   const brainId = ref?.brainId ?? scope.brainId;
   if (brainId) params.push(brainId);
-  // Scoped request searches should start from the selected project or task,
-  // even on a new database where the planner has no row counts yet.
-  const byTask = type === "requests" && !!(brainId || projectId || scope.allowedProjects);
+  // A grant can cover a small fraction of the owner's tasks. Start from
+  // those projects even when SQLite has no statistics. Scoped requests also
+  // benefit from task-first lookups instead of walking the whole account feed.
+  const byTask = !!scope.allowedProjects || (type === "requests" && !!(brainId || projectId));
   const projectJoin = byTask && !brainId ? "CROSS JOIN brains b INDEXED BY brains_active_project" : "JOIN brains b";
   const source = `WITH owned AS (
        SELECT id, name, created_at FROM projects WHERE ${projects.join(" AND ")}
@@ -144,7 +145,7 @@ export function searchLive(sql: Sql, userId: string, query: string, page: number
        SELECT project_id, id, NULL, title, description, NULL, updated_at FROM active
        UNION ALL
        SELECT b.project_id, b.id, d.id, d.title, d.description, d.body, d.updated_at
-       FROM active b JOIN documents d ON d.brain_id = b.id WHERE d.deleted = 0
+       FROM active b ${byTask ? "CROSS " : ""}JOIN documents d ON d.brain_id = b.id WHERE d.deleted = 0
      ), term AS (SELECT lower(?) needle),
      metadata AS (
        SELECT projectId, brainId, documentId, updated, body, needle,

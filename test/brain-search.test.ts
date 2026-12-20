@@ -95,6 +95,59 @@ describe("search_brains", () => {
     for (const hit of all) expect(hit).toMatchObject({ match: { field: "markdown", revision: 1, offset: 33000 } });
   });
 
+  it.each(["work", "images"] as const)("starts %s searches in the projects granted to the agent", async type => {
+    const { store, sql, brain, document, reader, actor } = await setup();
+    const { userId } = actor;
+    const query = "Tidal survey";
+    const a = brain("Coast"), b = brain("Island");
+    const data = testPicture().slice(0, 128);
+    const add = (reference: string, title: string) => type === "work"
+      ? document(reference, title, query)
+      : store.createImage(actor, reference, { title, description: query, data }).image.id;
+    const ids = [a, b].flatMap(task => Array.from({ length: 11 }, (_, i) => add(task.reference, "Field " + i)));
+    sql.transaction(() => {
+      for (let i = 0; i < 80; i++) {
+        const other = brain("Station " + i);
+        for (let j = 0; j < 3; j++) add(other.reference, query);
+      }
+    });
+    const foreign = store.upsertUser("another@example.test", "unused");
+    const wrongTask = brain(a.project.token, query);
+    const wrongProject = brain("Private", query);
+    for (const task of [wrongTask, wrongProject]) add(task.reference, query);
+    sql.run("UPDATE brains SET user_id = ? WHERE id = ?", foreign, wrongTask.reference.split(".")[1]!);
+    sql.run("UPDATE projects SET user_id = ? WHERE id = ?", foreign, wrongProject.project.token);
+    const both = [a.project.token, b.project.token];
+    const hidden = [...both, wrongProject.project.token];
+    for (const analysed of [false, true]) {
+      if (analysed) sql.run("ANALYZE");
+      for (const allowedProjects of [[a.project.token], both, hidden]) {
+        const calls = vi.spyOn(sql, "all");
+        const found = store.searchBrains(userId, { type, query, allowedProjects });
+        const statement = calls.mock.calls.find(([q]) => q.includes("WITH owned AS"));
+        calls.mockRestore();
+        expect(found.hits).toHaveLength(allowedProjects.length === 1 ? 11 : 20);
+        const [q, ...args] = statement!;
+        const plan = sql.all<{ detail: string }>("EXPLAIN QUERY PLAN " + q, ...args).map(r => r.detail).join("\n");
+        expect(plan).not.toMatch(/SEARCH b .*\(user_id=\?\)|SCAN b\b/);
+        expect(plan).toMatch(/SEARCH b .*\(project_id=\?\)/);
+        expect(plan).toMatch(type === "work" ? /SEARCH d .*\(brain_id=\?\)/ : /SEARCH i .*\(brain_id=\?\)/);
+        if (!analysed) expect(plan).not.toMatch(/SCAN projects\b|SEARCH projects .*\(user_id=\?\)/);
+      }
+    }
+    const { search } = await reader(both);
+    const first = await search(query, { type, include_location: true });
+    const second = await search(query, { type, page: first.nextPage, include_location: true });
+    const all = [...first.hits, ...second.hits];
+    expect(all.map(row => row.documentId ?? row.imageId).sort()).toEqual(ids.sort());
+    expect(all.every(row => row.excerpt === query && row.match.field === (type === "work" ? "markdown" : "description"))).toBe(true);
+    expect(second.nextPage).toBeNull();
+    expect(store.searchBrains(userId, { type, query, allowedProjects: [] }).hits).toEqual([]);
+    expect(store.searchBrains(userId, { type, query, allowedProjects: [b.project.token], reference: a.reference }).hits).toEqual([]);
+    store.closeBrain(actor, b.reference, false);
+    expect((await search(query, { type })).hits).toHaveLength(11);
+  });
+
   it("looks up scoped request text by active task before and after SQLite statistics", async () => {
     const { store, sql, brain, actor, reader } = await setup();
     const { userId } = actor;
