@@ -41,6 +41,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      typecheck: ${{ steps.typecheck.outcome }}
+      unit: ${{ steps.unit.outcome }}
+      build: ${{ steps.build.outcome }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -50,10 +54,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run typecheck
+      - id: typecheck
+        run: npm run typecheck
       - id: unit
         run: npm test
-      - run: npm run build
+      - id: build
+        run: npm run build
       - name: Keep the Vitest report
         if: always() && steps.unit.outcome != 'skipped'
         uses: actions/upload-artifact@v7
@@ -153,6 +159,7 @@ jobs:
     permissions:
       contents: read
     outputs:
+      runtime: ${{ steps.runtime.outcome }}
       upgrade: ${{ steps.upgrade.outcome }}
       channel: ${{ steps.channel.outcome }}
       events: ${{ steps.events.outcome }}
@@ -226,6 +233,9 @@ jobs:
 
   terraform:
     runs-on: ubuntu-latest
+    outputs:
+      format: ${{ steps.format.outcome }}
+      validate: ${{ steps.validate.outcome }}
     permissions:
       contents: read
       id-token: write
@@ -239,8 +249,10 @@ jobs:
         with:
           terraform_version: 1.17.3
           terraform_wrapper: false
-      - run: terraform fmt -check -recursive infra
-      - name: Validate both stacks
+      - id: format
+        run: terraform fmt -check -recursive infra
+      - id: validate
+        name: Validate both stacks
         run: |
           for stack in bootstrap production; do
             terraform -chdir=infra/$stack init -backend=false -input=false

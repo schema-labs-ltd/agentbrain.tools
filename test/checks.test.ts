@@ -88,10 +88,10 @@ describe("overall CI result", () => {
     changes: { result: "success", outputs: { upgrade: "true", browser: "true", channel: "true", events: "true", plugin: "true", docs: "true", metadata: "true" } },
     docs: { result: "success" },
     plugin: { result: "success" },
-    docker: { result: "success", outputs: { upgrade: "success", channel: "success", events: "success", metadata: "success" } },
+    docker: { result: "success", outputs: { runtime: "success", upgrade: "success", channel: "success", events: "success", metadata: "success" } },
     "website-browser": { result: "success" },
-    test: { result: "success" },
-    terraform: { result: "success" },
+    test: { result: "success", outputs: { typecheck: "success", unit: "success", build: "success" } },
+    terraform: { result: "success", outputs: { format: "success", validate: "success" } },
   };
 
   it("accepts a complete run or an intentional skip", () => {
@@ -100,9 +100,21 @@ describe("overall CI result", () => {
       ...needs, changes: { result: "success", outputs: { upgrade: "false", browser: "false", channel: "false", events: "false", plugin: "false", docs: "false", metadata: "false" } },
       docs: { result: "skipped" },
       plugin: { result: "skipped" },
-      docker: { result: "success", outputs: { upgrade: "skipped", channel: "skipped", events: "skipped", metadata: "skipped" } },
+      docker: { result: "success", outputs: { runtime: "success", upgrade: "skipped", channel: "skipped", events: "skipped", metadata: "skipped" } },
       "website-browser": { result: "skipped" },
     })).not.toThrow();
+  });
+
+  it.each([
+    ["test", "typecheck"], ["test", "unit"], ["test", "build"],
+    ["docker", "runtime"], ["terraform", "format"], ["terraform", "validate"],
+  ] as const)("requires %s.%s even when its job reports success", (job, step) => {
+    for (const value of ["skipped", "failure", "cancelled", "", undefined]) {
+      const outputs: Record<string, string> = { ...needs[job].outputs };
+      if (value === undefined) delete outputs[step];
+      else outputs[step] = value;
+      expect(() => verify({ ...needs, [job]: { result: "success", outputs } })).toThrow(`${job}.${step}`);
+    }
   });
 
   it.each(["skipped", "failure", "cancelled"])("rejects a %s required check", (result) => {

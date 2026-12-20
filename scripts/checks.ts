@@ -55,6 +55,15 @@ export function verify(needs: Record<string, Job>) {
   selected("plugin", needs.plugin?.result);
   selected("docs", needs.docs?.result);
   selected("metadata", needs.docker?.outputs?.metadata, "docker-metadata");
+
+  // A job can succeed despite a skipped step. Check the original step outcomes too.
+  const required = { test: ["typecheck", "unit", "build"], docker: ["runtime"], terraform: ["format", "validate"] };
+  for (const [job, steps] of Object.entries(required)) {
+    for (const step of steps) {
+      const outcome = needs[job]?.outputs?.[step];
+      if (outcome !== "success") throw new Error(`${job}.${step}: ${outcome || "missing outcome"}`);
+    }
+  }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
