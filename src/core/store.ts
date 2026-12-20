@@ -469,10 +469,17 @@ export class BrainStore {
     ids: string[],
   ): { documents: (DocumentSummary & { markdown: string; updatedBy: { client: string; clientName: string | null } })[]; missing: string[] } {
     const brain = this.loadActiveBrain(userId, reference);
+    if (!ids.length) return { documents: [], missing: [] };
     const documents = [];
     const missing: string[] = [];
-    for (const id of [...new Set(ids)]) {
-      const doc = this.findDoc(brain.id, id);
+    const selected = [...new Set(ids)];
+    const rows = this.sql.all<DocRow>(
+      `SELECT * FROM documents WHERE brain_id = ? AND deleted = 0 AND id IN (${selected.map(() => "?").join(",")})`,
+      brain.id, ...selected,
+    );
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    for (const id of selected) {
+      const doc = byId.get(id);
       if (!doc) {
         missing.push(id);
         continue;
@@ -910,10 +917,18 @@ export class BrainStore {
   /** Read requests in full, including their details. */
   readRequests(userId: string, reference: string, ids: string[]): { requests: RequestDetail[]; missing: string[] } {
     const brain = this.loadActiveBrain(userId, reference);
+    if (!ids.length) return { requests: [], missing: [] };
     const requests: RequestDetail[] = [];
     const missing: string[] = [];
+    const selected = [...new Set(ids.map((id) => id.trim()))];
+    const rows = this.sql.all<RequestRow>(
+      `SELECT * FROM requests WHERE brain_id = ? AND id IN (${selected.map(() => "?").join(",")})`,
+      brain.id, ...selected,
+    );
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    // Request reads preserve repetitions and report missing IDs exactly as supplied.
     for (const id of ids) {
-      const row = this.findRequest(brain.id, id);
+      const row = byId.get(id.trim());
       if (row) requests.push(this.requestDetail(brain, row));
       else missing.push(id);
     }
@@ -1299,25 +1314,37 @@ export class BrainStore {
       }));
   }
 
-  /** One project and all its brains, active and closed. Missing and other users' projects are not found. */
+  /** One project and all its brains, active and closed. */
   projectWithBrains(userId: string, token: string): { project: ProjectOverview; brains: BrainListing[] } {
-    const project = this.projectsOverview(userId).find((p) => p.token === token.trim().toLowerCase());
+    const id = token.trim().toLowerCase();
+    const project = one<{ id: string; name: string; created_at: number }>(
+      this.sql, "SELECT id, name, created_at FROM projects WHERE user_id = ? AND id = ?", userId, id,
+    );
     if (!project) {
-      this.assertNotOthersProject(userId, token.trim().toLowerCase());
+      this.assertNotOthersProject(userId, id);
       throw new BrainError("not_found", "No project with that token is available to you.");
     }
     const rows = this.sql.all<BrainRow & { docs: number; bytes: number }>(
-      `SELECT b.*, p.name AS project_name,
-         (SELECT COUNT(*) FROM documents d WHERE d.brain_id = b.id AND d.deleted = 0) AS docs,
-         (SELECT COALESCE(SUM(d.bytes), 0) FROM documents d WHERE d.brain_id = b.id AND d.deleted = 0) AS bytes
-       FROM brains b JOIN projects p ON p.id = b.project_id
+      `SELECT b.*, ? AS project_name, COUNT(d.id) AS docs, COALESCE(SUM(d.bytes), 0) AS bytes
+       FROM brains b LEFT JOIN documents d ON d.brain_id = b.id AND d.deleted = 0
        WHERE b.user_id = ? AND b.project_id = ?
+       GROUP BY b.rowid
        ORDER BY CASE b.status WHEN 'active' THEN 0 ELSE 1 END, b.updated_at DESC`,
+      project.name,
       userId,
-      project.token,
+      project.id,
     );
+    let activeBrains = 0;
+    let last = rows[0]?.updated_at ?? project.created_at;
+    for (const row of rows) {
+      if (row.status === "active") activeBrains++;
+      last = Math.max(last, row.updated_at);
+    }
     return {
-      project,
+      project: {
+        name: project.name, token: project.id, activeBrains, closedBrains: rows.length - activeBrains,
+        createdAt: iso(project.created_at), lastActivityAt: iso(last),
+      },
       brains: rows.map((r) => ({ ...this.summary(r), closedAt: r.closed_at ? iso(r.closed_at) : null, documents: r.docs, bytes: r.bytes })),
     };
   }
