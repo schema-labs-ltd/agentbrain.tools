@@ -5,6 +5,7 @@
  * Only raster formats that browsers and model APIs both accept are allowed.
  * SVG is refused because it can carry script.
  */
+import { Buffer } from "node:buffer";
 
 export type ImageType = "image/png" | "image/jpeg" | "image/gif" | "image/webp";
 
@@ -105,12 +106,9 @@ export function imageHeaders(mimeType: string, name: string): Record<string, str
   };
 }
 
-/** Encode bytes as standard base64 without building one huge argument list. */
+/** Share just this byte range with Node's encoder, including for slices of larger buffers. */
 export function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const step = 0x8000;
-  for (let i = 0; i < bytes.length; i += step) binary += String.fromCharCode(...bytes.subarray(i, i + step));
-  return btoa(binary);
+  return Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("base64");
 }
 
 /** Decode standard or URL-safe base64, tolerating whitespace and a data: URL prefix. Returns null when invalid. */
