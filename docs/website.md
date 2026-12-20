@@ -8,6 +8,10 @@ Choose **What’s new** in the header or visit [/whats-new](https://agentbrain.t
 
 Updates appear newest first. Choose **New**, **Improved** or **Fixed** to filter them, or **All** to return to the full list. Each heading links to that update. Copy the link to share it without sharing a private task. Links to account features such as Search still require sign-in.
 
+To follow all updates, copy the [RSS feed](https://agentbrain.tools/whats-new.xml) link beside the heading and paste it into your feed reader. The feed includes all three categories, even if you were viewing a filtered list. Open an item to see the full entry and any next steps on the website.
+
+If you host your own instance, use `/whats-new.xml` on its domain. The feed requires no Agent Brain sign-in and contains only public release notes from that installation. Each item's link is its permanent identifier. Readers can send `If-None-Match` with the feed's ETag to check for changes without downloading it again.
+
 ## What you can see
 
 - **Projects:** every project with its number of active and closed tasks and when it was last active.

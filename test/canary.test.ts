@@ -25,6 +25,7 @@ describe("anonymous deployment check", () => {
       "GET " + BASE + "/login",
       "GET " + BASE + "/mcp",
       "GET " + BASE + "/whats-new",
+      "GET " + BASE + "/whats-new.xml",
       "POST " + BASE + "/mcp",
     ]);
     for (const table of ["projects", "brains", "oauth_clients", "oauth_tokens", "web_sessions"]) {
@@ -52,6 +53,8 @@ describe("anonymous deployment check", () => {
     ["GET /login", () => new Response('<form action="/login"></form>', { headers: { "content-type": "text/html" } }), "Content-Security-Policy"],
     ["GET /whats-new", () => new Response("private details", { headers: { "content-type": "text/html" } }), "release notes"],
     ["GET /whats-new", () => new Response('<h1>What’s new</h1><article id="update"></article>', { headers: { "content-type": "text/html" } }), "Content-Security-Policy"],
+    ["GET /whats-new.xml", () => new Response("private details", { headers: { "content-type": "text/html" } }), "RSS"],
+    ["GET /whats-new.xml", () => new Response("<rss version=\"2.0\"><channel><item><link>https://old.example/whats-new#old</link></item></channel></rss>", { headers: { "content-type": "application/rss+xml" } }), "latest"],
   ] as const)("flags a broken %s without printing response bodies", async (route, broken, reason) => {
     const app = testInstance();
     const result = checkDeployment(BASE, (req) =>

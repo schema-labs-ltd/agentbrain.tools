@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { strFromU8, unzipSync } from "fflate";
 import { expect } from "@playwright/test";
 import { temporarySignIn, withCleanup } from "../scripts/test-client.js";
+import { changeTypes, releaseNotes } from "../src/core/whats-new.js";
 import { withBrowserServer } from "./browser-server.js";
 import { checkPage, signIn, test } from "./browser-fixture.js";
 import { OWNER } from "./helpers.js";
@@ -163,6 +164,32 @@ test("reads and filters What’s new with and without an account", async ({ page
   await expect(open).toHaveAttribute("aria-current", "page");
   await checkPage(page);
   await page.screenshot({ path: info.outputPath("whats-new.png") });
+
+  const feed = page.getByRole("link", { name: "RSS feed" });
+  await expect(feed).toBeVisible();
+  await expect(feed).toHaveAttribute("href", "/whats-new.xml");
+  await expect(page.locator('head link[rel="alternate"][type="application/rss+xml"]')).toHaveAttribute("href", "/whats-new.xml");
+  const response = await page.request.get(news + ".xml");
+  expect(response.status()).toBe(200);
+  const items = await page.evaluate((text) => {
+    const doc = new DOMParser().parseFromString(text, "application/xml");
+    if (doc.querySelector("parsererror")) throw new Error("Invalid RSS XML");
+    return Array.from(doc.querySelectorAll('rss[version="2.0"] > channel > item'), (item) => {
+      const field = (name: string) => item.querySelector(name)!.textContent!;
+      const description = new DOMParser().parseFromString(field("description"), "text/html");
+      return {
+        title: field("title"), link: field("link"), id: field("guid"), category: field("category"),
+        date: field("pubDate"), text: description.body.textContent,
+      };
+    });
+  }, await response.text());
+  expect(items).toEqual(releaseNotes.map((note) => ({
+    title: note.title, link: news + "#" + note.id, id: news + "#" + note.id,
+    category: changeTypes[note.type], date: new Date(note.date).toUTCString(), text: note.text,
+  })));
+  await page.goto(items[0]!.link);
+  await expect(page.locator("article:target h3")).toHaveText(items[0]!.title);
+  await expect(page.locator("article:target")).toBeInViewport();
 
   const filters = page.getByRole("navigation", { name: "Filter updates" });
   await filters.getByRole("link", { name: "Fixed" }).press("Enter");

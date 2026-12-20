@@ -396,6 +396,33 @@ describe("website", () => {
     for (const value of ["unknown", "constructor", "__proto__", "%3Cscript%3E"]) expect(await read("?type=" + value)).toBe(all);
   });
 
+  it("serves the same public RSS feed to visitors and owners and revalidates without cookies", async () => {
+    const t = testInstance();
+    const { brain } = await seed(t);
+    const cookie = await session(t);
+    const url = BASE + "/whats-new.xml";
+    const res = await t.fetch(url);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toBe("application/rss+xml; charset=utf-8");
+    expect(res.headers.get("cache-control")).toBe("public, no-cache");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    const tag = res.headers.get("etag")!;
+    expect(tag).toMatch(/^W\/"[0-9a-f]+"$/);
+    const body = await res.text();
+    const signed = await t.fetch(url + "?type=fixed", { headers: { cookie, "if-none-match": '"old"' } });
+    expect(signed.status).toBe(200);
+    expect(signed.headers.get("etag")).toBe(tag);
+    expect(signed.headers.has("set-cookie")).toBe(false);
+    expect(signed.headers.has("vary")).toBe(false);
+    expect(signed.headers.has("speculation-rules")).toBe(false);
+    expect(await signed.text()).toBe(body);
+    for (const hidden of [brain.reference, "AFX Markets", "Fix the export", cookie, OWNER.email]) expect(body).not.toContain(hidden);
+    const unchanged = await t.fetch(url, { headers: { "if-none-match": '"another", ' + tag } });
+    expect(unchanged.status).toBe(304);
+    expect(unchanged.headers.get("etag")).toBe(tag);
+    expect(await unchanged.text()).toBe("");
+  });
+
   it("keeps the plain-text root for agents and shows a landing page to browsers", async () => {
     const t = testInstance();
     expect(await (await t.fetch(`${BASE}/`)).text()).toContain("This is an MCP server");

@@ -119,6 +119,12 @@ export async function checkDeployment(target: string, send: Send = fetch): Promi
   news.require(news.headers.get("content-type")?.startsWith("text/html") && news.text.includes("<h1>What’s new</h1>") &&
     news.text.includes("<article "), "missing public release notes");
   news.require(news.headers.get("content-security-policy")?.includes("default-src 'none'"), "missing Content-Security-Policy");
+  const latest = news.text.match(/<article id="([a-z0-9-]+)"/)?.[1];
+  news.require(latest && news.text.includes('href="/whats-new.xml"'), "missing latest update or RSS link");
+  const feed = await check("/whats-new.xml");
+  feed.require(feed.headers.get("content-type")?.startsWith("application/rss+xml") && feed.text.includes('<rss version="2.0"'), "missing public RSS feed");
+  feed.require(feed.text.match(/<item>\s*<title>[^<]+<\/title>\s*<link>([^<]+)<\/link>/)?.[1] === base + "/whats-new#" + latest,
+    "RSS link does not match the latest update");
   return version as string;
 }
 
