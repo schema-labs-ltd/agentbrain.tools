@@ -11,8 +11,14 @@
  */
 import type Database from "better-sqlite3";
 import { createHash } from "node:crypto";
-import { createReadStream, existsSync, renameSync, rmSync } from "node:fs";
+import {
+  closeSync, constants, copyFileSync, createReadStream, fsyncSync, linkSync, lstatSync, mkdirSync, openSync,
+  renameSync, rmSync, statSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
+import { Readable } from "node:stream";
 import { DUMP_FORMAT, dumpLines, ident, type DumpEnd, type DumpHeader, type DumpRecord, type SchemaEntry } from "../core/dump.js";
 import type { Row, Sql, SqlValue } from "../core/sql.js";
 import { openDatabase } from "./sqlite.js";
@@ -43,16 +49,41 @@ function hasher() {
   };
 }
 
-async function* records(path: string): AsyncGenerator<DumpRecord> {
-  const lines = createInterface({ input: createReadStream(path, { encoding: "utf8" }), crlfDelay: Infinity });
-  for await (const line of lines) if (line.trim()) yield JSON.parse(line) as DumpRecord;
+// A replacement character inserted during decoding would also enter the
+// expected row checksum, making a damaged transfer look like an exact copy.
+async function* decoded(path: string) {
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  for await (const chunk of createReadStream(path)) yield decoder.decode(chunk, { stream: true });
+  yield decoder.decode();
 }
 
-/** Import a dump into a new database file at target, which must not exist. */
-export async function importDump(dumpPath: string, target: string): Promise<ImportReport> {
+async function* records(path: string): AsyncGenerator<DumpRecord> {
+  const input = Readable.from(decoded(path));
+  const lines = createInterface({ input, crlfDelay: Infinity });
+  let number = 0;
+  try {
+    for await (const line of lines) {
+      number++;
+      if (!line.trim()) continue;
+      let record: DumpRecord;
+      try {
+        record = JSON.parse(line) as DumpRecord;
+      } catch {
+        throw new Error(`Invalid transfer record at line ${number}.`);
+      }
+      yield record;
+    }
+  } finally {
+    lines.close();
+    input.destroy();
+  }
+}
+
+async function restore(dumpPath: string, db: Database.Database) {
   const problems: string[] = [];
-  const db = openDatabase(target);
-  db.pragma("journal_mode = WAL");
+  // The staging database has a single writer. Keep all committed data
+  // in the main file. The server switches back to WAL when it starts.
+  db.pragma("journal_mode = DELETE");
   db.pragma("foreign_keys = OFF");
   let header: DumpHeader | undefined;
   let end: DumpEnd | undefined;
@@ -63,9 +94,12 @@ export async function importDump(dumpPath: string, target: string): Promise<Impo
   db.exec("BEGIN");
   try {
     for await (const record of records(dumpPath)) {
+      if (end) throw new Error("Unexpected record after the end of the dump.");
       if (record.kind === "header") {
+        if (header) throw new Error("The dump contains more than one header.");
         if (record.format !== DUMP_FORMAT) throw new Error(`Unknown dump format ${String(record.format)}.`);
         header = record;
+        if (!record.schema.some(e => e.type === "table")) throw new Error("The transfer has no tables.");
         for (const entry of record.schema.filter((e) => e.type === "table")) {
           db.exec(entry.sql);
           dumped.set(entry.name, hasher());
@@ -83,7 +117,10 @@ export async function importDump(dumpPath: string, target: string): Promise<Impo
         }
         received.set(record.table, received.get(record.table)! + record.rows.length);
       } else if (record.kind === "end") {
+        if (!header) throw new Error("The dump has no header.");
         end = record;
+      } else {
+        throw new Error("Unknown transfer record.");
       }
     }
     if (!header) throw new Error("The dump has no header.");
@@ -91,8 +128,7 @@ export async function importDump(dumpPath: string, target: string): Promise<Impo
     for (const entry of later) db.exec(entry.sql);
     db.exec("COMMIT");
   } catch (e) {
-    db.exec("ROLLBACK");
-    db.close();
+    if (db.inTransaction) db.exec("ROLLBACK");
     throw e;
   }
 
@@ -100,12 +136,14 @@ export async function importDump(dumpPath: string, target: string): Promise<Impo
   if (fk.length) problems.push(`${fk.length} foreign key violations.`);
   const integrity = db.pragma("integrity_check", { simple: true });
   if (integrity !== "ok") problems.push(`integrity_check: ${String(integrity)}`);
-  db.close();
+  return { dumped, received, problems, header, end };
+}
 
-  // Read the new file back through the same code that wrote the dump.
+// Read the closed file back through the same code that wrote the dump.
+function verify(check: Database.Database, state: Awaited<ReturnType<typeof restore>>): ImportReport {
+  const { dumped, received, problems, header, end } = state;
   const copy = new Map<string, ReturnType<typeof hasher>>();
   const copyCounts = new Map<string, number>();
-  const check = openDatabase(target);
   for (const line of dumpLines(readOnly(check))) {
     const record = JSON.parse(line) as DumpRecord;
     if (record.kind !== "rows") continue;
@@ -113,7 +151,6 @@ export async function importDump(dumpPath: string, target: string): Promise<Impo
     for (const row of record.rows) copy.get(record.table)!.add(row);
     copyCounts.set(record.table, (copyCounts.get(record.table) ?? 0) + record.rows.length);
   }
-  check.close();
 
   const tables: ImportReport["tables"] = {};
   for (const [table, h] of dumped) {
@@ -129,47 +166,107 @@ export async function importDump(dumpPath: string, target: string): Promise<Impo
   return { ok: problems.length === 0, exported_at: header.exported_at, tables, problems };
 }
 
+function destination(target: string, replace: boolean) {
+  const info = lstatSync(target, { bigint: true, throwIfNoEntry: false });
+  if (info && !replace) throw new Error(`${target} already exists. Pass --replace to keep it aside and use the import instead.`);
+  if (info && !info.isFile()) throw new Error(`${target} is not a regular file.`);
+  // Replacing one file while a WAL or rollback journal is pending could
+  // detach committed data from the original, or apply it to the new copy.
+  for (const suffix of ["-wal", "-shm", "-journal"]) {
+    if (lstatSync(target + suffix, { throwIfNoEntry: false })) {
+      throw new Error(`SQLite file ${target + suffix} is present. Stop the service and finish recovery before importing.`);
+    }
+  }
+  return info;
+}
+
+function syncFile(path: string) {
+  const file = openSync(path, "r");
+  try {
+    fsyncSync(file);
+  } finally {
+    closeSync(file);
+  }
+}
+
+/** Verify a complete transfer in an exclusive directory on the destination
+ * filesystem. The only file published at target is a verified database. */
+export async function importDump(dumpPath: string, path: string, options: { replace?: boolean } = {}): Promise<ImportReport> {
+  const target = resolve(path);
+  const lock = target + ".import-lock";
+  const staging = join(lock, "copy.db");
+  // Never take over an active or interrupted restore.
+  mkdirSync(lock, { mode: 0o700 });
+  try {
+    const original = destination(target, !!options.replace);
+    if (original) {
+      const source = statSync(dumpPath, { bigint: true });
+      if (source.dev === original.dev && source.ino === original.ino) throw new Error("Use separate transfer and database files.");
+    }
+    closeSync(openSync(staging, "wx", 0o600));
+    const db = openDatabase(staging);
+    let state;
+    try {
+      state = await restore(dumpPath, db);
+    } finally {
+      db.close();
+    }
+    const check = openDatabase(staging);
+    let report;
+    try {
+      report = verify(check, state);
+    } finally {
+      check.close();
+    }
+    if (!report.ok) return report;
+    syncFile(staging);
+    if (original) {
+      const unchanged = () => {
+        const current = destination(target, true);
+        if (!current || original.dev !== current.dev || original.ino !== current.ino ||
+            original.size !== current.size || original.ctimeNs !== current.ctimeNs || original.mtimeNs !== current.mtimeNs) {
+          throw new Error("The destination changed during import. Stop all writers before replacing it.");
+        }
+      };
+      unchanged();
+      // Keep the original at its path until a separate backup is safe. The
+      // final rename is atomic, so an installation failure leaves it usable.
+      const backup = `${target}.before-import-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+      destination(backup, false);
+      copyFileSync(target, backup, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+      syncFile(backup);
+      unchanged();
+      renameSync(staging, target);
+    } else {
+      // A concurrent creator must win, even after verification. rename would
+      // silently overwrite a file that appeared while the dump was read.
+      destination(target, false);
+      linkSync(staging, target);
+    }
+    return report;
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
-  const args = argv.filter((a) => !a.startsWith("--"));
+  const args = argv.filter((a) => a !== "--replace");
   const replace = argv.includes("--replace");
   const [dumpPath, target] = args;
-  if (!dumpPath || !target) {
+  if (!dumpPath || !target || args.length !== 2 || args.some(a => a.startsWith("--"))) {
     console.error("Usage: node dist/node/import.js <dump.ndjson> <agentbrain.db> [--replace]");
     return 2;
   }
-  if (existsSync(target) && !replace) {
-    console.error(`${target} already exists. Pass --replace to keep it aside and use the import instead.`);
-    return 1;
-  }
-  const staging = `${target}.importing`;
-  for (const suffix of ["", "-wal", "-shm"]) rmSync(staging + suffix, { force: true });
-  let report: ImportReport;
   try {
-    report = await importDump(dumpPath, staging);
+    const report = await importDump(dumpPath, target, { replace });
+    console.log(JSON.stringify(report, null, 2));
+    return report.ok ? 0 : 1;
   } catch (e) {
-    for (const suffix of ["", "-wal", "-shm"]) rmSync(staging + suffix, { force: true });
     console.error(`Import failed: ${(e as Error).message}`);
     return 1;
   }
-  if (!report.ok) {
-    for (const suffix of ["", "-wal", "-shm"]) rmSync(staging + suffix, { force: true });
-    console.log(JSON.stringify(report, null, 2));
-    return 1;
-  }
-  // Fold the WAL into the main file so a single rename moves the whole database.
-  const db = openDatabase(staging);
-  db.pragma("wal_checkpoint(TRUNCATE)");
-  db.close();
-  if (existsSync(target)) {
-    const aside = `${target}.before-import-${new Date().toISOString().replace(/[:.]/g, "-")}`;
-    for (const suffix of ["", "-wal", "-shm"]) if (existsSync(target + suffix)) renameSync(target + suffix, aside + suffix);
-  }
-  for (const suffix of ["-wal", "-shm"]) rmSync(staging + suffix, { force: true });
-  renameSync(staging, target);
-  console.log(JSON.stringify(report, null, 2));
-  return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  main(process.argv.slice(2)).then((code) => process.exit(code));
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = await main(process.argv.slice(2));
 }
