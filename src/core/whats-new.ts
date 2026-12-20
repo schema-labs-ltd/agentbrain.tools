@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "faster-search-for-selected-projects",
+    type: "improved",
+    title: "Find notes and pictures faster in selected projects",
+    text: "When you connect an agent to selected projects, searching their tasks, documents and pictures now takes less time on accounts with lots of other projects.",
+  },
+  {
+    date: "2026-12-20",
     id: "ask-an-agent-to-check-links",
     type: "new",
     title: "Ask your agent which notes use an item",
