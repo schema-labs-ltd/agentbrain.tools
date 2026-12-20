@@ -95,6 +95,8 @@ The bridge has five tools: `watch_brain`, `unwatch_brain`, `watch_requests`, `un
 
 The channel requests only `brain:read`. After upgrading an older bridge that saved a broader grant, expect to sign in again. Polling and repeated watch requests keep the same sign-in link while you decide. If you decline, ask to watch again when you want a fresh link. Revoking either token ends the grant, so the next connection needs your consent again.
 
+During a session, if sending an announcement fails, the bridge checks again on the next poll. It remembers which requests it has already announced and uses the latest task and active request titles. Stopping a watch discards pending results for that watch. Starting a new session starts from the current state. Use `get_changes` or `list_requests` to catch up on earlier work.
+
 ### Checking the built channel
 
 With Docker Compose installed and port 8787 free, run these commands from the repository root.

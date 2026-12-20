@@ -1,0 +1,174 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ChannelBridge, type CallRemote, type Notify } from "../src/channel/bridge.js";
+import { connect, signIn, testInstance } from "./helpers.js";
+
+const reference = "example";
+const index = { project: { name: "Survey" }, title: "Notes", documents: [], cursor: "1" };
+const changes = { cursor: "2", events: [{ type: "brain.updated", clientName: "Writer" }] };
+const ok = (body: unknown) => ({ ok: true as const, body });
+const closed = { ok: false as const, error: { code: "brain_closed", message: "Closed" } };
+const request = (id: string) => ({ id, reference, title: "Check " + id, to: "Reader", status: "open", createdBy: {} });
+
+function failedSend() {
+  const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+  const failure = new Error("Connection interrupted");
+  const notify = vi.fn<Notify>().mockResolvedValue(undefined);
+  const rejectNext = () => notify.mockRejectedValueOnce(failure);
+  return { logged, failure, notify, rejectNext };
+}
+
+afterEach(() => { vi.restoreAllMocks(); });
+
+describe("channel delivery", () => {
+  it.each([
+    ["change", ok(changes), { reference, cursor: "2", events: "1" }],
+    ["resync", ok({ cursor: "3", resyncRequired: true }), { reference, cursor: "3", resync: "true" }],
+    ["closure", closed, { reference, closed: "true" }],
+  ] as const)("retries a failed %s notice, then stops repeating it", async (_, pending, meta) => {
+    const { logged, failure, notify, rejectNext } = failedSend();
+    const bridge = new ChannelBridge(async (name, args) => {
+      if (name === "read_index") return ok(index);
+      return args.cursor === "1" ? pending : ok({ cursor: args.cursor, events: [] });
+    }, notify);
+    await bridge.watch(reference);
+    rejectNext();
+    await bridge.poll();
+    expect(logged).toHaveBeenCalledWith(expect.any(String), failure);
+    expect(bridge.watched()).toMatchObject([{ cursor: "1" }]);
+    await bridge.poll();
+    await bridge.poll();
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(notify).toHaveBeenLastCalledWith(expect.any(String), meta);
+    if ("closed" in meta) expect(bridge.watched()).toEqual([]);
+    else expect(bridge.watched()).toMatchObject([{ cursor: meta.cursor }]);
+  });
+
+  it("retries only the requests it could not announce, oldest first", async () => {
+    const { notify, rejectNext } = failedSend();
+    const requests = [request("existing")];
+    const bridge = new ChannelBridge(async () => ok({ requests }), notify);
+    await bridge.watchRequests("Reader");
+    requests.unshift(request("third"), request("second"), request("first"));
+    notify.mockResolvedValueOnce(undefined);
+    rejectNext();
+    await bridge.poll();
+    await bridge.poll();
+    await bridge.poll();
+    expect(notify.mock.calls.map(([, meta]) => meta.request_id)).toEqual(["first", "second", "second", "third"]);
+  });
+
+  it("does not acknowledge new requests when the user repeats a watch", async () => {
+    const requests = [request("existing")];
+    const notify = vi.fn<Notify>();
+    const bridge = new ChannelBridge(async () => ok({ requests }), notify);
+    await bridge.watchRequests("Reader");
+    requests.unshift(request("new"));
+    expect(await bridge.watchRequests(" reader ")).toMatchObject({ ok: true, waiting: 2 });
+    await bridge.poll();
+    await bridge.poll();
+    expect(notify).toHaveBeenCalledExactlyOnceWith(expect.any(String), expect.objectContaining({ request_id: "new" }));
+  });
+
+  it("retries watch confirmations after sign-in without losing changes received during the retry", async () => {
+    const { notify, rejectNext } = failedSend();
+    let signedIn = false;
+    const requests = [request("existing")];
+    const bridge = new ChannelBridge(async (name, args) => {
+      if (!signedIn) return { ok: false, error: { code: "unauthorized", message: "Sign in." } };
+      if (name === "list_requests") return ok({ requests });
+      if (name === "read_index") return ok(index);
+      return args.cursor === "1" ? ok(changes) : ok({ cursor: "2", events: [] });
+    }, notify);
+    await bridge.watch(reference);
+    await bridge.watchRequests("Reader");
+    signedIn = true;
+    rejectNext();
+    rejectNext();
+    await bridge.poll();
+    requests.unshift(request("new"));
+    await bridge.poll();
+    await bridge.poll();
+    await bridge.poll();
+    const delivered = notify.mock.calls.slice(2).map(([, meta]) => meta);
+    expect(delivered).toHaveLength(4);
+    expect(delivered).toContainEqual({ reference, cursor: "1" });
+    expect(delivered).toContainEqual({ kind: "request", to: "Reader" });
+    expect(delivered).toContainEqual({ reference, cursor: "2", events: "1" });
+    expect(delivered).toContainEqual(expect.objectContaining({ request_id: "new" }));
+  });
+
+  it("ignores a late closure for a watch the user stopped and replaced", async () => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const notify = vi.fn<Notify>();
+    const call: CallRemote = async (name) => {
+      if (name === "read_index") return ok(index);
+      await pending;
+      return closed;
+    };
+    const bridge = new ChannelBridge(call, notify);
+    await bridge.watch(reference);
+    const polling = bridge.poll();
+    expect(bridge.unwatch(reference)).toBe(true);
+    await bridge.watch(reference);
+    release();
+    await polling;
+    expect(notify).not.toHaveBeenCalled();
+    expect(bridge.watched()).toMatchObject([{ reference, cursor: "1" }]);
+  });
+
+  it("drops pending request notifications when the user stops watching", async () => {
+    const notify = vi.fn<Notify>();
+    const requests = [request("existing")];
+    const bridge = new ChannelBridge(async () => ok({ requests }), notify);
+    await bridge.watchRequests("Reader");
+    requests.unshift(request("new"));
+    const polling = bridge.poll();
+    expect(bridge.unwatchRequests("Reader")).toBe(true);
+    await polling;
+    expect(notify).not.toHaveBeenCalled();
+  });
+
+  it("keeps the cursor when the new index is temporarily unavailable", async () => {
+    const notify = vi.fn<Notify>();
+    let reads = 0;
+    const bridge = new ChannelBridge(async (name, args) => {
+      if (name === "get_changes") return args.cursor === "1" ? ok(changes) : ok({ events: [], cursor: "2" });
+      if (++reads === 1) return ok(index);
+      if (reads === 2) return { ok: false, error: { code: "unavailable", message: "Offline" } };
+      return ok({ ...index, title: "New name", cursor: "2" });
+    }, notify);
+    await bridge.watch(reference);
+    await bridge.poll();
+    expect(notify).not.toHaveBeenCalled();
+    expect(bridge.watched()).toMatchObject([{ cursor: "1" }]);
+    await bridge.poll();
+    expect(notify).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Survey / New name"), { reference, events: "1", cursor: "2" });
+    expect(bridge.watched()).toMatchObject([{ cursor: "2" }]);
+  });
+
+  it("refreshes task and request titles from real metadata-only changes", async () => {
+    const t = testInstance();
+    const writer = await connect(t.fetch, (await signIn(t.fetch, "Writer")).access_token);
+    const reader = await connect(t.fetch, (await signIn(t.fetch, "Channel", "brain:read")).access_token);
+    const notes: string[] = [];
+    const bridge = new ChannelBridge(async (name, args) => {
+      const r = await reader.call(name, args);
+      return r.isError ? { ok: false, error: r.body.error } : ok(r.body);
+    }, async (text) => { notes.push(text); });
+    const { reference } = (await writer.call("create_brain", { project: "Survey", title: "Original" })).body;
+    const { request } = (await writer.call("create_request", { reference, to: "Reader", title: "First title" })).body;
+    await bridge.watch(reference);
+    await writer.call("update_brain", { reference, title: "Research", description: "Private description" });
+    await bridge.poll();
+    expect(bridge.watched()[0]?.title).toBe("Research");
+    expect(notes[0]).toContain("Survey / Research");
+    expect(notes[0]).not.toContain("Private description");
+    await writer.call("update_request", { reference, request_id: request.id, base_revision: 1, title: "Check the figures", details: "Private details" });
+    await bridge.poll();
+    expect(notes[1]).toContain('updated request "Check the figures"');
+    expect(notes[1]).not.toContain("Private details");
+    await writer.client.close();
+    await reader.client.close();
+  });
+});
