@@ -6,7 +6,7 @@ For each user-facing change, update [What’s new](../src/core/whats-new.ts) in 
 
 1. Add the note at the top with the UTC release date, a short permanent ID and the type `new`, `improved` or `fixed`. Recheck the date before merging. Keep earlier IDs when correcting the wording.
 2. Write a short title and explain the change in plain English. Include where to find it and any action or compatibility requirement. Use only public information. Leave out private references, credentials and internal discussions.
-3. Run `npm test` to check dates, unique links, filters, actions and rendering. The same entries supply the RSS feed. Keep the ID of a published note so bookmarks still work and readers recognise the item. The [upgrade check](self-hosting.md#testing-an-upgrade) compares the published links on the two images.
+3. Run `npm test` to check dates, unique links, filters, actions and rendering. The same entries supply the RSS feed. The [upgrade check](self-hosting.md#testing-an-upgrade) compares the published links on the two images. If another update has shipped in the meantime, put all new entries above it, including those with the same date. Correct existing notes in place so each published link still leads to exactly one entry.
 4. Review the browser screenshots at phone and desktop widths. The browser suite parses the feed as XML, compares each item with the release notes and opens the first link. Check that the link to your entry also works after filtering.
 5. After deployment, confirm the anonymous check passed for the expected image. It requests `/whats-new` and `/whats-new.xml` without credentials and checks the page security policy, RSS response and agreement on the latest update.
 
