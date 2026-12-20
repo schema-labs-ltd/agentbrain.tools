@@ -103,7 +103,7 @@ export function createInstance(
   const now = deps.now ?? Date.now;
   const base = config.PUBLIC_URL.replace(/\/+$/, "");
   const store = new BrainStore(sql, limitsFrom(config), now, base);
-  const oauth = new OAuthService(sql, now, deps.fetch);
+  const oauth = new OAuthService(sql, base, now, deps.fetch);
   const clerk = clerkFrom(config, deps.fetch ?? ((input, init) => fetch(input, init)), now);
   const accounts = new AccountService(sql, clerk, now);
   let setup: Promise<void> | undefined;

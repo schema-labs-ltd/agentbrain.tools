@@ -173,6 +173,7 @@ export type FetchFn = (input: string, init?: RequestInit) => Promise<Response>;
 export class OAuthService {
   constructor(
     private readonly sql: Sql,
+    private readonly base: string,
     private readonly now: () => number = Date.now,
     private readonly fetchFn: FetchFn = (input, init) => fetch(input, init),
   ) {}
@@ -536,7 +537,12 @@ export class OAuthService {
     }
     if (resource && row.resource && resource !== row.resource) throw new OAuthError("invalid_target", "resource does not match the authorization request.");
     const pair = await prepareTokenPair();
-    return this.sql.transaction(() => this.saveTokens(pair, row.client_id, row.user_id, row.scopes, resource ?? row.resource, newOpaqueId()));
+    return this.sql.transaction(() => {
+      // Do not revive a callback whose last read grant lapsed between delivery passes.
+      // Only do this before a fresh sign-in. A rotation replaces a live pair.
+      this.retireCallbacksWithoutAccess(row.user_id, row.client_id);
+      return this.saveTokens(pair, row.client_id, row.user_id, row.scopes, resource ?? row.resource, newOpaqueId());
+    });
   }
 
   async refresh(clientId: string, refreshToken: string, scope: string | null, resource: string | null): Promise<TokenResponse> {
@@ -556,7 +562,7 @@ export class OAuthService {
     if (!row || row.kind !== "refresh" || row.client_id !== clientId) throw new OAuthError("invalid_grant", "The refresh token is invalid.");
     if (row.revoked) {
       // A rotated refresh token was replayed: revoke the whole family.
-      this.sql.run(`UPDATE oauth_tokens SET revoked = 1 WHERE family_id = ?`, row.family_id);
+      this.endGrant(row.user_id, row.client_id, row.family_id);
       return undefined;
     }
     if (row.expires_at < this.now()) throw new OAuthError("invalid_grant", "The refresh token has expired.");
@@ -639,7 +645,7 @@ export class OAuthService {
   }
 
   /** End a specific owner's sign-in, including tokens rotated after the page loaded. */
-  disconnect(userId: string, familyId: string, base: string): boolean {
+  disconnect(userId: string, familyId: string): boolean {
     return this.sql.transaction(() => {
       const now = this.now();
       const row = one<{ client_id: string }>(
@@ -649,24 +655,33 @@ export class OAuthService {
         userId, familyId, now,
       );
       if (!row) return false;
-      this.sql.run("UPDATE oauth_tokens SET revoked = 1 WHERE user_id = ? AND family_id = ?", userId, familyId);
-      // Subscriptions belong to an app, so another sign-in can still authorise delivery.
-      if (!hasReadGrant(this.sql, userId, row.client_id, base, now)) {
-        this.sql.run("DELETE FROM event_subscriptions WHERE user_id = ? AND client_id = ?", userId, row.client_id);
-      }
+      this.endGrant(userId, row.client_id, familyId);
       return true;
     });
   }
 
   /** RFC 7009 revocation. Revoking either token revokes the whole grant. */
   async revoke(clientId: string, token: string): Promise<void> {
-    const row = one<{ family_id: string; client_id: string }>(
-      this.sql,
-      `SELECT family_id, client_id FROM oauth_tokens WHERE token_hash = ?`,
-      await sha256Hex(token),
-    );
-    if (row && row.client_id === clientId) {
-      this.sql.run(`UPDATE oauth_tokens SET revoked = 1 WHERE family_id = ?`, row.family_id);
+    const hash = await sha256Hex(token);
+    this.sql.transaction(() => {
+      const row = one<{ user_id: string; family_id: string }>(this.sql,
+        "SELECT user_id, family_id FROM oauth_tokens WHERE token_hash = ? AND client_id = ?", hash, clientId);
+      if (row) this.endGrant(row.user_id, clientId, row.family_id);
+    });
+  }
+
+  /** Part of the same transaction as a disconnect, token revocation or refresh reuse. */
+  private endGrant(userId: string, clientId: string, familyId: string): void {
+    this.sql.run("UPDATE oauth_tokens SET revoked = 1 WHERE user_id = ? AND client_id = ? AND family_id = ?", userId, clientId, familyId);
+    this.retireCallbacksWithoutAccess(userId, clientId);
+  }
+
+  private retireCallbacksWithoutAccess(userId: string, clientId: string): void {
+    // Most sign-ins have no callbacks. Check the indexed subscription list first.
+    if (!one(this.sql, "SELECT 1 AS x FROM event_subscriptions WHERE user_id = ? AND client_id = ? LIMIT 1", userId, clientId)) return;
+    // Subscriptions belong to the app in one account. Any other read grant here can keep them alive.
+    if (!hasReadGrant(this.sql, userId, clientId, this.base, this.now())) {
+      this.sql.run("DELETE FROM event_subscriptions WHERE user_id = ? AND client_id = ?", userId, clientId);
     }
   }
 }

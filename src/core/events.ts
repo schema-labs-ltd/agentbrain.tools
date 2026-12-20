@@ -304,6 +304,12 @@ export class EventService {
       // Delivery and other renewals can finish during validation. Read the current state together,
       // keeping the original start position for events created while verifying a new subscription.
       const feed = this.feedFor(principal, name, args);
+      if (principal.clientId.startsWith(API_KEY_CLIENT_PREFIX)) {
+        const keyId = principal.clientId.slice(API_KEY_CLIENT_PREFIX.length);
+        if (!this.access.apiKeys.permitsWebhook(principal.userId, keyId, feed.brainId ?? "")) {
+          throw eventError(EVENT_ERRORS.Forbidden, "This API key can no longer subscribe to changes.");
+        }
+      }
       const existing = this.checkCapacity(principal.userId, id);
       let deliveredSeq = Math.min(existing?.delivered_seq ?? start, feed.last);
       if (params.cursor !== undefined && params.cursor !== null) deliveredSeq = feed.parseCursor(params.cursor);

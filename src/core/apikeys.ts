@@ -121,10 +121,13 @@ export class ApiKeyService {
 
   /** Revoke one of the user's keys. It stops working on the next request. Returns false if there was nothing to revoke. */
   revoke(userId: string, id: string): boolean {
-    const row = one<{ id: string }>(this.sql, `SELECT id FROM api_keys WHERE id = ? AND user_id = ? AND revoked_at IS NULL`, id, userId);
-    if (!row) return false;
-    this.sql.run(`UPDATE api_keys SET revoked_at = ? WHERE id = ?`, this.now(), id);
-    return true;
+    return this.sql.transaction(() => {
+      const changed = this.sql.run("UPDATE api_keys SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+        this.now(), id, userId);
+      if (!changed) return false;
+      this.sql.run("DELETE FROM event_subscriptions WHERE user_id = ? AND client_id = ?", userId, API_KEY_CLIENT_PREFIX + id);
+      return true;
+    });
   }
 
   /** Recheck a background delivery from the key ID without presenting or recording a bearer key. */
@@ -145,7 +148,7 @@ export class ApiKeyService {
   async verify(key: string): Promise<ApiKeyPrincipal | undefined> {
     if (!key.startsWith(API_KEY_PREFIX) || key.length > 200) return undefined;
     const row = one<KeyRow>(this.sql, `SELECT * FROM api_keys WHERE key_hash = ?`, await sha256Hex(key));
-    if (!row || row.revoked_at) return undefined;
+    if (!row || row.revoked_at !== null) return undefined;
     const now = this.now();
     if (!row.last_used_at || row.last_used_at + LAST_USED_RESOLUTION_MS <= now) {
       this.sql.run(`UPDATE api_keys SET last_used_at = ? WHERE id = ?`, now, row.id);

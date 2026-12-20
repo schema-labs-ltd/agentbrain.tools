@@ -312,7 +312,7 @@ describe("website", () => {
     expect(website()[0]!.scopes).toEqual(["brain:read"]);
     now += 31 * 86_400_000;
     expect(website()).toEqual([]);
-    expect(t.oauth.disconnect(userId, first.id, BASE)).toBe(false);
+    expect(t.oauth.disconnect(userId, first.id)).toBe(false);
   });
 
   it("paginates sign-ins with identical expiry and omits private client URLs and credential data", async () => {
