@@ -352,13 +352,16 @@ export class BrainStore {
     return { name: displayName, token, created: true };
   }
 
-  listProjects(userId: string): { name: string; token: string; activeBrains: number }[] {
+  listProjects(userId: string, projects?: readonly string[] | null): { name: string; token: string; activeBrains: number }[] {
     return this.sql
       .all<{ id: string; name: string; active: number }>(
         `SELECT p.id, p.name,
            (SELECT COUNT(*) FROM brains b WHERE b.project_id = p.id AND b.status = 'active') AS active
-         FROM projects p WHERE p.user_id = ? ORDER BY p.name`,
+         FROM projects p WHERE p.user_id = ?
+         ${projects ? "AND p.id IN (SELECT value FROM json_each(?))" : ""}
+         ORDER BY p.name`,
         userId,
+        ...(projects ? [JSON.stringify(projects)] : []),
       )
       .map((r) => ({ name: r.name, token: r.id, activeBrains: r.active }));
   }
@@ -419,24 +422,22 @@ export class BrainStore {
     });
   }
 
-  listBrains(userId: string, projectToken?: string): BrainSummary[] {
-    const rows = projectToken
-      ? this.sql.all<BrainRow>(
-          `SELECT b.*, p.name AS project_name FROM brains b JOIN projects p ON p.id = b.project_id
-           WHERE b.user_id = ? AND b.project_id = ? AND b.status = 'active' ORDER BY b.updated_at DESC`,
-          userId,
-          projectToken,
-        )
-      : this.sql.all<BrainRow>(
-          `SELECT b.*, p.name AS project_name FROM brains b JOIN projects p ON p.id = b.project_id
-           WHERE b.user_id = ? AND b.status = 'active' ORDER BY b.updated_at DESC`,
-          userId,
-        );
+  listBrains(userId: string, projectToken?: string, projects?: readonly string[] | null): BrainSummary[] {
+    const rows = this.sql.all<BrainRow>(
+      `SELECT b.*, p.name AS project_name FROM brains b JOIN projects p ON p.id = b.project_id
+       WHERE b.user_id = ? AND b.status = 'active'
+       ${projectToken ? "AND b.project_id = ?" : ""}
+       ${projects ? "AND b.project_id IN (SELECT value FROM json_each(?))" : ""}
+       ORDER BY b.updated_at DESC, b.rowid`,
+      userId,
+      ...(projectToken ? [projectToken] : []),
+      ...(projects ? [JSON.stringify(projects)] : []),
+    );
     return rows.map((r) => this.summary(r));
   }
 
-  listBrainsForProject(userId: string, project: string): BrainSummary[] {
-    return this.listBrains(userId, this.resolveProject(userId, project).id);
+  listBrainsForProject(userId: string, project: string, projects?: readonly string[] | null): BrainSummary[] {
+    return this.listBrains(userId, this.resolveProject(userId, project).id, projects);
   }
 
   getIndex(userId: string, reference: string): BrainIndex {
