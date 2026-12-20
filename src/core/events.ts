@@ -236,7 +236,7 @@ export interface EventPrincipal {
   connectionId?: string;
   canRead: boolean;
   /** An API key's project limit, if any. */
-  allowProject?: (projectToken: string) => boolean;
+  projects?: readonly string[] | null;
 }
 
 export class EventService {
@@ -281,7 +281,7 @@ export class EventService {
     }
     if (!principal.canRead) throw eventError(EVENT_ERRORS.Forbidden, "This connection was not granted the brain:read permission.");
     const start = this.feedFor(principal, name, args).last;
-    if (principal.allowProject && !args.reference) {
+    if (principal.projects && !args.reference) {
       // A project-limited API key cannot hold a subscription that spans every brain.
       throw eventError(EVENT_ERRORS.Forbidden, "This API key is limited to some projects, so request.opened needs a reference to one brain.");
     }
@@ -719,7 +719,7 @@ export class EventService {
   }
 
   /** The position, bounds and reader of the feed behind one subscription. */
-  private feedFor(principal: Pick<EventPrincipal, "userId" | "allowProject">, name: EventName, args: SubArgs): Feed {
+  private feedFor(principal: Pick<EventPrincipal, "userId" | "projects">, name: EventName, args: SubArgs): Feed {
     if (name === BRAIN_CHANGED) {
       const brain = this.resolveBrain(principal.userId, args.reference!);
       const title = one<{ title: string | null }>(this.sql, `SELECT title FROM brains WHERE id = ?`, brain.id)?.title ?? null;
@@ -759,11 +759,11 @@ export class EventService {
       oldest: 1,
       parseCursor: (c) => parseSeq(c, last),
       read: (after, max) => {
-        const page = this.store.requestFeed(principal.userId, { to, brainId, after, limit: max, allowProject: principal.allowProject });
+        const page = this.store.requestFeed(principal.userId, { to, brainId, after, limit: max, projects: principal.projects });
         return {
           items: page.items.map((i) => ({ eventId: i.request.id, seq: i.seq, timestamp: i.request.createdAt, data: requestPayload(i) })),
           last: page.last,
-          hasMore: page.raw >= max,
+          hasMore: page.hasMore,
         };
       },
     };
@@ -781,7 +781,7 @@ export class EventService {
     }
     const args = JSON.parse(sub.args) as { to: string };
     const page = this.store.requestFeed(sub.user_id, { to: args.to, brainId: sub.brain_id || undefined, after: sub.delivered_seq, limit: BATCH });
-    if (page.raw >= BATCH) this.rerun = true;
+    if (page.hasMore) this.rerun = true;
     for (const item of page.items) {
       if (!await this.send(sub, item.request.id, requestPayload(item), item.seq)) return;
     }

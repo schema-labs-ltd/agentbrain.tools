@@ -786,7 +786,7 @@ function registerEvents(server: McpServer, auth: TokenInfo, events: EventService
     clientId: auth.clientId,
     connectionId: auth.connectionId,
     canRead: auth.scopes.includes("brain:read"),
-    allowProject: gate.limited ? gate.allows : undefined,
+    projects: auth.apiKey?.projects,
   };
   /** An API key limited to some projects can only follow brains in those projects. */
   const checkReference = (params: Record<string, unknown> | undefined) => {
