@@ -8,8 +8,9 @@ import type { Row, Sql } from "./sql.js";
  *   {"kind":"rows","table":"brains","columns":["rowid","id",...],"rows":[["1","'abc'",...]]}
  *   {"kind":"end","counts":{"brains":12,...}}
  *
- * Values are SQLite literals from quote(), so integers, text, BLOBs and NULLs
- * keep their exact storage class, and the rowid of every row is kept.
+ * Values are SQLite expressions, normally literals from quote(). Text with
+ * embedded NULs is cast back from a BLOB to keep every byte. Row IDs are
+ * decimal strings, including values outside JavaScript's safe integer range.
  */
 export const DUMP_FORMAT = "agentbrain-dump/1";
 
@@ -63,17 +64,24 @@ export function tableColumns(sql: Sql, table: string): { name: string; type: str
   return sql.all<{ name: string; type: string } & Row>(`PRAGMA table_info(${ident(table)})`).map((c) => ({ name: c.name, type: String(c.type) }));
 }
 
-/** Every row of one table as SQLite literals, in rowid order, read in small batches. */
+/** SQLite quote() truncates text at the first embedded NUL. Only such text needs a cast. */
+function dumpValue(column: string): string {
+  const name = ident(column);
+  return `CASE WHEN typeof(${name}) = 'text' AND instr(${name}, char(0)) > 0
+    THEN 'CAST(' || quote(CAST(${name} AS BLOB)) || ' AS TEXT)' ELSE quote(${name}) END`;
+}
+
+/** Every row of one table as SQLite expressions, in rowid order, read in small batches. */
 export function* tableRows(sql: Sql, table: string, columns: string[], batch = 50): Generator<string[][]> {
-  const select = ["quote(rowid)", ...columns.map((c) => `quote(${ident(c)})`)].map((expr, i) => `${expr} AS c${i}`).join(", ");
-  let after: number | null = null;
+  const select = ["quote(rowid)", ...columns.map(dumpValue)].map((expr, i) => `${expr} AS c${i}`).join(", ");
+  let after: string | null = null;
   for (;;) {
     const rows: Row[] = after === null
-      ? sql.all(`SELECT rowid AS r, ${select} FROM ${ident(table)} ORDER BY rowid LIMIT ?`, batch)
-      : sql.all(`SELECT rowid AS r, ${select} FROM ${ident(table)} WHERE rowid > ? ORDER BY rowid LIMIT ?`, after, batch);
+      ? sql.all(`SELECT ${select} FROM ${ident(table)} ORDER BY rowid LIMIT ?`, batch)
+      : sql.all(`SELECT ${select} FROM ${ident(table)} WHERE rowid > CAST(? AS INTEGER) ORDER BY rowid LIMIT ?`, after, batch);
     if (rows.length === 0) return;
     yield rows.map((row) => [String(row.c0), ...columns.map((_, i) => String(row[`c${i + 1}`]))]);
-    after = Number(rows[rows.length - 1]!.r);
+    after = String(rows[rows.length - 1]!.c0);
     if (rows.length < batch) return;
   }
 }

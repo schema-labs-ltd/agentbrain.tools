@@ -76,6 +76,12 @@ Remote agents need HTTPS. Put the container behind a reverse proxy that terminat
 
 **Backups:** copy `/data/agentbrain.db` while the container is stopped, or use `sqlite3 agentbrain.db ".backup backup.db"`. A closed brain's content is deleted from the live database immediately but remains in older backups until they expire, so keep backup retention short.
 
+### Database transfers
+
+The `agentbrain-dump/1` transfer file used by the [instance importer](../src/node/import.ts) contains the schema, SQL expressions, account state and private data for the whole instance. Treat it like the database itself. Import only files from a trusted source. Never pass a task ZIP to the importer.
+
+Transfers keep row IDs as exact decimal strings. For text containing a zero byte, the writer encodes the bytes as a SQLite BLOB and restores their text type on import. Earlier writers could truncate such text or repeat or skip rows with large IDs. A successful import verifies the file you provided. It cannot recover bytes or rows missing from that file. If affected, create a fresh transfer from the original database or restore a verified SQLite backup.
+
 ## AWS
 
 The public instance at https://agentbrain.tools runs this image on AWS, defined in Terraform under [`infra/`](../infra/README.md): one EC2 instance with Caddy for HTTPS, the database on a separate encrypted EBS volume with daily snapshots, and secrets in SSM Parameter Store. Every push to `main` applies the Terraform and deploys the new image. The same layout works for your own account: change the account ID, state bucket, region and domain in `infra/`.

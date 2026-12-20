@@ -77,7 +77,7 @@ export async function importDump(dumpPath: string, target: string): Promise<Impo
         const columns = record.columns.map(ident).join(", ");
         for (const row of record.rows) {
           if (row.length !== record.columns.length) throw new Error(`Row width mismatch in ${record.table}.`);
-          // Values are SQLite literals produced by quote() on the source database.
+          // Trusted database transfers contain SQLite expressions, including text cast from BLOBs.
           db.exec(`INSERT INTO ${ident(record.table)} (${columns}) VALUES (${row.join(", ")})`);
           dumped.get(record.table)!.add(row);
         }
