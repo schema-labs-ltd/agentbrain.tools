@@ -1,4 +1,4 @@
-import { accountActivityRows, taskActivityRows, type AccountActivityQuery, type ActivityQuery, type ActivityRow } from "./activity.js";
+import { accountActivityRows, activityCursor, activityPosition, recentActivityRows, taskActivityRows, type AccountActivityQuery, type ActivityQuery, type ActivityRow } from "./activity.js";
 import { API_KEY_CLIENT_PREFIX, keyAccess } from "./apikeys.js";
 import { BrainError } from "./errors.js";
 import { formatReference, newDocumentId, newOpaqueId, parseReference, type ParsedReference } from "./ids.js";
@@ -1781,6 +1781,48 @@ export class BrainStore {
     return { items, older: !!bounds.older, newer: !!bounds.newer, pruned: !!bounds.pruned, limit: this.limits.eventsPerBrain };
   }
 
+  /** Browse retained metadata. A page position is independent of each task's change cursor. */
+  listActivity(userId: string, input: {
+    project?: string; reference?: string; projects?: readonly string[] | null;
+    type?: ActivityQuery["type"]; cursor?: string; limit?: number;
+  }) {
+    if (input.project !== undefined && input.reference !== undefined) {
+      throw new BrainError("invalid_request", "Specify either project or reference, or leave both out.");
+    }
+    const limit = input.limit ?? 20;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new BrainError("invalid_request", "limit must be an integer from 1 to 20.");
+    const before = input.cursor === undefined ? undefined : activityPosition([input.cursor]);
+    if (input.cursor !== undefined && !before) throw new BrainError("invalid_request", "Use nextCursor from the previous activity page.");
+    const brainId = input.reference === undefined ? undefined : this.loadActiveBrain(userId, input.reference).id;
+    let projects = input.projects;
+    if (input.project !== undefined) {
+      const id = this.resolveProject(userId, input.project).id;
+      projects = projects && !projects.includes(id) ? [] : [id];
+    }
+    const rows = recentActivityRows(this.sql, userId, { type: input.type, before }, limit + 1, projects, brainId);
+    const hasMore = rows.length > limit;
+    return {
+      events: rows.slice(0, limit).map(row => {
+        const item = activityItem(row);
+        const event = {
+          id: row.id, reference: formatReference(row.project_id, row.brain_id), projectName: row.project_name, brainTitle: row.brain_title,
+          seq: item.seq, type: item.type, revision: item.revision, at: item.at, clientName: item.clientName,
+        };
+        if (item.documentId) return {
+          ...event, documentId: item.documentId, documentTitle: item.documentTitle, summary: item.summary, comparable: item.comparable,
+        };
+        if (item.imageId) return { ...event, imageId: item.imageId, imageTitle: item.imageTitle };
+        if (item.requestId) return {
+          ...event, requestId: item.requestId, requestTitle: item.requestTitle, requestTo: item.requestTo,
+          requestStatus: item.requestStatus, requestRevision: item.requestRevision,
+        };
+        return event;
+      }),
+      hasMore,
+      nextCursor: hasMore ? activityCursor(rows[limit - 1]!) : null,
+    };
+  }
+
   accountActivity(userId: string, query: AccountActivityQuery, projectId?: string): AccountActivity {
     const { rows, older, newer } = accountActivityRows(this.sql, userId, query, projectId);
     const items = rows.map(r => ({
@@ -1789,7 +1831,7 @@ export class BrainStore {
       projectToken: r.project_id,
       projectName: r.project_name,
       brainTitle: r.brain_title,
-      cursor: `${r.created_at}.${r.brain_id}.${r.seq}`,
+      cursor: activityCursor(r),
     }));
     return { items, older, newer };
   }

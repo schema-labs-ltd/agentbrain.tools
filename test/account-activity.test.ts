@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { testPicture } from "../scripts/test-client.js";
 import { migrate } from "../src/core/schema.js";
-import { BASE, OWNER, testInstance } from "./helpers.js";
+import { BASE, connect, OWNER, testInstance } from "./helpers.js";
 
 async function setup(limits: Record<string, string> = {}) {
   let now = 1_800_000_000_000;
@@ -30,6 +30,193 @@ async function setup(limits: Record<string, string> = {}) {
 
 const pathOf = (ref: string) => "/brains/" + ref.slice("agentBrain:".length).replace(".", "/");
 const entries = (html: string) => Array.from(html.matchAll(/<li id="change-([^"]+)"/g), m => m[1]!);
+
+describe("list_activity", () => {
+  async function reader(t: Awaited<ReturnType<typeof setup>>, projects?: string[]) {
+    const { key } = await t.apiKeys.create(t.userId, { name: "Timeline", access: "read", projects });
+    const { client, call } = await connect(t.fetch, key);
+    const recent = async (args: Record<string, unknown> = {}) => {
+      const result = await call("list_activity", args);
+      expect(result.isError).toBe(false);
+      return result.body;
+    };
+    return { client, call, recent };
+  }
+
+  it("returns only activity metadata with the original event IDs and current request status", async () => {
+    const t = await setup();
+    const { store, actor, sql, userId } = t;
+    const { reference, project } = store.createBrain(actor, { project: "Survey", title: "Coast", description: "Hidden brief" });
+    const doc = store.createDocument(actor, reference, { title: "Tides", markdown: "Hidden draft" }).document;
+    store.replaceDocument(actor, reference, { id: doc.id, baseRevision: 1, summary: "Corrected unit", markdown: "Hidden body" });
+    const image = store.createImage(actor, reference, { title: "Jetty", data: testPicture() }).image;
+    const { request } = store.createRequest(actor, reference, {
+      to: "Team", title: "Measure", details: "Hidden details", deliverTo: "Hidden destination",
+    });
+    store.updateRequest(actor, reference, { id: request.id, baseRevision: 1, to: "Planner", title: "Check", status: "done", result: "Hidden result" });
+    const before = store.getIndex(userId, reference);
+    const changes = store.getChanges(userId, reference, "0");
+    const { client, recent } = await reader(t);
+    const tools = await client.listTools();
+    const spec = tools.tools.find(tool => tool.name === "list_activity")!;
+    expect(spec.annotations?.readOnlyHint).toBe(true);
+    expect(spec.inputSchema.required ?? []).toEqual([]);
+    expect(Object.keys(spec.inputSchema.properties!).sort()).toEqual(["cursor", "limit", "project", "reference", "type"]);
+    const reads = vi.spyOn(sql, "all");
+    const page = await recent();
+    const eventReads = reads.mock.calls.filter(([q]) => /\b(?:events|requests|revisions|images)\b/.test(q));
+    const rows = reads.mock.results.flatMap(r => r.type === "return" ? r.value : []).filter(row => "seq" in row);
+    reads.mockRestore();
+    expect(eventReads).toHaveLength(1);
+    expect(rows).toHaveLength(6);
+    for (const row of rows) {
+      for (const key of ["body", "details", "description", "result", "deliver_to", "data", "public_token"]) expect(row).not.toHaveProperty(key);
+    }
+    expect(page).toMatchObject({ hasMore: false, nextCursor: null });
+    expect(page.events.map((e: { id: string }) => e.id)).toEqual(changes.events.map(e => e.id).reverse());
+    expect(page.events).toMatchObject([
+      { type: "request.updated", requestId: request.id, revision: 2, requestRevision: 2, requestStatus: "done" },
+      { type: "request.created", requestTitle: "Check", requestTo: "Planner", revision: 1, requestRevision: 2 },
+      { type: "image.created", imageId: image.id, imageTitle: "Jetty" },
+      { type: "document.updated", documentId: doc.id, documentTitle: "Tides", comparable: true, revision: 2, summary: "Corrected unit" },
+      { type: "document.created", comparable: false, revision: 1 },
+      { type: "brain.created", seq: 1, revision: null },
+    ]);
+    for (const event of page.events) {
+      expect(event).toMatchObject({ reference, brainTitle: "Coast", projectName: "Survey", clientName: actor.clientName, at: changes.events[0]!.at });
+      for (const key of ["client", "actor", "user", "body", "details", "result", "url", "cursor"]) expect(event).not.toHaveProperty(key);
+    }
+    expect(JSON.stringify(page)).not.toMatch(/Hidden|private-id|https:/);
+    expect(await recent({ project: "survey" })).toEqual(page);
+    expect(await recent({ project: project.token })).toEqual(page);
+    expect(await recent({ reference: "agentBrain:" + reference.split(".")[1] })).toEqual(page);
+    for (const type of ["request", "document", "brain", "image"]) {
+      const filtered = await recent({ reference, type });
+      expect(filtered.events).toEqual(page.events.filter((e: { type: string }) => e.type.startsWith(type + ".")));
+    }
+    expect(store.getIndex(userId, reference)).toEqual(before);
+    expect(store.getChanges(userId, reference, "0")).toEqual(changes);
+    await client.close();
+  });
+
+  it("matches the website order at equal timestamps and continues past a closed page boundary", async () => {
+    const t = await setup();
+    const { store, actor } = t;
+    const tasks = Array.from({ length: 27 }, (_, i) => store.createBrain(actor, { project: "Survey", title: "Site " + i }));
+    const { recent, client, call } = await reader(t);
+    const first = await recent();
+    expect(first.events).toHaveLength(20);
+    const html = await t.get();
+    const all = [...entries(html), ...entries(await t.follow(html, "Older changes"))];
+    const ids = (events: { reference: string }[]) => events.map(e => e.reference.split(".")[1]);
+    expect(ids(first.events)).toEqual(all.slice(0, 20).map(x => x.split(".")[1]));
+    expect(first.nextCursor).toBe(all[19]);
+    expect(first.hasMore).toBe(true);
+    const task = tasks.find(x => x.reference === first.events.at(-1).reference)!;
+    expect((await call("get_changes", { reference: task.reference, cursor: first.nextCursor })).body.error.code).toBe("invalid_request");
+    store.closeBrain(actor, task.reference, false);
+    t.tick();
+    store.createBrain(actor, { project: "Survey", title: "Newer" });
+    const last = await recent({ cursor: first.nextCursor });
+    expect(last).toMatchObject({ hasMore: false, nextCursor: null });
+    expect(ids(last.events)).toEqual(all.slice(20).map(x => x.split(".")[1]));
+    expect((await recent({ limit: 1 })).events[0].brainTitle).toBe("Newer");
+    expect((await call("list_activity", { reference: task.reference })).body.error.code).toBe("brain_closed");
+    await client.close();
+  });
+
+  it("applies the project list before the page limit and checks it again on every continuation", async () => {
+    const t = await setup();
+    const { store, actor } = t;
+    const a = store.createBrain(actor, { project: "A" });
+    const b = store.createBrain(actor, { project: "B" });
+    const hidden = store.createBrain(actor, { project: "Hidden" });
+    const other = store.upsertUser("elsewhere@example.test", "unused");
+    const separate = store.createBrain({ userId: other, clientId: "other" }, { project: "A" });
+    for (let i = 0; i < 24; i++) {
+      store.createDocument(actor, i % 2 === 0 ? a.reference : b.reference, { title: "Survey " + i, markdown: "" });
+    }
+    t.tick();
+    for (let i = 0; i < 30; i++) store.createDocument(actor, hidden.reference, { title: "Hidden " + i, markdown: "" });
+    store.createDocument({ userId: other, clientId: "other" }, separate.reference, { title: "Elsewhere", markdown: "" });
+    expect(store.listActivity(t.userId, { projects: [] })).toEqual({ events: [], hasMore: false, nextCursor: null });
+    for (const filter of [{ project: "Hidden" }, { reference: hidden.reference }]) {
+      expect(store.listActivity(t.userId, { ...filter, projects: [a.project.token] }).events).toEqual([]);
+    }
+    const mixed = await reader(t, [a.project.token, b.project.token]);
+    const single = await reader(t, [b.project.token]);
+    const args = { type: "document" };
+    const first = await mixed.recent(args);
+    expect(first.events).toHaveLength(20);
+    expect(first.hasMore).toBe(true);
+    const last = await mixed.recent({ ...args, cursor: first.nextCursor });
+    expect(last).toMatchObject({ hasMore: false, nextCursor: null });
+    const all = [...first.events, ...last.events];
+    expect(new Set(all.map(e => e.id)).size).toBe(24);
+    expect(new Set(all.map(e => e.reference))).toEqual(new Set([a.reference, b.reference]));
+    const onlyB = all.filter(e => e.reference === b.reference);
+    expect((await single.recent(args)).events).toEqual(onlyB);
+    expect((await mixed.recent({ ...args, project: "b" })).events).toEqual(onlyB);
+    expect((await mixed.recent({ ...args, reference: b.reference })).events).toEqual(onlyB);
+    const remaining = await single.recent({ ...args, cursor: first.nextCursor });
+    expect(remaining.events).toEqual(all.slice(20).filter(e => e.reference === b.reference));
+    for (const filter of [{ reference: hidden.reference }, { project: hidden.project.token }, { project: "Hidden" }]) {
+      await expect(mixed.call("list_activity", { ...filter, cursor: first.nextCursor })).rejects.toMatchObject({ code: 403 });
+    }
+    const owner = await reader(t);
+    const ownerEvents = await owner.recent();
+    expect(ownerEvents.events).toHaveLength(20);
+    expect(new Set(ownerEvents.events.map((e: { reference: string }) => e.reference))).toEqual(new Set([hidden.reference]));
+    const ownerTasks = await owner.recent({ type: "brain" });
+    expect(new Set(ownerTasks.events.map((e: { reference: string }) => e.reference)))
+      .toEqual(new Set([a.reference, b.reference, hidden.reference]));
+    await Promise.all([mixed.client.close(), single.client.close(), owner.client.close()]);
+  });
+
+  it("keeps pruned metadata out of older pages and does not substitute the newest document title", async () => {
+    const t = await setup({ LIMIT_REVISIONS_PER_DOCUMENT: "2", LIMIT_EVENTS_PER_BRAIN: "3" });
+    const { store, actor } = t;
+    const { reference } = store.createBrain(actor, { project: "Survey" });
+    const { id } = store.createDocument(actor, reference, { title: "Draft", markdown: "", summary: "Old" }).document;
+    for (let n = 1; n <= 3; n++) store.replaceDocument(actor, reference, { id, baseRevision: n, markdown: String(n), summary: "Edit " + n });
+    const { recent, client } = await reader(t);
+    const page = await recent({ reference });
+    expect(page.events).toMatchObject([
+      { revision: 4, comparable: true, summary: "Edit 3" },
+      { revision: 3, comparable: false, summary: "Edit 2" },
+      { revision: 2, comparable: false, summary: null, documentTitle: null },
+    ]);
+    expect(page.hasMore).toBe(false);
+    store.deleteDocument(actor, reference, { id, baseRevision: 4 });
+    expect(JSON.stringify(await recent())).not.toMatch(/Draft|Edit [123]/);
+    store.closeBrain(actor, reference, false);
+    expect(await recent()).toEqual({ events: [], hasMore: false, nextCursor: null });
+    await client.close();
+  });
+
+  it("rejects ambiguous locations, malformed cursors and invalid page sizes without creating a project", async () => {
+    const t = await setup();
+    const { reference } = t.store.createBrain(t.actor, { project: "Coast" });
+    const before = t.store.listProjects(t.userId);
+    const response = await t.fetch(BASE + "/mcp", {
+      method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_activity", arguments: {} } }),
+    });
+    expect(response.status).toBe(401);
+    const { client, call } = await reader(t);
+    for (const args of [
+      { project: "Coast", reference }, { project: " " }, { reference: "" }, { type: "summary" },
+      { limit: 0 }, { limit: 21 }, { limit: 1.5 }, { limit: "2" },
+      ...["", "5", "invalid", null, "0." + "b".repeat(26) + ".0", "9007199254740992." + "b".repeat(26) + ".1"].map(cursor => ({ cursor })),
+    ]) {
+      const reply = await client.callTool({ name: "list_activity", arguments: args });
+      expect(reply.isError, JSON.stringify(args)).toBe(true);
+    }
+    expect((await call("list_activity", { project: "Missing" })).body.error.code).toBe("not_found");
+    expect(t.store.listProjects(t.userId)).toEqual(before);
+    await client.close();
+  });
+});
 
 describe("project activity", () => {
   it("keeps one project and event type across ties, updates, both directions and a lost boundary", async () => {

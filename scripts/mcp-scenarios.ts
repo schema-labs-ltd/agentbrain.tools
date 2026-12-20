@@ -8,7 +8,7 @@ type Agent = Awaited<ReturnType<typeof connect>>;
 const tools = [
   "read_guide", "open_project", "list_projects", "list_brains", "search_brains", "create_brain", "read_index", "update_brain",
   "read_documents", "create_document", "replace_document", "patch_document", "patch_documents", "rename_document", "delete_document",
-  "document_history", "compare_document", "restore_document", "get_changes", "upload_image", "create_image_upload", "read_image", "update_image", "rotate_image_url", "delete_image",
+  "document_history", "compare_document", "restore_document", "list_activity", "get_changes", "upload_image", "create_image_upload", "read_image", "update_image", "rotate_image_url", "delete_image",
   "create_request", "list_requests", "read_requests", "update_request", "close_brain",
 ];
 
@@ -23,6 +23,10 @@ async function checkGuide({ client }: Agent) {
   assert.equal(tasks.annotations?.readOnlyHint, true);
   assert(tasks.inputSchema.properties?.limit && tasks.inputSchema.properties?.cursor);
   assert(!tasks.inputSchema.required?.length);
+  const activity = inventory.tools.find(t => t.name === "list_activity")!;
+  assert.equal(activity.annotations?.readOnlyHint, true);
+  assert.deepEqual(Object.keys(activity.inputSchema.properties ?? {}).sort(), ["cursor", "limit", "project", "reference", "type"]);
+  assert(!activity.inputSchema.required?.length);
   const open = inventory.tools.find(t => t.name === "open_project")!;
   assert(open.inputSchema.properties?.include_brains);
   assert.deepEqual(open.inputSchema.required, ["name"]);
@@ -228,6 +232,21 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     assert.equal(outdated.body.error?.code, "conflict");
     assert.equal(outdated.body.error.latestCursor, renamed.cursor);
     assert.deepEqual(await required(b, "read_index", { reference }), renamed);
+
+    const browse = { project: token, type: "brain", limit: 1 };
+    const newest = await required(b, "list_activity", browse);
+    assert(newest.hasMore && newest.nextCursor, "list_activity must offer a continuation");
+    assert.equal(newest.events.length, 1);
+    assert.equal(newest.events[0].reference, reference);
+    assert.equal(newest.events[0].brainTitle, rename.title);
+    assert.equal(newest.events[0].type, "brain.updated");
+    const prior = await required(b, "list_activity", { ...browse, cursor: newest.nextCursor });
+    assert.equal(prior.events[0].type, "brain.created");
+    assert.equal(prior.hasMore, false);
+    assert.equal(prior.nextCursor, null);
+    assert.deepEqual((await required(a, "list_activity", { reference })).events, [...newest.events, ...prior.events]);
+    assert.deepEqual(await required(b, "list_activity", { project: other.token }), { events: [], hasMore: false, nextCursor: null });
+    assert.equal((await required(a, "read_index", { reference })).cursor, renamed.cursor);
 
     const input = { reference, title: "Measurements", description: "Sizes", markdown: "x".repeat(800), idempotency_key: crypto.randomUUID() };
     const created = await required(a, "create_document", input);
