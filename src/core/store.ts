@@ -1026,11 +1026,21 @@ export class BrainStore {
    * export is requested) and delete the task content. Repeating the call on a
    * closed brain returns the same closed outcome without an export.
    */
-  closeBrain(actor: Actor, reference: string, withExport: boolean): CloseResult {
+  closeBrain(actor: Actor, reference: string, withExport: boolean, expectedCursor?: string): CloseResult {
     return this.sql.transaction(() => {
       const brain = this.loadBrain(actor.userId, this.requireReference(reference));
       if (brain.status === "closed") {
         return { reference: formatReference(brain.project_id, brain.id), status: "closed", closedAt: iso(brain.closed_at!), alreadyClosed: true, export: null };
+      }
+      // The cursor comparison and deletion must share the same write transaction.
+      if (expectedCursor !== undefined) {
+        if (!/^(0|[1-9][0-9]{0,15})$/.test(expectedCursor) || !Number.isSafeInteger(Number(expectedCursor))) {
+          throw new BrainError("invalid_request", "Use the exact cursor string from read_index or this task's ZIP manifest.");
+        }
+        const latestCursor = String(brain.last_seq);
+        if (expectedCursor !== latestCursor) {
+          throw new BrainError("conflict", "The cursor has changed. The brain stays open. Call read_index, review changes and refresh any saved copy before deciding whether to close.", { latestCursor });
+        }
       }
       this.sql.run(`UPDATE brains SET status = 'closing' WHERE id = ?`, brain.id);
       const snapshot = withExport ? this.buildExport(brain) : null;

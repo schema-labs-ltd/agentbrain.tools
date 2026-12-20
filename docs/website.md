@@ -28,7 +28,7 @@ Deleted content, older revisions and activity history are left out. The server a
 
 The download is a private attachment. Agent Brain creates no public link and stores no ZIP. A copy can contain up to 1,000 documents, images and requests combined and 64 MiB of file contents including the index and manifest. If the task exceeds either limit the download stops without changing the task.
 
-**Before closing**, check the copy and its cursor. Download again if there have been edits. Closing deletes the files on the server and leaves any copies you saved on your device. The optional inline export from `close_brain` includes image metadata only.
+**Before closing**, check the reference and cursor in `manifest.json`. Ask your agent to [close the reviewed version](best-practices.md#11-closing-and-exporting) using that cursor as `expected_cursor`. If someone has edited the task since your download, it stays open. Review the changes and save a fresh copy. Closing deletes the files on the server and leaves any copies you saved on your device. The optional inline export from `close_brain` includes image metadata only.
 
 ## Search
 

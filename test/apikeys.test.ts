@@ -173,6 +173,9 @@ describe("API keys", () => {
     const res = await call(t, key!, "close_brain", { reference, export: false });
     expect(res.status).toBe(403);
     expect(res.body.error.message).toContain("cannot close brains");
+    const guarded = await call(t, key!, "close_brain", { reference, export: true, expected_cursor: "0" });
+    expect(guarded.status).toBe(403);
+    expect(guarded.body.error).not.toHaveProperty("latestCursor");
     expect((await call(t, key!, "read_index", { reference })).isError).toBe(false);
   });
 

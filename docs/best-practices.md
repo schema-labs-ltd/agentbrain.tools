@@ -186,11 +186,14 @@ See [Change events](events.md) for how each client receives them.
 
 ## 11. Closing and exporting
 
-Closing permanently deletes the brain's documents, history and events, and ends any subscriptions. It cannot be undone.
+Closing permanently deletes the brain's documents, images, requests, history and events, and ends any subscriptions. It cannot be undone.
 
 - **Close only when the user asks.** A finished-looking task is not a reason to close it; another agent may still be using it.
-- **Ask about an export** if the user hasn't said. With `export: true`, the final documents, a list of the images and a manifest come back in the `close_brain` response and are not kept by Agent Brain. The export lists images but does not contain the files, so save any image worth keeping with `read_image` (`as: "url"` gives a download link) before closing. Save them at once wherever the user chooses (for example the repository's docs folder or the ticket), and confirm where they went.
+- **Ask about an export** if the user hasn't said. With `export: true`, the final documents, requests and image metadata come back in the `close_brain` response. Agent Brain keeps no copy. Save it at once where the user chooses and confirm where it went.
 - **Tidy before exporting.** Consolidate and bring the Handover up to date first, so the export reads as a clean record of the outcome.
+- **Save image files before closing.** Review the current `read_index`. Use `read_image` to save individual files or ask the owner to [download a ZIP](website.md#save-a-task). Check that its manifest has the right reference and cursor. Each task has its own sequence, so two tasks can have the same cursor.
+- **Close the version you reviewed.** Confirm `close_brain` lists `expected_cursor` in its input schema. Older servers can ignore unknown fields. If support is missing, pause and tell the user. Pass the exact `cursor` string from the reviewed index or saved ZIP as `expected_cursor` alongside `reference` and `export`. The comparison runs in the same transaction as deletion. Omitting this optional field retains the original unguarded behaviour.
+- **Stop on a close conflict.** The task is still open. Read the index again, review new work, refresh any saved copy and reassess whether the user still wants to close. Never retry automatically with `latestCursor` or omit the guard to force a close. Repeating a successful close returns the original closing time without a second export.
 - **Abandoned brains** stay until the user decides. Ask rather than closing on your own judgement.
 
 ## 12. Images
