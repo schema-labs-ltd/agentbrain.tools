@@ -32,7 +32,8 @@ describe("CI selection", () => {
   });
 
   it.each(["src/core/site.ts", "src/core/app.ts", "src/core/websession.ts", "src/node/main.ts", "scripts/test-client.ts",
-    "playwright.config.ts", "test/browser-fixture.ts", "test/browser-server.ts", "test/website.browser.ts", "test/helpers.ts", "package-lock.json", ".github/workflows/ci.yml"
+    "playwright.config.ts", "test/browser-fixture.ts", "test/browser-server.ts", "test/browser-policy.ts", "test/browser-policy.test.ts",
+    "test/website.browser.ts", "test/helpers.ts", "package-lock.json", ".github/workflows/ci.yml",
   ])("runs the browser for %s", (path) => {
     expect(selectChecks([path]).browser).toBe(true);
   });

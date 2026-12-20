@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { liveTarget, withCleanup, type Owner, type Target } from "../scripts/test-client.js";
+import { WebsiteResponses } from "./browser-policy.js";
 
 const host = "127.0.0.1";
 // This key and certificate never leave the test worker.
@@ -68,13 +69,18 @@ export async function withBrowserServer(owner: Owner, use: (target: Target, rest
     let app = await start(base, data, owner);
     defer(() => app.stop());
 
+    // Inspect both browser navigations and page.request calls, including sign-in errors.
+    const responses = new WebsiteResponses();
     // As in production, terminate TLS before Node, preserve Host and supply the peer address.
     edge.on("request", (incoming, outgoing) => {
       const upstream = request({
         host, port: app.port, method: incoming.method, path: incoming.url, agent: false,
         headers: { ...incoming.headers, "x-real-ip": incoming.socket.remoteAddress, "x-forwarded-proto": "https" },
       }, (res) => {
-        outgoing.writeHead(res.statusCode ?? 502, res.headers);
+        const status = res.statusCode ?? 502;
+        const inspect = responses.inspect(incoming.method, status, res.headers);
+        if (inspect) res.on("data", inspect);
+        outgoing.writeHead(status, res.headers);
         res.pipe(outgoing);
       });
       upstream.on("error", () => outgoing.destroy());
@@ -96,5 +102,6 @@ export async function withBrowserServer(owner: Owner, use: (target: Target, rest
       await app.stop();
       app = await start(base, data, owner);
     });
+    responses.verify();
   });
 }

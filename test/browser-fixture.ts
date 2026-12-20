@@ -34,5 +34,5 @@ export async function signIn(page: Page) {
 export async function checkPage(page: Page) {
   await expect(page.locator("script")).toHaveCount(0);
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-  expect(overflow, `Horizontal page overflow on ${new URL(page.url()).pathname}`).toBeLessThanOrEqual(0);
+  expect(overflow, "Horizontal page overflow").toBeLessThanOrEqual(0);
 }
