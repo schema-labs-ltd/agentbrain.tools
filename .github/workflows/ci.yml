@@ -38,6 +38,10 @@ jobs:
             -e OWNER_EMAIL=ci@example.com -e OWNER_PASSWORD=ci-password-123456 agentbrain:ci
           for _ in $(seq 1 30); do curl -sf http://localhost:8787/healthz && exit 0; sleep 1; done
           docker logs ab; exit 1
+      - name: Check the container's public endpoints without credentials
+        env:
+          AGENTBRAIN_URL: http://localhost:8787
+        run: npm run canary
       - run: npm ci
       - name: Smoke test against the container
         env:

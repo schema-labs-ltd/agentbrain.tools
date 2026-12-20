@@ -9,7 +9,7 @@ Agent Brain is an OAuth-protected MCP server that lets several AI agents share t
 - `test/`: Vitest suites. Use `test/helpers.ts` to run the app in process.
 - `plugins/agentbrain/`: the Claude and ChatGPT plugin (MCP config and the `agent-brain` skill).
 - `infra/`: Terraform for production on AWS (see [infra/README.md](infra/README.md)).
-- `scripts/`: `smoke.ts` (end-to-end check), `sync-guide.ts` and `plan-guard.ts`.
+- `scripts/`: `canary.ts` (anonymous checks), `smoke.ts` (end-to-end writes), `sync-guide.ts` and `plan-guard.ts`.
 
 ## Commands
 
@@ -19,13 +19,14 @@ npm run typecheck   # tsc over src, test and scripts
 npm test            # vitest
 npm run build
 npm run dev         # local server on :8787; set OWNER_EMAIL and OWNER_PASSWORD (12+ characters)
-npm run smoke       # against AGENTBRAIN_URL; see docs/self-hosting.md
+npm run canary      # anonymous checks against AGENTBRAIN_URL
+npm run smoke       # writes to AGENTBRAIN_URL; see docs/self-hosting.md
 ```
 
 CI runs these checks on every PR:
 
 - **test:** typecheck, test and build.
-- **docker:** builds the image, checks `/healthz` and runs the smoke test against the container.
+- **docker:** builds the image, checks `/healthz` and runs the anonymous checks and smoke test against the container.
 - **terraform:** `fmt` and `validate`, then plans production and refuses deletes or replacements.
 
 ## A merge is a production deploy

@@ -36,6 +36,14 @@ SQLite serialises writes and keeps each change transactional, which is plenty fo
 
 ## Checking a deployment
 
+Run `AGENTBRAIN_URL=https://brain.example.com npm run canary` to check a running server without signing in. Use the public origin, with no path or query. The default is `http://localhost:8787`. This command needs Node 22.12 or later and no installed npm packages.
+
+The check reads the health and version, OAuth discovery documents, plain-text home page and sign-in page. It checks that `GET /mcp` advertises POST and that an anonymous POST receives the right authentication challenge. It never follows redirects, sends credentials or calls a tool. Each request has a ten-second timeout. A failure reports the route and exits non-zero.
+
+CI runs this check against the Docker image. Deploy runs it against https://agentbrain.tools after every rollout, even without an API key.
+
+### Testing writes
+
 `scripts/smoke.ts` runs two MCP clients against a deployment: they share a brain, force and resolve an edit conflict, and pass images between them. It has two modes:
 
 - **Password** (instances without Clerk): signs two OAuth clients in as the owner and closes the brain with an export, so nothing is left behind. CI runs this against the Docker image on every PR.
@@ -50,7 +58,7 @@ SQLite serialises writes and keeps each change transactional, which is plenty fo
   AGENTBRAIN_URL=https://brain.example.com AGENTBRAIN_API_KEY=abk_... npm run smoke
   ```
 
-On agentbrain.tools, Deploy runs the API key mode after every deploy when the repository has a `SMOKE_API_KEY` secret, and skips it otherwise.
+On agentbrain.tools, Deploy also runs the API key mode when the repository has a `SMOKE_API_KEY` secret. Use a dedicated project for this test.
 
 ## Connecting agents
 
