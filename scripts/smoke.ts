@@ -4,7 +4,7 @@
  */
 import { pathToFileURL } from "node:url";
 import { newOpaqueId } from "../src/core/ids.js";
-import { connect, liveTarget, temporarySignIn, withCleanup, type Defer, type Owner, type Target } from "./test-client.js";
+import { connect, liveTarget, temporarySignIn, testPicture, withCleanup, type Defer, type Owner, type Target } from "./test-client.js";
 
 const PROJECT = "Agent Brain smoke test";
 const KEY_BRAIN_TITLE = "Smoke test (API key)";
@@ -106,9 +106,7 @@ export async function runSmoke(target: Target, credentials: Credentials, log: (m
     check(revision === 3 && read.documents[0].markdown === MERGED_TEXT, "both contributions are preserved");
 
     // Images: a multi-chunk upload through a one-time link, read back by the other agent.
-    const picture = new Uint8Array(1_500_000);
-    picture.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 1, 0, 0, 0, 0, 200]);
-    for (let i = 24; i < picture.length; i++) picture[i] = (i * 31 + (i >>> 20)) & 0xff;
+    const picture = testPicture();
     const upload = await required(a, "create_image_upload", { reference: ref, title: "Smoke picture", description: "Synthetic PNG header with filler" });
     const put = await fetch(upload.uploadUrl, { method: "PUT", body: picture });
     if (put.status !== 201) throw new Error(`Upload failed: HTTP ${put.status}`);

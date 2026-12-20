@@ -50,6 +50,14 @@ CI runs this check against the Docker image. Deploy runs it against https://agen
 
 With Docker Compose 2.24.4 or newer and port 8787 free, run `npm ci`, `docker build -t agentbrain:ci .` and `npm run test:docker`. This uses a separate Compose project, test credentials and a temporary volume. It checks configuration, the image's health check, the anonymous and write tests, document limits and data after a restart and a container replacement. The image budget is 350 MiB as reported by `docker image inspect`, allowing for base image updates. The test removes its volume when it finishes.
 
+### Testing an upgrade
+
+Build the previous revision as `agentbrain:base` and the proposed revision as `agentbrain:ci`. Run `npm run test:upgrade` from the proposed checkout with port 8787 free. To use other local image tags, run `npm run test:upgrade -- my-old-image my-new-image`.
+
+The test creates an isolated Compose project. It signs in and stores a document with two revisions and a multi-chunk image. It replaces the container on the original volume, checks the old credentials and content, edits the document again, exports the brain and rotates the OAuth grant. It revokes the temporary credentials and removes the test volume. It never opens your running instance or uses its `.env` file.
+
+The Docker job runs this check for changes to the server, image, Compose settings, dependencies, build configuration, workflows or upgrade checks. It compares against the pull request base or the previous push to `main`. A manual deploy compares against the preceding commit.
+
 ### Testing writes
 
 `scripts/smoke.ts` runs two MCP clients against a deployment: they share a brain, force and resolve an edit conflict, and pass images between them. It has two modes:

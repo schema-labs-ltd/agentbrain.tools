@@ -1,0 +1,116 @@
+/** Exercise the real HTTP clients on either side of a database upgrade. */
+import assert from "node:assert/strict";
+import { pathToFileURL } from "node:url";
+import { newOpaqueId } from "../src/core/ids.js";
+import { owner, project, target } from "./compose.js";
+import { connect, temporarySignIn, testPicture, withCleanup, type Owner, type Target } from "./test-client.js";
+
+export async function checkUpgrade(server: Target, credentials: Owner, replaceServer: () => void) {
+  const { base, fetch } = server;
+  const form = async (path: string, fields: Record<string, string>, status: number, cookie = "") => {
+    const res = await fetch(base + path, {
+      method: "POST", headers: { origin: base, cookie }, body: new URLSearchParams(fields), redirect: "manual",
+    });
+    assert.equal(res.status, status, `${path} returned ${res.status}`);
+    return res;
+  };
+
+  await withCleanup(async (defer) => {
+    const grant = await temporarySignIn(server, "Upgrade test", credentials, defer);
+    const agent = await connect(server, grant.access_token);
+    defer(() => agent.client.close());
+    const login = await form("/login", { ...credentials, next: "/" }, 303);
+    const cookie = login.headers.get("set-cookie")?.split(";")[0];
+    assert(cookie, "Missing browser session.");
+    defer(async () => { await form("/logout", {}, 303, cookie); });
+
+    // Create the only API key in the disposable account through the same form a user sees.
+    const keys = await (await form("/keys", { name: "Upgrade check", access: "write" }, 201, cookie)).text();
+    const key = /id="new-key">([^<]+)<\/code>/.exec(keys)?.[1];
+    const revoke = /action="(\/keys\/[^/"]+\/revoke)"/.exec(keys)?.[1];
+    assert(key && revoke, "Could not create the test API key.");
+    defer(async () => { await form(revoke, {}, 303, cookie); });
+    const second = await connect(server, key);
+    defer(() => second.client.close());
+
+    const name = `Upgrade ${process.env.GITHUB_RUN_ID ?? "local"}-${newOpaqueId()}`;
+    const brain = await agent.call("create_brain", { project: name, title: "Upgrade" });
+    const reference: string = brain.body.reference;
+    assert(reference, "Could not create the test brain.");
+    let closed = false;
+    defer(async () => {
+      if (!closed) await agent.call("close_brain", { reference, export: true });
+    });
+    const doc = await second.call("create_document", { reference, title: "Notes", markdown: "First ✓" });
+    const document_id = doc.body.document.id;
+    const edit = await agent.call("replace_document", { reference, document_id, base_revision: 1, markdown: "Two **before**" });
+    assert.equal(edit.body.document.revision, 2);
+    const picture = testPicture();
+    const link = await agent.call("create_image_upload", { reference, title: "Two chunks" });
+    const uploaded = await fetch(link.body.uploadUrl, { method: "PUT", body: picture });
+    assert.equal(uploaded.status, 201);
+    const { image } = await uploaded.json() as { image: { id: string; url: string } };
+    const { cursor } = (await agent.call("read_index", { reference })).body;
+    const path = "/brains/" + reference.slice("agentBrain:".length).replace(".", "/") + "/documents/" + document_id;
+    const page = async () => {
+      const res = await fetch(base + path, { headers: { cookie }, redirect: "manual" });
+      assert.equal(res.status, 200, "Website session was lost.");
+      return res.text();
+    };
+    assert((await page()).includes("Two <strong>before</strong>"));
+
+    replaceServer();
+
+    const index = (await agent.call("read_index", { reference })).body;
+    assert.equal(index.cursor, cursor);
+    assert.equal(index.images[0]?.id, image.id);
+    const read = await second.call("read_documents", { reference, document_ids: [document_id] });
+    assert.equal(read.body.documents[0]?.markdown, "Two **before**");
+    const history = await agent.call("document_history", { reference, document_id, revision: 1 });
+    assert.equal(history.body.markdown, "First ✓", "The older revision was lost.");
+    assert((await page()).includes("Two <strong>before</strong>"));
+    const download = await fetch(image.url);
+    assert(download.ok && Buffer.from(await download.arrayBuffer()).equals(picture), "Image bytes changed during upgrade.");
+
+    const updated = await agent.call("replace_document", { reference, document_id, base_revision: 2, markdown: "Three **after**" });
+    assert.equal(updated.body.document.revision, 3);
+    assert((await page()).includes("Three <strong>after</strong>"));
+    const changes = await second.call("get_changes", { reference, cursor });
+    assert.equal(changes.body.events.length, 1);
+    assert.equal(changes.body.events[0].revision, 3);
+    const result = await agent.call("close_brain", { reference, export: true });
+    closed = !result.isError;
+    assert.equal(result.body.export.documents[0].markdown, "Three **after**");
+    assert.equal(result.body.export.images[0].id, image.id);
+    assert.equal((await fetch(image.url)).status, 404);
+
+    const tokenResponse = await form("/token", {
+      grant_type: "refresh_token", refresh_token: grant.refresh_token, client_id: grant.clientId, resource: base + "/mcp",
+    }, 200);
+    const rotated = await tokenResponse.json() as { access_token: string; refresh_token: string };
+    assert(rotated.refresh_token && rotated.refresh_token !== grant.refresh_token, "Expected a rotated refresh token.");
+    for (const token of [rotated.access_token, rotated.refresh_token]) {
+      defer(async () => { await form("/revoke", { token, client_id: grant.clientId }, 200); });
+    }
+    const fresh = await connect(server, rotated.access_token);
+    defer(() => fresh.client.close());
+    const gone = await fresh.call("read_index", { reference });
+    assert.equal(gone.body.error?.code, "brain_closed");
+  });
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { compose, start } = project();
+  try {
+    const first = start(process.argv[2] ?? "agentbrain:base");
+    await checkUpgrade(target, owner, () => {
+      assert.notEqual(start(process.argv[3] ?? "agentbrain:ci", true), first);
+    });
+    console.log("Upgrade passed: OAuth, API key, browser session, revisions, images, changes and export.");
+  } catch (error) {
+    console.error(compose(["logs", "--no-color", "--tail", "100"]));
+    throw error;
+  } finally {
+    compose(["down", "--volumes", "--timeout", "10"]);
+  }
+}
