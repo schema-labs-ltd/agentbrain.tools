@@ -81,6 +81,8 @@ With Anthropic's MCP connector, set `authorization_token` on the server entry in
 }
 ```
 
+Read-only keys can [refresh selected documents](best-practices.md#refreshing-copies-you-already-have) with `read_documents`. Supply `known_revisions` only for complete copies from this task. The key still needs access to the project on each read.
+
 Use [`list_projects`](best-practices.md#finding-a-project) with `query` or `limit` for a smaller result. Both the name search and each subsequent page use the key’s current project permissions.
 
 Every tool works with a key except `close_brain`, including `read_guide`, `list_projects`, `open_project`, `list_brains`, `create_brain`, `read_index`, `read_documents`, `create_document`, `patch_document`, `patch_documents`, `replace_document`, `upload_image` and the request tools (`create_request`, `list_requests`, `read_requests`, `update_request`). A key limited to some projects only sees requests in those projects.

@@ -31,6 +31,10 @@ async function checkGuide({ client }: Agent) {
   assert.deepEqual(search.inputSchema.required, ["query"]);
   assert(search.inputSchema.properties?.type, "Clients need to discover the optional search categories.");
   assert(search.inputSchema.properties?.include_location, "Clients need to discover search locations.");
+  const documents = inventory.tools.find(t => t.name === "read_documents")!;
+  assert.equal(documents.annotations?.readOnlyHint, true);
+  assert.deepEqual(documents.inputSchema.required, ["reference", "document_ids"]);
+  assert(documents.inputSchema.properties?.known_revisions, "Clients need to discover document refresh.");
   const history = inventory.tools.find(t => t.name === "document_history")!;
   assert.equal(history.annotations?.readOnlyHint, true);
   assert.deepEqual(history.inputSchema.required, ["reference", "document_id"]);
@@ -94,11 +98,17 @@ async function checkRelatedEdits(a: Agent, b: Agent, reference: string) {
   assert.deepEqual(await required(a, "patch_documents", args), { ...saved, replayed: true });
   const current = await required(b, "read_documents", { reference, document_ids: ids });
   assert.deepEqual(current.documents.map((d: { markdown: string }) => d.markdown), ["Monday", "Monday afternoon"]);
+  assert(!("unchanged" in current));
+  const known_revisions = ids.map((document_id, i) => ({ document_id, revision: i === 0 ? current.documents[0].revision : 1 }));
+  const refreshed = await required(a, "read_documents", { reference, document_ids: ids, known_revisions });
+  assert.deepEqual(refreshed, { documents: [current.documents[1]], unchanged: [ids[0]], missing: [] }, "read_documents must skip only matching revisions");
   assert.equal((await required(b, "read_index", { reference })).cursor, saved.cursor);
   assert.equal(saved.documents.length, 2);
   for (const doc of saved.documents) {
     await required(a, "delete_document", { reference, document_id: doc.id, base_revision: doc.revision });
   }
+  assert.deepEqual(await required(b, "read_documents", { reference, document_ids: ids, known_revisions }),
+    { documents: [], unchanged: [], missing: ids }, "read_documents must discard deleted copies");
 }
 
 async function raceEdits(a: Agent, b: Agent, reference: string, document_id: string, cursor: string) {

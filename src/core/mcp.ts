@@ -19,6 +19,8 @@ export const SERVER_INSTRUCTIONS = `Agent Brain holds the shared context for one
 
 Before your first write in a conversation, call read_guide once for the full practices (what to write, when to create documents, consolidation, conflicts, requests, events, closing). When the user gives you an agentBrain:<project>.<task> reference, call read_index with the whole reference first, then read_documents for only the documents you need. Every document has a revision. Pass the revision you read as base_revision when you replace, patch, rename, restore or delete a document. On an ordinary edit "conflict", read the current version included in the error, reapply your change and retry. Never overwrite another agent's work blindly.
 
+To refresh complete copies from this task on this server, pass known_revisions to read_documents alongside document_ids. For each copy you still have, give its document_id and revision. Reuse only IDs in unchanged, replace copies from documents and discard IDs in missing. Omit hints for partial text or revisions seen only in the index.
+
 For a long document, use document_history with the reference, document_id, exact revision and max_bytes: 4096. While hasMore is true, pass nextOffset as offset with the same revision. Read the complete text before replacing a document.
 
 Use compare_document to review changes between two saved revisions. Pass the reference, document_id, earlier from_revision and later to_revision from document_history. Follow nextOffset as offset with the same pair while hasMore is true. Check the current document before editing.
@@ -429,12 +431,20 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
     "read_documents",
     {
       title: "Read documents",
-      description: "Read the Markdown and current revision of selected documents. Read only what you need.",
-      inputSchema: { reference, document_ids: z.array(z.string()).min(1).max(50) },
+      description: "Read current Markdown for selected documents. To refresh complete copies, pass known_revisions. Exact matches return only their IDs in unchanged. Deleted or absent IDs are in missing.",
+      inputSchema: {
+        reference,
+        document_ids: z.array(z.string()).min(1).max(50),
+        known_revisions: z.array(z.object({ document_id: documentId, revision: z.number().int().positive() })).max(50).optional()
+          .describe("At most one revision per selected ID. Only include versions whose full text you still have from this task."),
+      },
       annotations: { readOnlyHint: true },
     },
-    run("brain:read", ({ reference, document_ids }: { reference: string; document_ids: string[] }) =>
-      store.readDocuments(auth.userId, reference, document_ids),
+    run("brain:read", (args: {
+      reference: string; document_ids: string[]; known_revisions?: { document_id: string; revision: number }[];
+    }) =>
+      store.readDocuments(auth.userId, args.reference, args.document_ids,
+        args.known_revisions?.map(({ document_id, revision }) => ({ id: document_id, revision }))),
     ),
   );
 

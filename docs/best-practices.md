@@ -172,6 +172,24 @@ Later changes cannot move the phrase in that saved revision. If the revision is 
 2. Read the Handover first when picking up a task, then only the documents relevant to what the user asked. Don't read the whole brain by habit.
 3. Keep the revision of each document you read; you need it to write. If you read a document a long time ago, check `read_index` before editing.
 
+#### Refreshing copies you already have
+
+To refresh complete copies from this task on this server, pass `known_revisions` to `read_documents` alongside `document_ids`. For each copy you still have, give its `document_id` and `revision`. Reuse only IDs in `unchanged`, replace copies from `documents` and discard IDs in `missing`. Omit hints for partial text or revisions seen only in the index.
+
+Suppose you have all of the Handover at revision 3 and need the Decisions document too. Replace the reference and IDs below with the ones in your task.
+
+```json
+{
+  "reference": "agentBrain:q4x9mz2kd0vn7w3rbt1yhe8c5a.jwdb52vpvf0q2794nh0mv1ayk6",
+  "document_ids": ["handover-id", "decisions-id"],
+  "known_revisions": [{ "document_id": "handover-id", "revision": 3 }]
+}
+```
+
+If the Handover is still at revision 3, its ID appears in `unchanged` and only Decisions is returned in full. Any revision difference, even a rename or a return to the same text, gives you the current document. Deleted or absent IDs go in `missing`. If access fails, stop using the copies.
+
+Select 1 to 50 IDs. Each list follows the first appearance of each ID in the selection. Give at most one positive integer revision per selected ID. Omit `known_revisions` to get all available documents in full with the usual `documents` and `missing` fields. Checking a copy leaves the change cursor alone. Use the revision you actually read when editing.
+
 #### Reading a long revision in parts
 
 For a long document, use `document_history` with the `reference`, `document_id`, exact `revision` and `max_bytes: 4096`. While `hasMore` is true, pass `nextOffset` as `offset` with the same revision. Read the complete text before replacing a document.
