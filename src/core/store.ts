@@ -1404,7 +1404,8 @@ export class BrainStore {
 
   /** A request's title, addressee and status, for event payloads. Undefined once deleted. */
   requestBrief(brainId: string, id: string): { title: string; to: string; status: string } | undefined {
-    const row = this.findRequest(brainId, id);
+    const row = one<Pick<RequestRow, "title" | "to_name" | "status">>(this.sql,
+      "SELECT title, to_name, status FROM requests WHERE brain_id = ? AND id = ?", brainId, id.trim());
     return row ? { title: row.title, to: row.to_name, status: row.status } : undefined;
   }
 
