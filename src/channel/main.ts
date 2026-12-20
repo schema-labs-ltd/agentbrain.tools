@@ -17,6 +17,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import type { OAuthClientInformationMixed, OAuthClientMetadata, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { homedir } from "node:os";
@@ -37,13 +38,13 @@ const callbackPort = Number(env.AGENTBRAIN_CALLBACK_PORT ?? 47823);
 const redirectUrl = `http://127.0.0.1:${callbackPort}/callback`;
 const stateDir = env.AGENTBRAIN_CHANNEL_HOME ?? join(homedir(), ".config", "agentbrain");
 const stateFile = join(stateDir, `channel-${mcpUrl.host.replace(/[^a-zA-Z0-9.-]/g, "_")}.json`);
+const READ_SCOPE = "brain:read";
 
 // ------------------------------------------------------------------ OAuth state on disk
 
 interface SavedState {
   client?: OAuthClientInformationMixed;
   tokens?: OAuthTokens;
-  verifier?: string;
 }
 
 function load(): SavedState {
@@ -55,15 +56,19 @@ function load(): SavedState {
 }
 
 function save(patch: Partial<SavedState>): void {
-  const next = { ...load(), ...patch };
+  const { client, tokens } = load();
+  const next = { client, tokens, ...patch };
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   writeFileSync(stateFile, JSON.stringify(next, null, 2), { mode: 0o600 });
   chmodSync(stateFile, 0o600);
 }
 
 let pendingAuthUrl: string | undefined;
+let verifier: string | undefined;
+let retryOnRequest = false;
 
 const authProvider: OAuthClientProvider = {
+  state: () => crypto.randomUUID(),
   get redirectUrl() {
     return redirectUrl;
   },
@@ -74,29 +79,39 @@ const authProvider: OAuthClientProvider = {
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "none",
-      scope: "brain:read",
+      scope: READ_SCOPE,
     };
   },
   clientInformation: () => load().client,
   saveClientInformation: (client) => save({ client }),
-  tokens: () => load().tokens,
-  saveTokens: (tokens) => save({ tokens }),
-  saveCodeVerifier: (verifier) => save({ verifier }),
-  codeVerifier: () => {
-    const v = load().verifier;
-    if (!v) throw new Error("No sign-in in progress.");
-    return v;
+  tokens: () => {
+    const tokens = load().tokens;
+    // Older versions could save a grant with write access. Ask for fresh consent.
+    return tokens?.scope === READ_SCOPE ? tokens : undefined;
   },
-  redirectToAuthorization: (url) => {
+  saveTokens: (tokens) => {
+    if (tokens.scope !== READ_SCOPE) throw new Error("The channel requires a read-only grant.");
+    save({ tokens });
+  },
+  saveCodeVerifier: (value) => { if (!pendingAuthUrl) verifier = value; },
+  codeVerifier: () => {
+    if (!verifier) throw new Error("No sign-in in progress.");
+    return verifier;
+  },
+  redirectToAuthorization: async (url) => {
+    if (pendingAuthUrl) return;
+    // The SDK favours the server's scopes_supported over clientMetadata.scope.
+    // Constrain the actual consent request to what the channel needs.
+    url.searchParams.set("scope", READ_SCOPE);
+    await startCallbackServer();
     pendingAuthUrl = url.toString();
-    startCallbackServer();
     openBrowser(pendingAuthUrl);
   },
   invalidateCredentials: (scope) => {
-    if (scope === "all") save({ client: undefined, tokens: undefined, verifier: undefined });
+    if (scope === "all" || scope === "verifier") verifier = undefined;
+    if (scope === "all") save({ client: undefined, tokens: undefined });
     else if (scope === "tokens") save({ tokens: undefined });
     else if (scope === "client") save({ client: undefined });
-    else if (scope === "verifier") save({ verifier: undefined });
   },
 };
 
@@ -116,18 +131,19 @@ let remote: { client: Client; transport: StreamableHTTPClientTransport } | undef
 let connecting: Promise<boolean> | undefined;
 
 async function connectRemote(): Promise<boolean> {
+  // A poll or a second watch must not replace a link the user is still opening.
+  if (pendingAuthUrl || retryOnRequest) return false;
   if (remote) return true;
   connecting ??= (async () => {
     const transport = new StreamableHTTPClientTransport(mcpUrl, { authProvider });
+    lastTransport = transport;
     const client = new Client({ name: "agentbrain-channel", version: VERSION });
     try {
       await client.connect(transport);
       remote = { client, transport };
-      pendingAuthUrl = undefined;
       return true;
     } catch (e) {
       if (!(e instanceof UnauthorizedError)) console.error("agentbrain-channel: cannot reach", mcpUrl.toString(), e);
-      lastTransport = transport;
       return false;
     } finally {
       connecting = undefined;
@@ -157,39 +173,53 @@ const callRemote: CallRemote = async (name, args) => {
 
 let callbackServer: Server | undefined;
 
-function startCallbackServer(): void {
+async function startCallbackServer(): Promise<void> {
   if (callbackServer) return;
+  let completing = false;
   callbackServer = createServer(async (req, res) => {
+    // Each consent has its own listener. A quick retry must not reuse an old connection.
+    res.setHeader("connection", "close");
     const url = new URL(req.url ?? "/", redirectUrl);
     if (url.pathname !== "/callback") {
       res.writeHead(404).end();
       return;
     }
     const code = url.searchParams.get("code");
-    const error = url.searchParams.get("error");
-    const page = (title: string, text: string) =>
-      `<!doctype html><meta charset="utf-8"><title>${title}</title><body style="font-family:system-ui;max-width:32rem;margin:4rem auto"><h1>${title}</h1><p>${text}</p></body>`;
-    if (!code || !lastTransport) {
-      res.writeHead(400, { "content-type": "text/html" }).end(page("Sign-in failed", error ? `The server said: ${error}` : "No authorization code was returned."));
+    const headers = { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" };
+    const state = url.searchParams.get("state");
+    if (completing || !lastTransport || !pendingAuthUrl || !state || state !== new URL(pendingAuthUrl).searchParams.get("state")) {
+      res.writeHead(400, headers).end("This link does not match the current sign-in.");
       return;
     }
+    completing = true;
+    // A failed or declined request must not cause another browser launch on each poll.
+    retryOnRequest = true;
     try {
+      if (!code) {
+        res.writeHead(400, headers).end("Sign-in cancelled. Ask to watch again to retry.");
+        return;
+      }
       await lastTransport.finishAuth(code);
-      remote = undefined;
-      await connectRemote();
-      res.writeHead(200, { "content-type": "text/html" }).end(page("Signed in", "Agent Brain is connected to Claude Code. You can close this tab."));
+      retryOnRequest = false;
+    } catch {
+      res.writeHead(500, headers).end("Sign-in failed. Ask to watch again to retry.");
+      return;
+    } finally {
+      pendingAuthUrl = undefined;
+      verifier = undefined;
       callbackServer?.close();
       callbackServer = undefined;
-      void bridge.poll();
-    } catch (e) {
-      res.writeHead(500, { "content-type": "text/html" }).end(page("Sign-in failed", e instanceof Error ? e.message : String(e)));
     }
+    remote = undefined;
+    res.writeHead(200, headers).end("Signed in to Agent Brain. You can close this tab.");
+    void bridge.poll();
   });
   callbackServer.on("error", (e) => {
     console.error(`agentbrain-channel: cannot listen on ${redirectUrl} (set AGENTBRAIN_CALLBACK_PORT)`, e);
     callbackServer = undefined;
   });
   callbackServer.listen(callbackPort, "127.0.0.1");
+  await once(callbackServer, "listening");
 }
 
 // ------------------------------------------------------------------ the channel server Claude Code talks to
@@ -218,6 +248,7 @@ channel.registerTool(
     inputSchema: { reference },
   },
   async ({ reference }) => {
+    retryOnRequest = false;
     const result = await bridge.watch(reference);
     if (result.ok) return text({ watching: result.reference, title: result.title, cursor: result.cursor, pollSeconds: pollMs / 1000 });
     if (result.error.code === "unauthorized") {
@@ -258,6 +289,7 @@ channel.registerTool(
     inputSchema: { to: agentName },
   },
   async ({ to }) => {
+    retryOnRequest = false;
     const result = await bridge.watchRequests(to);
     if (result.ok) return text({ watchingRequestsFor: result.to, alreadyWaiting: result.waiting, pollSeconds: pollMs / 1000 });
     if (result.error.code === "unauthorized") {

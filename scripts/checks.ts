@@ -12,6 +12,7 @@ export function selectChecks(paths: string[]) {
   const client = paths.includes("scripts/test-client.ts");
   return {
     upgrade: all || server || docker || client || paths.includes("scripts/upgrade.ts") || paths.includes("test/upgrade.test.ts"),
+    channel: all || server || docker || client || paths.some((p) => p.startsWith("src/channel/") || p === "scripts/channel-stdio.ts"),
     browser: all || server || client || paths.some((p) =>
       ["playwright.config.ts", "test/helpers.ts", "test/browser-fixture.ts"].includes(p) || p.endsWith(".browser.ts"),
     ),
@@ -32,6 +33,7 @@ export function verify(needs: Record<string, Job>) {
   }
   selected("upgrade", needs.docker?.outputs?.upgrade);
   selected("browser", needs["website-browser"]?.result, "website-browser");
+  selected("channel", needs.docker?.outputs?.channel, "channel-stdio");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
