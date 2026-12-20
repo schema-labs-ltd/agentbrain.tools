@@ -1333,6 +1333,11 @@ test("compares retained revisions and expands unchanged source using the keyboar
   await expect(page).toHaveURL(pair);
   await expect(page.locator(".diff .removed")).toContainText(["Tuesday", "Waiting"]);
   await expect(page.locator(".diff .added")).toContainText(["Thursday", "**Total** 128 kg", "growers"]);
+  await expect(page.locator(".diff .removed .edit")).toHaveText(["Tuesday"]);
+  await expect(page.locator(".diff .added .edit")).toHaveText(["Thursday"]);
+  await expect(page.locator(".diff .added .edit")).toHaveCSS("text-decoration-line", "underline");
+  await expect(page.locator(".diff .removed code").first()).toHaveText("Removed line 2 Collect samples on Tuesday.");
+  await expect(page.locator(".diff .added code").first()).toHaveText("Added line 2 Collect samples on Thursday.");
   const summary = page.locator(".diff summary");
   await expect(summary).toHaveText("8 unchanged lines");
   await expect(page.getByText(/Plot 6 checked/)).toBeHidden();
