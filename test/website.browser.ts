@@ -219,6 +219,56 @@ test("reads and filters What’s new with and without an account", async ({ page
   await expect(page).toHaveURL(site.base + "/search");
 });
 
+test.describe("release notes without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+  test("searches What’s new from the keyboard and follows a permanent link", async ({ page, site }, info) => {
+    const news = site.base + "/whats-new";
+    await page.goto(news);
+    const input = page.getByRole("searchbox", { name: "Search updates" });
+    const filters = page.getByRole("navigation", { name: "Filter updates" });
+    await input.fill("API key");
+    await input.press("Enter");
+    await expect(page).toHaveURL(news + "?q=API+key");
+    await expect(page.getByRole("status")).toHaveText(/\d+ updates found/);
+    await expect(page.locator("#api-key-events h3 mark")).toHaveText("API key");
+    await expect(page.locator("#retire-notifications p mark")).toHaveText("API key");
+    await expect(page.getByRole("link", { name: "RSS feed" })).toHaveAttribute("href", "/whats-new.xml");
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("search-updates.png") });
+
+    await filters.getByRole("link", { name: "New", exact: true }).press("Enter");
+    await expect(page).toHaveURL(news + "?type=new&q=API+key");
+    await expect(input).toHaveValue("API key");
+    await expect(page.locator('article:not([data-type="new"])')).toHaveCount(0);
+    await input.fill("COMPARE document revisions");
+    await page.getByRole("button", { name: "Search", exact: true }).press("Enter");
+    await expect(page).toHaveURL(news + "?type=new&q=COMPARE+document+revisions");
+    await page.getByRole("link", { name: "Compare document revisions" }).press("Enter");
+    await expect(page).toHaveURL(news + "#compare-revisions");
+    await expect(page.locator("#compare-revisions")).toBeInViewport();
+    await expect(input).toHaveValue("");
+    await page.goBack();
+    await input.fill("missing update for plot 9473");
+    await input.press("Enter");
+    await expect(page.getByRole("status")).toHaveText("No matching updates");
+    await expect(page.locator("article")).toHaveCount(0);
+    await checkPage(page);
+    await page.getByRole("link", { name: "Clear search" }).press("Enter");
+    await expect(page).toHaveURL(news + "?type=new");
+    await filters.getByRole("link", { name: "All", exact: true }).press("Enter");
+    await expect(page.locator("article")).toHaveCount(releaseNotes.length);
+
+    await page.getByRole("link", { name: "Sign in", exact: true }).press("Enter");
+    await signIn(page);
+    await page.getByRole("link", { name: "What’s new", exact: true }).press("Enter");
+    await input.fill("API key");
+    await input.press("Enter");
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+    await expect(page.locator("#api-key-events h3 mark")).toHaveText("API key");
+    await checkPage(page);
+  });
+});
+
 test("opens an earlier edit and a comparison from private task activity", async ({ page, site }, info) => {
   const { base, call } = site;
   const { reference, project } = (await call("create_brain", { project: "Orchard survey", title: "Review the harvest" })).body;

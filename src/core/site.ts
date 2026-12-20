@@ -239,10 +239,12 @@ const FILTER_STYLE = `
 `;
 
 const NEWS_STYLE = FILTER_STYLE + `
-.news-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:16px; margin:16px 0 28px; scroll-margin-top:120px; }
+.news-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:16px; margin:16px 0; scroll-margin-top:120px; }
 .news-head h1 { margin:0; font-size:32px; letter-spacing:-.035em; }
 .news-title { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; }
 .news-title a { font-size:14px; text-underline-offset:3px; padding:6px 0; }
+.news-results { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 16px; margin:0 0 16px; color:var(--muted); font-size:15px; }
+.news-results a { font-weight:600; text-underline-offset:3px; }
 .edition { display:grid; grid-template-columns:165px minmax(0,1fr); gap:24px; margin-bottom:28px; align-items:start; }
 .edition h2 { position:sticky; top:80px; margin:0; padding-top:20px; font-size:16px; font-weight:600; line-height:1.45; }
 .edition h2 span { display:block; color:var(--muted); font-weight:400; font-size:14px; }
@@ -269,7 +271,7 @@ const NEWS_STYLE = FILTER_STYLE + `
   .edition h2 span { display:inline; font:inherit; color:inherit; }
 }
 @media (max-width:560px) {
-  .news-head { margin:6px 0 22px; }
+  .news-head { margin:6px 0 16px; }
   .news-head h1 { font-size:27px; }
   .note { padding:16px; }
   .note h3 { font-size:17px; }
@@ -279,35 +281,61 @@ const NEWS_STYLE = FILTER_STYLE + `
 
 const releaseDate = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
 
-function releaseNote(note: ReleaseNote): string {
-  const { id, title, text, type, link } = note;
-  const action = link ? `<a class="action" href="${esc(link.href)}" rel="noreferrer">${esc(link.label)} <span aria-hidden="true">→</span></a>` : "";
-  return `<article id="${esc(id)}" class="note" data-type="${type}">
-<header><span class="kind">${changeTypes[type]}</span>
-<h3><a href="/whats-new#${esc(id)}" title="Link to this update">${esc(title)}
-<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></a></h3></header>
-<p>${esc(text)}</p>${action}</article>`;
+// Each replacement preserves the original indices for highlighting.
+function normaliseUpdateText(text: string): string {
+  return text.replace(/[A-Z]/g, (c) => c.toLowerCase()).replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/[‐‑–—]/g, "-");
 }
 
-export function whatsNewPage(user?: SiteUser, type?: string): string {
+function releaseNote(note: ReleaseNote, phrase: string): string {
+  const { id, title, text, type, link } = note;
+  const action = link ? `<a class="action" href="${esc(link.href)}" rel="noreferrer">${esc(link.label)} <span aria-hidden="true">→</span></a>` : "";
+  const show = (s: string) => phrase ? highlightAt(s, normaliseUpdateText(s).indexOf(phrase), phrase.length) : esc(s);
+  return `<article id="${esc(id)}" class="note" data-type="${type}">
+<header><span class="kind">${changeTypes[type]}</span>
+<h3><a href="/whats-new#${esc(id)}" title="Link to this update"><span>${show(title)}</span>
+<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg></a></h3></header>
+<p>${show(text)}</p>${action}</article>`;
+}
+
+export function whatsNewPage(user?: SiteUser, type?: string, search?: { query: string; invalid: boolean }): string {
   const selected = type && Object.hasOwn(changeTypes, type) ? type : "";
+  const query = search?.query ?? "";
+  const phrase = normaliseUpdateText(query);
+  const path = (key: string, term = "") => {
+    const params = new URLSearchParams();
+    if (key) params.set("type", key);
+    if (term) params.set("q", term);
+    return params.size ? "/whats-new?" + esc(params.toString()) : "/whats-new";
+  };
   const filters = Object.entries({ "": "All", ...changeTypes }).map(([key, label]) => {
-    const href = key ? "/whats-new?type=" + key : "/whats-new";
-    return `<a href="${href}"${key === selected ? ' aria-current="page"' : ""}>${label}</a>`;
+    return `<a href="${path(key, query)}"${key === selected ? ' aria-current="page"' : ""}>${label}</a>`;
   }).join("");
+  const matches = search?.invalid ? [] : releaseNotes.filter((note) => {
+    if (selected && note.type !== selected) return false;
+    return !phrase || [note.title, note.text].some((field) => normaliseUpdateText(field).includes(phrase));
+  });
   const groups = new Map<string, ReleaseNote[]>();
-  for (const note of releaseNotes) {
-    if (selected && note.type !== selected) continue;
+  for (const note of matches) {
     if (!groups.has(note.date)) groups.set(note.date, []);
     groups.get(note.date)!.push(note);
   }
+  const count = matches.length;
+  const clear = `<a href="${path(selected)}">Clear search</a>`;
+  const form = `<form class="search" role="search" aria-label="What’s new" method="get" action="/whats-new">
+${selected ? `<input type="hidden" name="type" value="${esc(selected)}">` : ""}
+<input type="search" name="q" aria-label="Search updates" placeholder="Search updates" value="${esc(query)}" maxlength="${SEARCH_MAX_LENGTH}"${search?.invalid ? ' aria-invalid="true" aria-describedby="search-error"' : ""}>
+<button class="btn primary" type="submit">Search</button></form>`;
+  const results = search?.invalid
+    ? `<p class="notice" id="search-error" role="alert">Enter one phrase of up to ${SEARCH_MAX_LENGTH} characters. ${clear}</p>`
+    : query ? `<div class="news-results"><span role="status">${count ? plural(count, "update") + " found" : "No matching updates"}</span>
+${clear}${!count && selected ? `<a href="${path("", query)}">Search all categories</a>` : ""}</div>` : "";
   const editions = [...groups].map(([date, notes]) => `<section class="edition">
 <h2><time datetime="${date}">${releaseDate.format(new Date(date))} <span>${date.slice(0, 4)}</span></time></h2>
-<div class="notes">${notes.map(releaseNote).join("")}</div></section>`).join("");
+<div class="notes">${notes.map((note) => releaseNote(note, phrase)).join("")}</div></section>`).join("");
   return page(
     "What’s new",
     `<div class="news-head" id="top"><div class="news-title"><h1>What’s new</h1><a href="${NEWS_FEED}" type="application/rss+xml" title="Copy this link into your feed reader">RSS feed</a></div><nav class="filters" aria-label="Filter updates">${filters}</nav></div>
-${editions}<a class="news-end" href="#top">Back to top ↑</a>`,
+${form}${results}${editions}${count ? '<a class="news-end" href="#top">Back to top ↑</a>' : ""}`,
     user, { styles: NEWS_STYLE, news: true },
   );
 }
@@ -377,9 +405,12 @@ function searchForm(query: string): string {
 /** Match SQLite's ASCII case folding. Escape each part before adding highlighting. */
 function highlight(text: string, query: string): string {
   const fold = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
-  const start = fold(text).indexOf(fold(query));
+  return highlightAt(text, fold(text).indexOf(fold(query)), query.length);
+}
+
+function highlightAt(text: string, start: number, length: number): string {
   if (start === -1) return esc(text);
-  const end = start + query.length;
+  const end = start + length;
   return `${esc(text.slice(0, start))}<mark>${esc(text.slice(start, end))}</mark>${esc(text.slice(end))}`;
 }
 

@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "search-updates",
+    type: "improved",
+    title: "Find a past update",
+    text: "Type a phrase in Search updates to find it in a heading or description. Choose New, Improved or Fixed to narrow the results. Open an update’s heading to share a link without your search terms.",
+  },
+  {
+    date: "2026-12-20",
     id: "task-activity",
     type: "new",
     title: "Catch up on older changes to a task",
