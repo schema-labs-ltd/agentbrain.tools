@@ -34,6 +34,7 @@ import {
   messagePage,
   projectPage,
   projectsPage,
+  requestPage,
   searchPage,
   SITE_HEADERS,
   type SiteUser,
@@ -366,11 +367,20 @@ export function registerWebsite(
   app.get(
     "/brains/:project/:brain",
     signedIn((c, user) => {
-      const reference = referenceOf(c);
-      const summary = store.describeBrain(user.userId, reference);
-      if (summary.status !== "active") return html(closedBrainPage(user, summary));
-      const requests = store.requestsForWebsite(user.userId, reference);
-      return html(brainPage(user, store.getIndex(user.userId, reference), store.recentActivity(user.userId, reference), requests));
+      const task = store.taskForWebsite(user.userId, referenceOf(c));
+      if (task.closed) return html(closedBrainPage(user, task.brain));
+      return html(brainPage(user, task.brain, task.activity, task.requests));
+    }),
+  );
+
+  app.get(
+    "/brains/:project/:brain/requests/:id",
+    signedIn((c, user) => {
+      const { brain, request } = store.requestForWebsite(user.userId, referenceOf(c), c.req.param("id")!);
+      const headers = { ...SITE_HEADERS, "cache-control": "private, no-store" };
+      if (brain.status !== "active") return new Response(closedBrainPage(user, brain), { status: 410, headers });
+      if (!request) return new Response(messagePage("Not found", "This request is unavailable.", user), { status: 404, headers });
+      return new Response(requestPage(user, brain, request), { headers });
     }),
   );
 

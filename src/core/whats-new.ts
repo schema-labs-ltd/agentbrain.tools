@@ -17,6 +17,14 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "single-request",
+    type: "improved",
+    title: "Open one agent request at a time",
+    text: "Busy tasks open faster. Choose Open request on a task to read the instructions and result together, bookmark them or go straight back to the same card.",
+    link: { label: "Review agent requests", href: "/requests" },
+  },
+  {
+    date: "2026-12-20",
     id: "read-revision-parts",
     type: "improved",
     title: "Read long documents in smaller parts",

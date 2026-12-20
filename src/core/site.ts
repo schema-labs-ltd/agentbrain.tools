@@ -9,7 +9,7 @@ import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
 import { NEWS_FEED } from "./rss.js";
 import { PROJECT_SCOPES, SCOPES, type ConnectionList } from "./oauth.js";
 import { ACTIVE_REQUEST_STATUSES, PROJECT_PAGE_SIZE, type ProjectQuery, REQUEST_LIMITS, REQUEST_STATUSES, type AgentRequestList, type AgentRequestQuery, type RequestStatus } from "./store.js";
-import type { AccountActivity, ActivityHistory, ActivityItem, ActivityQuery, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo, SearchLocation } from "./store.js";
+import type { AccountActivity, ActivityHistory, ActivityItem, ActivityQuery, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo, SearchLocation, WebsiteRequest } from "./store.js";
 
 /** HTML for the read-only website. No JavaScript: everything is server-rendered. */
 
@@ -78,6 +78,7 @@ h2.section { font-size:18px; margin:32px 0 10px; }
 .empty { color:var(--muted); background:var(--card); border:1px dashed var(--line); border-radius:12px; padding:20px 16px; }
 .request { scroll-margin-top:120px; min-width:0; }
 .request:target { border-color:var(--accent); box-shadow:inset 3px 0 var(--accent); }
+.request .open-request { display:inline-flex; align-items:center; min-height:40px; font-size:14px; font-weight:600; margin-bottom:-6px; }
 .request .result { margin-top:10px; padding:10px 12px; font-size:15px; background:var(--soft); }
 .request details.req-details { margin-top:8px; }
 .request details.req-details summary { cursor:pointer; font-size:14px; font-weight:600; color:var(--muted); }
@@ -647,21 +648,45 @@ function maybeLink(text: string): string {
   return href ? `<a href="${esc(href)}" rel="noopener noreferrer">${esc(text.trim())}</a>` : esc(text);
 }
 
-function requestsSection(requests: RequestDetail[], imageBase: string): string {
+function requestMeta(r: RequestDetail | WebsiteRequest): string {
+  return `<div class="meta"><span>For <strong><bdi>${esc(r.to)}</bdi></strong></span><span>Revision ${r.revision}</span>
+<span>Asked by <bdi>${esc(r.createdBy.clientName ?? "Unnamed client")}</bdi> ${when(r.createdAt)}</span>${
+    r.revision > 1 ? `<span>Updated by <bdi>${esc(r.updatedBy.clientName ?? "Unnamed client")}</bdi> ${when(r.updatedAt)}</span>` : ""
+  }</div>${r.deliverTo ? `<div class="desc">Deliver to: ${maybeLink(r.deliverTo)}</div>` : ""}`;
+}
+
+function requestsSection(requests: WebsiteRequest[], base: string): string {
   if (!requests.length) return "";
-  const order = (r: RequestDetail) => (r.status === "accepted" ? 0 : r.status === "open" ? 1 : 2);
-  const items = [...requests]
-    .sort((a, b) => order(a) - order(b) || b.createdAt.localeCompare(a.createdAt))
-    .map((r) => {
-      return `<li class="item request" id="request-${esc(r.id)}" tabindex="-1"><div><div class="name"><bdi>${esc(r.title)}</bdi> ${requestStatus(r.status)}</div>
-<div class="meta"><span>For <strong><bdi>${esc(r.to)}</bdi></strong></span><span>Revision ${r.revision}</span><span>Asked by ${esc(r.createdBy.clientName ?? "Unnamed client")} ${when(r.createdAt)}</span>${
-        r.updatedAt !== r.createdAt ? `<span>Updated by ${esc(r.updatedBy.clientName ?? "Unnamed client")} ${when(r.updatedAt)}</span>` : ""
-      }</div>${r.deliverTo ? `<div class="desc">Deliver to: ${maybeLink(r.deliverTo)}</div>` : ""}${
-        r.result ? `<div class="result md">${renderMarkdown(r.result, { imageBase })}</div>` : ""
-      }${r.details ? `<details class="req-details"><summary>Details</summary><div class="md">${renderMarkdown(r.details, { imageBase })}</div></details>` : ""}</div></li>`;
-    })
-    .join("");
+  const imageBase = base + "/images";
+  const items = requests.map((r) => {
+    const label = r.details === null && r.hasResult ? "Open request and result" : "Open request";
+    const link = `<a class="open-request" href="${esc(base + "/requests/" + r.id)}" aria-label="${label} · ${esc(r.title)}">${label}</a>`;
+    return `<li class="item request" id="request-${esc(r.id)}" tabindex="-1"><div>
+<div class="name"><bdi>${esc(r.title)}</bdi> ${requestStatus(r.status)}</div>
+${requestMeta(r)}
+${r.result ? `<div class="result md">${renderMarkdown(r.result, { imageBase })}</div>` : ""}
+${r.details ? `<details class="req-details"><summary>Details</summary><div class="md">${renderMarkdown(r.details, { imageBase })}</div></details>` : ""}
+${link}</div></li>`;
+  }).join("");
   return `<h2 class="section">Requests</h2><p class="muted">Work one agent asked another to do. Agents only act on these when their user has told them to.</p><ul class="list">${items}</ul>`;
+}
+
+export function requestPage(user: SiteUser, brain: BrainSummary, r: RequestDetail): string {
+  const base = brainPath(brain.reference);
+  const imageBase = base + "/images";
+  const card = base + "#request-" + r.id;
+  return page(
+    r.title,
+    `${crumbs([{ href: "/", label: "Projects" }, { href: "/projects/" + brain.project.token, label: brain.project.name },
+      { href: base, label: brainTitle(brain) }, { label: "Request" }])}
+<h1><bdi>${esc(r.title)}</bdi> ${requestStatus(r.status)}</h1>
+${requestMeta(r)}
+<h2 class="section">Details</h2>
+${r.details ? `<div class="md">${renderMarkdown(r.details, { imageBase })}</div>` : '<p class="empty">No details supplied.</p>'}
+${r.result ? `<h2 class="section">Result</h2><div class="md">${renderMarkdown(r.result, { imageBase })}</div>` : ""}
+<nav class="pages" aria-label="Task"><a href="${esc(card)}">Back to this request on the task</a></nav>`,
+    user,
+  );
 }
 
 function dimensions(i: ImageSummary): string {
@@ -799,7 +824,9 @@ ${timeline(history, query, base)}`,
   );
 }
 
-export function brainPage(user: SiteUser, brain: BrainIndex, activity: ActivityItem[], requests: RequestDetail[] = []): string {
+export function brainPage(
+  user: SiteUser, brain: Omit<BrainIndex, "requests">, activity: ActivityItem[], requests: WebsiteRequest[],
+): string {
   const base = brainPath(brain.reference);
   const docs = brain.documents.length
     ? `<ul class="list">${brain.documents
@@ -839,7 +866,7 @@ ${brain.description ? `<p class="lead">${esc(brain.description)}</p>` : ""}
 <button type="submit" class="btn" aria-describedby="archive-note">Download ZIP</button>
 <span id="archive-note">Save documents, images and requests. The task stays open.</span>
 </form>
-${requestsSection(requests, `${base}/images`)}
+${requestsSection(requests, base)}
 <div class="compare-link"><h2 class="section">Documents</h2><a class="btn" href="${esc(searchUrl("", { project: brain.project, task: brain }))}">Search this task</a></div>${docs}
 ${images ? `<h2 class="section">Images</h2>${images}` : ""}
 <div class="compare-link"><h2 class="section">Recent activity</h2><a class="btn" href="${esc(base)}/activity">View all activity</a></div>${events}`,
