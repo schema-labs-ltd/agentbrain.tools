@@ -3,6 +3,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { expect } from "@playwright/test";
 import { temporarySignIn, withCleanup } from "../scripts/test-client.js";
 import { changeTypes, releaseNotes } from "../src/core/whats-new.js";
+import { openDatabase } from "../src/node/sqlite.js";
 import { withBrowserServer } from "./browser-server.js";
 import { checkPage, signIn, test } from "./browser-fixture.js";
 import { OWNER } from "./helpers.js";
@@ -629,6 +630,61 @@ test.describe("Browser sessions without JavaScript", () => {
     } finally {
       await other.close();
     }
+  });
+});
+
+test.describe("Webhook subscriptions without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("reviews and stops a webhook by keyboard without disconnecting the agent", async ({ page }, info) => {
+    await withBrowserServer(OWNER, async (target, restart, databaseFile) => withCleanup(async (defer) => {
+      const grant = await temporarySignIn(target, "Field assistant", OWNER, defer);
+      // Use a queued fixture in the disposable database. It never reaches a network receiver.
+      const db = openDatabase(databaseFile);
+      try {
+        const now = Date.now();
+        db.prepare(`INSERT INTO event_subscriptions
+          (id, user_id, client_id, name, args, brain_id, url, secrets, delivered_seq, attempts, next_attempt_at, expires_at, created_at, updated_at)
+          SELECT 'sub_053a1f27', id, ?, 'request.opened', '{"to":"reviewer"}', '', 'https://notify.example/hidden-path',
+          '[]', 0, 1, ?, ?, ?, ? FROM users WHERE email = ?`)
+          .run(grant.clientId, now + 3_600_000, now + 86_400_000, now, now, OWNER.email);
+      } finally {
+        db.close();
+      }
+      await page.goto(target.base + "/login");
+      await signIn(page);
+      await page.getByRole("link", { name: "Connected agents" }).press("Enter");
+      await page.getByRole("link", { name: "Webhook subscriptions" }).press("Enter");
+      await expect(page).toHaveURL(target.base + "/webhooks");
+      await expect(page.getByRole("heading", { name: "New requests for reviewer" })).toBeVisible();
+      await expect(page.locator(".webhook .host:visible")).toHaveText("notify.example");
+      await expect(page.locator("body")).not.toContainText("hidden-path");
+      await expect(page.getByText(/Retry due/)).toBeVisible();
+      await checkPage(page);
+      const review = page.locator("summary");
+      const stop = page.getByRole("button", { name: "Stop this subscription" });
+      await review.press("Enter");
+      await expect(stop).toBeVisible();
+      await review.press("Enter");
+      await expect(stop).toBeHidden();
+      await page.reload();
+      await review.press("Enter");
+      await page.keyboard.press("Tab");
+      await expect(stop).toBeFocused();
+      await checkPage(page);
+      await page.screenshot({ path: info.outputPath("webhooks.png"), fullPage: true });
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("status")).toContainText("Subscription stopped");
+      await expect(review).toHaveCount(0);
+      await restart();
+      await page.goto(target.base + "/webhooks");
+      await expect(page.getByText(/No webhook subscriptions/)).toBeVisible();
+      await page.getByRole("link", { name: "API keys" }).first().press("Enter");
+      await page.getByRole("link", { name: "Webhook subscriptions" }).press("Enter");
+      await expect(page.getByText(/No webhook subscriptions/)).toBeVisible();
+      await page.goto(target.base + "/connections");
+      await expect(page.getByRole("heading", { name: "Field assistant" })).toBeVisible();
+    }));
   });
 });
 

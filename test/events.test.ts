@@ -466,8 +466,10 @@ describe("MCP events (webhooks, as used by ChatGPT)", () => {
     const client = { clientId, redirect: "http://127.0.0.1:9999/callback" };
     const other = t.store.upsertUser("second@example.test", "unused");
     t.sql.run(`INSERT INTO event_subscriptions
+      (id, user_id, client_id, name, args, brain_id, url, secrets, delivered_seq, attempts, next_attempt_at, expires_at, created_at, updated_at)
       SELECT 'other', ?, client_id, name, args, brain_id, url, secrets, delivered_seq, attempts, next_attempt_at,
              expires_at, created_at, updated_at FROM event_subscriptions`, other);
+    expect(t.sql.all("SELECT COUNT(DISTINCT review_id) AS n FROM event_subscriptions")).toEqual([{ n: 2 }]);
     const current = await signIn(t.fetch, "Another device", "brain:read", client);
     await t.oauth.revoke("other-app", current.access_token);
     await t.oauth.revoke(clientId, a.tokens.refresh_token);
@@ -864,6 +866,13 @@ describe("project-limited OAuth notifications", () => {
     const requestParams = { ...params, ...requests, arguments: { to: "Reader", reference: a.reference } };
     await bot.rpc("events/subscribe", requestParams);
     expect(t.events.subscriptionCount()).toBe(3);
+    const watches = t.events.listWebhooks(t.store.findUserByEmail(OWNER.email)!.id).items;
+    expect(watches.filter(w => w.source === "Sign-in for one project")).toHaveLength(2);
+    expect(watches.find(w => w.tag === local.id.slice(-8))).toMatchObject({
+      task: { reference: a.reference, project: "First" }, source: "Sign-in for one project", name: "ChatGPT",
+    });
+    expect(watches.find(w => w.tag === global.id.slice(-8))?.source).toBe("Sign-in for all projects");
+    expect(watches.find(w => w.recipient === "reader")?.task?.reference).toBe(a.reference);
     await t.oauth.revoke(all.tokens.clientId, all.tokens.access_token);
     expect(t.events.subscriptionCount()).toBe(2);
     const actor = { userId: t.store.findUserByEmail(OWNER.email)!.id, clientId: "fixture" };

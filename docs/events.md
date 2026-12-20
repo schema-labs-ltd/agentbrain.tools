@@ -39,6 +39,12 @@ The Node server checks for pending deliveries in the background after successful
 
 If you run a receiver, verify the raw request body and headers before echoing a challenge or processing an event. Parsing and reformatting JSON can change the signed bytes. Use `eventId` to recognise retries. The [receiver tests](../test/events.test.ts) use the independent `standardwebhooks` package and show how to verify a delivery during a secret change.
 
+### Reviewing webhook subscriptions
+
+Owners can [review and stop a single subscription](website.md#webhook-subscriptions) on the website, including one created with an API key or a sign-in for one project. Stopping it cancels queued deliveries and frees its slot. The MCP subscription ID stays stable on renewal. Each renewal needs a fresh website confirmation to stop it, even if every setting is identical. Normal delivery and retry attempts keep the existing confirmation valid.
+
+The client can still subscribe again while it has access. To prevent a recurring watch, also turn it off in the client. Polling and Claude Code channels use separate mechanisms.
+
 ### Checking Docker delivery
 
 With Docker Compose installed and port 8787 free, run these commands from the repository root.
