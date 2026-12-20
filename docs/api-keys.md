@@ -42,12 +42,14 @@ curl https://agentbrain.tools/mcp \
 
 The result's text content is JSON with the new brain's `reference`. Pass it to `create_document`, `read_index` and the other tools in the same way.
 
-With Anthropic's MCP connector, give the key as the server's `authorization_token`:
+With Anthropic's MCP connector, set `authorization_token` on the server entry in the request body. Replace the placeholder with your key at runtime.
 
 ```json
-"mcp_servers": [
-  { "type": "url", "url": "https://agentbrain.tools/mcp", "name": "agentbrain", "authorization_token": "abk_..." }
-]
+{
+  "mcp_servers": [
+    { "type": "url", "url": "https://agentbrain.tools/mcp", "name": "agentbrain", "authorization_token": "abk_..." }
+  ]
+}
 ```
 
 Every tool works with a key except `close_brain`, including `read_guide`, `list_projects`, `open_project`, `list_brains`, `create_brain`, `read_index`, `read_documents`, `create_document`, `patch_document`, `replace_document`, `upload_image` and the request tools (`create_request`, `list_requests`, `read_requests`, `update_request`). A key limited to some projects only sees requests in those projects.

@@ -18,6 +18,7 @@ Use a current Node.js LTS release (22.14 or later). SQLite needs Node-API 10.
 ```sh
 npm ci
 npm run typecheck   # tsc over src, test and scripts
+npm run check:docs  # offline links, anchors, examples, settings and script names
 npm test            # vitest
 npm run build
 npm run dev         # local server on :8787; set OWNER_EMAIL and OWNER_PASSWORD (12+ characters)
@@ -35,6 +36,7 @@ CI runs these checks on every PR:
 
 - **changes:** selects additional checks using the PR base or the previous push to main.
 - **test:** typecheck, test and build.
+- **docs:** checks README and documentation offline for documentation, configuration and shared build changes. Keep the [manual release checks](docs/release-checklist.md) separate from CI results.
 - **plugin:** for plugin, guide, MCP or shared build changes, compares the release with the base commit and validates both the marketplace and the plugin using the Claude Code CLI. See [checking a release](docs/plugins.md#checking-a-release).
 - **website-browser:** for server, browser or shared build changes, checks the website over local HTTPS in Chromium on desktop and phone layouts.
 - **docker:** builds the image and checks its size, Compose configuration, `HEALTHCHECK`, `/healthz`, anonymous endpoints, smoke test, storage, restart and graceful shutdown. Server, container, build and workflow changes also run the [upgrade check](docs/self-hosting.md#testing-an-upgrade).

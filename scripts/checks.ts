@@ -11,6 +11,10 @@ export function selectChecks(paths: string[]) {
   const docker = paths.some((p) => ["Dockerfile", ".dockerignore", ".env.example", "compose.yaml", "scripts/compose.ts"].includes(p));
   const client = paths.includes("scripts/test-client.ts");
   return {
+    docs: all || paths.some((p) =>
+      p.endsWith(".md") || p.startsWith("docs/") || p.startsWith("src/node/") || p.startsWith("src/channel/") ||
+      ["src/core/instance.ts", ".env.example", "compose.yaml", "scripts/docs.ts", "test/docs.test.ts"].includes(p),
+    ),
     plugin: all || paths.some((p) =>
       p.startsWith("plugins/") || p.startsWith(".claude-plugin/") || p.startsWith(".agents/plugins/") || p.startsWith("scripts/claude-cli/") ||
       ["src/core/guide.ts", "src/core/mcp.ts", "scripts/sync-guide.ts", "scripts/plugin-version.ts", "test/plugin-version.test.ts", "test/plugins.test.ts"].includes(p),
@@ -43,6 +47,7 @@ export function verify(needs: Record<string, Job>) {
   selected("channel", needs.docker?.outputs?.channel, "channel-stdio");
   selected("events", needs.docker?.outputs?.events, "docker-events");
   selected("plugin", needs.plugin?.result);
+  selected("docs", needs.docs?.result);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

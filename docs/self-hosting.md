@@ -4,7 +4,9 @@ Agent Brain runs an OAuth-protected MCP endpoint at `/mcp`, the OAuth endpoints 
 
 If you build from source, use a current Node.js LTS release (22.14 or later). The server and database importer require Node-API 10 for SQLite. Check your runtime with `node -p process.versions.napi` before upgrading.
 
-Every deployment needs three settings:
+## Configuration
+
+Docker Compose requires these three values in `.env`. Start with the [example file](../.env.example).
 
 | Variable | Purpose |
 | --- | --- |
@@ -12,11 +14,51 @@ Every deployment needs three settings:
 | `OWNER_EMAIL` | The email for the owner account. |
 | `OWNER_PASSWORD` | The owner's password, at least 12 characters. Changing it and restarting replaces the stored password. The same email and password sign in to the read-only [website](website.md). Not used for sign-in when Clerk is configured. |
 
-To give several people their own accounts, set `CLERK_PUBLISHABLE_KEY` and `CLERK_SECRET_KEY` as well. People then sign in through Clerk on the website and the OAuth consent page; see [accounts](accounts.md).
+For [multiple accounts](accounts.md), set both Clerk keys together. Keep credentials out of version control.
 
-Optional limits (defaults in brackets): `LIMIT_DOCUMENT_BYTES` (65536), `LIMIT_BRAIN_DOCUMENTS` (50), `LIMIT_BRAIN_BYTES` (1048576), `LIMIT_REVISIONS_PER_DOCUMENT` (50), `LIMIT_EVENTS_PER_BRAIN` (1000), `LIMIT_IMAGE_BYTES` (5242880), `LIMIT_BRAIN_IMAGES` (20), `LIMIT_BRAIN_IMAGE_BYTES` (26214400), `LIMIT_BRAIN_REQUESTS` (100). Images live in the same SQLite database as documents, split into 1 MB chunks.
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CLERK_PUBLISHABLE_KEY` | Unset | Enable Clerk sign-in on the website and OAuth consent page. |
+| `CLERK_SECRET_KEY` | Unset | Authenticate the server to the Clerk Backend API. |
+| `ACCESS_LOG` | On | Write a JSON line per HTTP request. Set to `off` to disable it. |
+
+### Storage limits
+
+Set a positive integer to override a limit. Blank values keep the defaults. Images live alongside the documents in SQLite, split into 1 MiB chunks.
+
+| Variable | Default | Limit |
+| --- | ---: | --- |
+| `LIMIT_DOCUMENT_BYTES` | 65536 | UTF-8 bytes in one document |
+| `LIMIT_BRAIN_DOCUMENTS` | 50 | Live documents per brain |
+| `LIMIT_BRAIN_BYTES` | 1048576 | Total bytes in live documents per brain |
+| `LIMIT_REVISIONS_PER_DOCUMENT` | 50 | Revisions retained per document |
+| `LIMIT_EVENTS_PER_BRAIN` | 1000 | Change events retained per brain |
+| `LIMIT_IMAGE_BYTES` | 5242880 | Decoded bytes per image |
+| `LIMIT_BRAIN_IMAGES` | 20 | Live images per brain |
+| `LIMIT_BRAIN_IMAGE_BYTES` | 26214400 | Total bytes in live images per brain |
+| `LIMIT_BRAIN_REQUESTS` | 100 | Requests per brain, including finished requests |
 
 `POST /mcp` accepts up to 8 MiB of JSON, including any base64 data, whether the client declares the size or streams the body. Larger requests receive HTTP 413. The separate `LIMIT_IMAGE_BYTES` setting applies to the decoded file. A 5 MiB file fits the default limits. If you raise the image limit, use `create_image_upload` to send large files directly with HTTP PUT.
+
+### Running Node directly
+
+The supplied Compose file fixes the container port and data volume. When running the Node process yourself, these settings control its listener and database location.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `HOST` | `0.0.0.0` | Bind address. Use `127.0.0.1` to listen only on local IPv4. |
+| `PORT` | `8787` | HTTP listener port. Without `PUBLIC_URL`, local development uses `http://localhost` on this port. |
+| `DATA_DIR` | `./data` locally, `/data` in Docker | Directory containing `agentbrain.db`. |
+
+### Test settings
+
+Leave these settings alone on a hosted server. The [channel bridge](events.md#claude-code-channels) has its own configuration.
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `CLERK_API_URL` | `https://api.clerk.com` | Optional Backend API address for Clerk test fixtures. |
+| `NODE_ENV` | `production` in Docker | The [Docker delivery test](events.md#checking-docker-delivery) uses `test` with its own receiver. |
+| `EVENTS_ALLOW_INSECURE_CALLBACKS` | Unset | The isolated receiver requires `1`. The ordinary server rejects that value on startup. |
 
 ## Docker
 
