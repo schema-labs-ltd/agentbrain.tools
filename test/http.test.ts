@@ -65,6 +65,53 @@ describe("OAuth", () => {
     expect((await exchange(verifier)).status).toBe(400);
   });
 
+  it("stores both halves of a new session or neither, keeping authorization codes single use", async () => {
+    const { fetch, sql, oauth } = testInstance();
+    const { client_id } = await registerClient(fetch, "Storage check");
+    const { res, verifier, redirect } = await authorize(fetch, client_id);
+    const code = new URL(res.headers.get("location")!).searchParams.get("code")!;
+    const exchange = () => oauth.exchangeCode(client_id, code, verifier, redirect, null);
+    sql.run(`CREATE TEMP TRIGGER interrupt_pair BEFORE INSERT ON oauth_tokens WHEN NEW.kind = 'refresh'
+             BEGIN SELECT RAISE(ABORT, 'interrupted pair'); END`);
+    await expect(exchange()).rejects.toThrow("interrupted pair");
+    expect(sql.all("SELECT kind FROM oauth_tokens")).toEqual([]);
+    sql.run("DROP TRIGGER interrupt_pair");
+    await expect(exchange()).rejects.toMatchObject({ error: "invalid_grant" });
+  });
+
+  it("rolls back a failed refresh without stranding the client or leaving a partial pair", async () => {
+    const { fetch, sql, oauth } = testInstance();
+    const grant = await signIn(fetch, "Storage check");
+    const rotate = () => oauth.refresh(grant.clientId, grant.refresh_token, null, null);
+    sql.run(`CREATE TEMP TRIGGER interrupt_rotation BEFORE INSERT ON oauth_tokens WHEN NEW.kind = 'refresh'
+             BEGIN SELECT RAISE(ABORT, 'interrupted rotation'); END`);
+    await expect(rotate()).rejects.toThrow("interrupted rotation");
+    expect(sql.all("SELECT kind, revoked FROM oauth_tokens ORDER BY kind")).toEqual([
+      { kind: "access", revoked: 0 }, { kind: "refresh", revoked: 0 },
+    ]);
+    sql.run("DROP TRIGGER interrupt_rotation");
+    const next = await rotate();
+    expect(await oauth.verifyAccessToken(next.access_token)).toBeDefined();
+    await oauth.revoke(grant.clientId, grant.access_token);
+    expect(await oauth.verifyAccessToken(next.access_token)).toBeUndefined();
+    await expect(oauth.refresh(grant.clientId, next.refresh_token, null, null)).rejects.toMatchObject({ error: "invalid_grant" });
+  });
+
+  it("treats overlapping refreshes as sequential reuse and preserves independent grants", async () => {
+    const { fetch, sql, oauth } = testInstance();
+    const grant = await signIn(fetch, "Desktop");
+    const other = await signIn(fetch, "Desktop", undefined, { clientId: grant.clientId, redirect: "http://127.0.0.1:9999/callback" });
+    const rotate = () => oauth.refresh(grant.clientId, grant.refresh_token, null, null);
+    const results = await Promise.allSettled([rotate(), rotate()]);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const success = results.find((r) => r.status === "fulfilled")!;
+    expect(results.find((r) => r.status === "rejected")?.reason).toMatchObject({ error: "invalid_grant" });
+    expect(await oauth.verifyAccessToken(success.value.access_token)).toBeUndefined();
+    expect(await oauth.verifyAccessToken(grant.access_token)).toBeUndefined();
+    expect(await oauth.verifyAccessToken(other.access_token)).toBeDefined();
+    expect(sql.all("SELECT kind FROM oauth_tokens WHERE revoked = 0 ORDER BY kind")).toEqual([{ kind: "access" }, { kind: "refresh" }]);
+  });
+
   it("rotates refresh tokens, detects reuse and enforces revocation immediately", async () => {
     const { fetch } = testInstance();
     const tokens = await signIn(fetch, "Agent");

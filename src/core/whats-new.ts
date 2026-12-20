@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "session-refresh",
+    type: "fixed",
+    title: "Keep agent sessions consistent during refresh",
+    text: "If the database can’t save a refreshed session, the previous sign-in now stays intact. If two agents share one sign-in and both try to refresh it, they may need to sign in again. Give each agent its own connection.",
+  },
+  {
+    date: "2026-12-20",
     id: "compare-revisions",
     type: "new",
     title: "Compare document revisions",
