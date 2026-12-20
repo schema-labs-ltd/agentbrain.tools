@@ -76,6 +76,7 @@ describe("CI selection", () => {
 
   it.each(["README.md", "docs/events.md", "docs/other/page.md", "test/docs.test.ts", "scripts/docs.ts",
     ".env.example", "compose.yaml", "src/core/instance.ts", "src/channel/main.ts", "src/node/server.ts",
+    "scripts/external-docs.ts", "test/external-docs.test.ts",
     "package-lock.json", ".github/workflows/ci.yml",
   ])("checks the documentation for %s", (path) => {
     expect(selectChecks([path]).docs).toBe(true);

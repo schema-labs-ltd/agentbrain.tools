@@ -1,6 +1,21 @@
 # Manual release checks
 
-No completed run has a verified date on record.
+## Weekly link review
+
+From a trusted checkout of `main`, run `npm ci` and `npm run check:links`. This is a manual network check. It is separate from the offline documentation checks that gate pull requests.
+
+The command reads the public references in README and `docs/`, groups duplicate pages and lists the files that link to each page. It sends one anonymous HTTPS request at a time, discards response bodies and skips page fragments. Each page has a ten-second budget and at most five redirects. New hosts, credentials, query strings and non-standard ports require review before any request is made to them. Inspect new destinations before updating the host list in `scripts/external-docs.ts`.
+
+- **ok** means the page responded successfully. The check does not inspect the text or validate external anchors.
+- **missing** means the site returned 404 or 410. Check for a replacement and update the listed files.
+- **unavailable** means a network error, timeout, rate limit or service failure prevented a result. Check connectivity and try again later.
+- **review** flags an unapproved URL, redirect problem, sign-in requirement or other unexpected status. Check the destination manually.
+
+Any unresolved entry gives a non-zero exit code. Keep the link until you have evidence that it is obsolete.
+
+## Signed-in clients
+
+No signed-in client run has a verified date on record.
 
 Run `npm run check:docs` after `npm ci` to check local links, examples, configuration tables and script names. CI also exercises the server, the [plugin](plugins.md#checking-a-release), a loopback receiver and a compiled channel. Use the following checks for the signed-in clients themselves.
 

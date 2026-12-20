@@ -19,6 +19,7 @@ Use a current Node.js LTS release (22.14 or later). SQLite needs Node-API 10.
 npm ci
 npm run typecheck   # tsc over src, test and scripts
 npm run check:docs  # offline links, anchors, examples, settings and script names
+npm run check:links # manual external link review from a trusted checkout, see docs/release-checklist.md
 npm test            # vitest
 npm run build
 npm run dev         # local server on :8787; set OWNER_EMAIL and OWNER_PASSWORD (12+ characters)
