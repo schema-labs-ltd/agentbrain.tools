@@ -16,7 +16,9 @@ A key acts as the person who created it on the MCP endpoint (`/mcp`), within the
 4. Optionally tick the projects the key may use. A key limited to projects sees only those projects in `list_projects` and `list_brains`, and cannot create or open any other project. Leave them all unticked to allow every project, including new ones.
 5. Select **Create key** and copy the key straight away. It starts with `abk_` and is shown only once: the server stores only its SHA-256 hash.
 
-The list on the same page shows each key's name, first few characters, access, projects, creation time and when it was last used (updated at most once a minute). **Revoke** stops a key immediately: the next request that uses it gets HTTP 401. A key also stops working if its owner's account is removed or suspended. Each account can have up to 50 keys.
+The list on the same page shows each key's name, first few characters, access, projects, creation time and when it was last used (updated at most once a minute). **Revoke** stops a key immediately. The next request that uses it gets HTTP 401. A key also stops working if its owner's account is removed or suspended.
+
+Each account can have up to 50 active keys. If two browser tabs request the last slot at the same time, only one can create a key. Revoking an unused key frees a slot immediately.
 
 Treat a key like a password. Keep it in a secret store (for example an environment variable from your CI or cloud secret manager), never in a repository, a brain or a prompt.
 
