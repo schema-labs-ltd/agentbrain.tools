@@ -1490,26 +1490,28 @@ export class BrainStore {
     });
   }
 
-  /** Every project with brain counts and last activity, newest activity first. */
-  projectsOverview(userId: string): ProjectOverview[] {
-    return this.sql
-      .all<{ id: string; name: string; created_at: number; active: number; closed: number; last: number | null }>(
-        `SELECT p.id, p.name, p.created_at,
-           (SELECT COUNT(*) FROM brains b WHERE b.project_id = p.id AND b.status = 'active') AS active,
-           (SELECT COUNT(*) FROM brains b WHERE b.project_id = p.id AND b.status <> 'active') AS closed,
-           (SELECT MAX(b.updated_at) FROM brains b WHERE b.project_id = p.id) AS last
-         FROM projects p WHERE p.user_id = ?
-         ORDER BY COALESCE(last, p.created_at) DESC, p.name`,
-        userId,
-      )
-      .map((r) => ({
-        name: r.name,
-        token: r.id,
-        activeBrains: r.active,
-        closedBrains: r.closed,
-        createdAt: iso(r.created_at),
-        lastActivityAt: iso(r.last ?? r.created_at),
-      }));
+  /** One account page. Count and sort projects using only their own task summaries. */
+  projectsOverview(userId: string, query: ProjectListQuery) {
+    const filter = query.status === "all" ? "" : query.status === "active" ? "HAVING active > 0" : "HAVING active = 0";
+    const rows = this.sql.all<{
+      id: string; name: string; created_at: number; active: number; closed: number; last: number; total: number;
+    }>(
+      `SELECT p.id, p.name, p.created_at,
+         COUNT(*) FILTER (WHERE b.status = 'active') AS active,
+         COUNT(*) FILTER (WHERE b.status <> 'active') AS closed,
+         COALESCE(MAX(b.updated_at), p.created_at) AS last,
+         COUNT(*) OVER () AS total
+       FROM projects p LEFT JOIN brains b ON b.project_id = p.id AND b.user_id = p.user_id
+       WHERE p.user_id = ?
+       GROUP BY p.rowid ${filter}
+       ORDER BY last DESC, p.name, p.id LIMIT ? OFFSET ?`,
+      userId, PROJECT_PAGE_SIZE, (query.page - 1) * PROJECT_PAGE_SIZE,
+    );
+    const projects: ProjectOverview[] = rows.map(r => ({
+      name: r.name, token: r.id, activeBrains: r.active, closedBrains: r.closed,
+      createdAt: iso(r.created_at), lastActivityAt: iso(r.last),
+    }));
+    return { projects, total: rows[0]?.total ?? 0 };
   }
 
   /** Resolve the exact token from a website link without loading or counting its tasks. */
@@ -2154,6 +2156,11 @@ export interface SearchLocation {
 }
 
 export const PROJECT_PAGE_SIZE = 20;
+export interface ProjectListQuery {
+  status: "all" | "active" | "inactive";
+  page: number;
+}
+
 export interface ProjectQuery {
   status: "all" | BrainSummary["status"];
   page: number;

@@ -20,6 +20,45 @@ const notes = [
 test.describe("Project tasks without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 
+  test("finds projects with active work and pages through them by keyboard", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const first = (await call("create_brain", { project: "North coast", title: "Spring survey" })).body;
+    for (let i = 1; i <= 20; i++) await call("create_brain", { project: "Harbour " + i, title: "Survey" });
+    const old = (await call("create_brain", { project: "Canal survey", title: "Old project" })).body;
+    await call("close_brain", { reference: old.reference, export: false });
+    await call("open_project", { name: "Autumn & winter" });
+    await page.goto(base + "/login");
+    await signIn(page);
+    const tabs = page.getByRole("navigation", { name: "Project status" });
+    const pager = page.getByRole("navigation", { name: "Project pages" });
+    const items = page.locator(".list .item");
+    await expect(items).toHaveCount(20);
+    await expect(pager.first()).toContainText("1–20 of 23");
+    await tabs.getByRole("link", { name: "No active tasks" }).press("Enter");
+    await expect(page).toHaveURL(base + "/?status=inactive");
+    await expect(items).toHaveCount(2);
+    await expect(items.filter({ hasText: "Canal survey" })).toContainText("1 closed");
+    await expect(items.filter({ hasText: "Autumn & winter" })).toContainText("0 active tasks");
+    await expect(pager).toHaveCount(0);
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("inactive-projects.png") });
+    await tabs.getByRole("link", { name: "With active tasks" }).press("Enter");
+    await expect(page).toHaveURL(base + "/?status=active");
+    await expect(pager.first()).toContainText("1–20 of 21");
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("active-projects.png") });
+    await pager.last().getByRole("link", { name: "Next" }).press("Enter");
+    await expect(page).toHaveURL(base + "/?status=active&page=2");
+    await expect(items).toHaveCount(1);
+    await expect(items.first()).toContainText("North coast");
+    await checkPage(page);
+    await pager.first().getByRole("link", { name: "Previous" }).press("Enter");
+    await page.goBack();
+    await items.getByRole("link").press("Enter");
+    await expect(page).toHaveURL(base + "/projects/" + first.project.token);
+    await expect(page.getByText("Spring survey")).toBeVisible();
+  });
+
   test("filters and pages through a project by keyboard", async ({ page, site }, info) => {
     const project = "Coastal surveys";
     const { reference, project: { token } } = (await site.call("create_brain", { project, title: "Old survey" })).body;

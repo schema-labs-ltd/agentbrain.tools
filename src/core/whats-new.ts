@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "project-list",
+    type: "improved",
+    title: "Find projects with work still open",
+    text: "On Projects, choose With active tasks to see where work is still open, or No active tasks to find empty projects and finished work. Large accounts now open 20 projects at a time, most recent first.",
+  },
+  {
+    date: "2026-12-20",
     id: "safer-database-imports",
     type: "fixed",
     title: "Keep earlier copies safe during a database import",

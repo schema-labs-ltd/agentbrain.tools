@@ -111,7 +111,8 @@ describe("projects", () => {
     store.closeBrain(a1, closed.reference, false);
     const empty = store.openProject(alice, "Empty", true);
     store.createBrain(a1, { project: "Unrelated" });
-    const summary = store.projectsOverview(alice);
+    const { projects: summary, total } = store.projectsOverview(alice, { status: "all", page: 1 });
+    expect(total).toBe(3);
     const reads = vi.spyOn(sql, "all");
     const { project, brains } = store.projectWithBrains(alice, " " + first.project.token.toUpperCase() + " ");
     expect(project).toEqual(summary.find((p) => p.name === "First"));

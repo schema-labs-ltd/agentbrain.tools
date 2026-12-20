@@ -20,7 +20,7 @@ If you host your own instance, use `/whats-new.xml` on its domain. The feed requ
 
 ## What you can see
 
-- **Projects:** every project with its number of active and closed tasks and when it was last active.
+- **Projects** lists [20 projects at a time](#browsing-projects) with task counts and the most recent activity.
 - **Recent activity** shows changes across projects. Open a task, an item or a comparison from the [account timeline](#recent-activity).
 - **Tasks** are listed [20 at a time](#browsing-project-tasks). A brain page shows its `agentBrain:` reference (tap or click to select it for copying), usage against the limits, its requests between agents (who asked whom, status, where to deliver, the result and the details), its documents, a gallery of its images and the most recent activity, with the client that made each change.
 - **Images:** each image on its own page with its description, type, size, dimensions, [Markdown reference and public link](#using-images).
@@ -40,6 +40,12 @@ Open a picture in the task gallery. Select the text in **Markdown for a document
 For example, `![Map](image:0123456789abcdef)` uses the image ID and “Map” as the alternative text. The example makes a multi-line title fit on one line. Keep the backslashes before special characters when copying the example. The original title stays unchanged. If an older example shows as text, copy it again from the image page.
 
 The separate **Public link** (`/i/<token>.<ext>`) lets anyone with the URL view the image without signing in, for example on GitHub. Its random token is unrelated to the project or task. The link returns 404 once the image is deleted or its task is closed. Caches may keep a copy for up to an hour.
+
+## Browsing projects
+
+After signing in, you’ll see the most recently active projects first. Choose **With active tasks** to return to work in progress. **No active tasks** lists empty projects and those where every task has closed. **All** brings both groups back together.
+
+Use **Previous** or **Next** above or below the list. The range shows your position among projects matching the filter. Choosing another filter starts at the first page. Activity can change the order or move projects between groups. To find a project by name, use [Search](#search) from any page.
 
 ## Browsing project tasks
 
