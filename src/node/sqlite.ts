@@ -1,6 +1,9 @@
 import Database from "better-sqlite3";
 import type { Row, Sql, SqlValue } from "../core/sql.js";
 
+const MAX_STATEMENTS = 128;
+const MAX_STATEMENT_LENGTH = 4096;
+
 /** The better-sqlite3 13 binary can crash the process on older Node-API versions. */
 export function openDatabase(path: string): Database.Database {
   if (!(Number(process.versions.napi) >= 10)) {
@@ -22,15 +25,30 @@ export function openSqlite(path: string): Sql {
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
   db.pragma("busy_timeout = 5000");
+  // Reuse compiled SQL only on this connection. Each synchronous all/run
+  // supplies its own bindings and finishes before the statement is reused.
+  const statements = new Map<string, Database.Statement>();
+  function prepare(sql: string, params: SqlValue[]): Database.Statement {
+    if (!params.length || sql.length > MAX_STATEMENT_LENGTH || !/^\s*(?:SELECT|INSERT|UPDATE|DELETE)\b/i.test(sql)) {
+      return db.prepare(sql);
+    }
+    const cached = statements.get(sql);
+    const statement = cached ?? db.prepare(sql);
+    // Maintain recency even when many different list lengths or filters appear.
+    if (cached) statements.delete(sql);
+    else if (statements.size >= MAX_STATEMENTS) statements.delete(statements.keys().next().value!);
+    statements.set(sql, statement);
+    return statement;
+  }
   return {
     all<T extends Row = Row>(sql: string, ...params: SqlValue[]): T[] {
-      const stmt = db.prepare(sql);
+      const stmt = prepare(sql, params);
       if (stmt.reader) return stmt.all(...bindable(params)) as T[];
       stmt.run(...bindable(params));
       return [];
     },
     run(sql: string, ...params: SqlValue[]): number {
-      return db.prepare(sql).run(...bindable(params)).changes;
+      return prepare(sql, params).run(...bindable(params)).changes;
     },
     transaction<T>(fn: () => T): T {
       if (db.inTransaction) return fn();

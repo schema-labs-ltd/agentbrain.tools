@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "sqlite-statement-reuse",
+    type: "improved",
+    title: "Less work on repeated database calls",
+    text: "The server can reuse the setup for common database queries while still reading current data. This helps when several agents keep checking for changes. No setup is needed.",
+  },
+  {
+    date: "2026-12-20",
     id: "quiet-task-webhooks",
     type: "improved",
     title: "Less background work for quiet tasks",
