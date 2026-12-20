@@ -664,6 +664,20 @@ export class BrainStore {
     return this.revisionSnapshot(brain.id, id, revision);
   }
 
+  /** Return only the displayed revision's UTF-8 bytes. Never substitute newer text. */
+  documentSource(userId: string, reference: string, id: string, revision: number): Uint8Array {
+    const brain = this.loadActiveBrain(userId, reference);
+    const row = one<{ source: Uint8Array | ArrayBuffer | null }>(this.sql,
+      `SELECT CAST(CASE WHEN d.revision = ? THEN d.body ELSE r.body END AS BLOB) AS source
+       FROM documents d LEFT JOIN revisions r
+         ON r.brain_id = d.brain_id AND r.document_id = d.id AND r.revision = ? AND r.revision < d.revision
+       WHERE d.brain_id = ? AND d.id = ? AND d.deleted = 0`,
+      revision, revision, brain.id, id,
+    );
+    if (!row || row.source === null) throw new BrainError("not_found", "The selected revision is no longer available.");
+    return toBytes(row.source);
+  }
+
   private revisionSnapshot(brainId: string, id: string, revision: number) {
     const row = one<{ title: string; description: string; body: string }>(
       this.sql,

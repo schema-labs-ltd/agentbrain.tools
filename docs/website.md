@@ -101,6 +101,14 @@ To go back to a previous version, ask a connected agent with write access. For e
 
 Each revision can contain up to 128 KiB of Markdown and 2,000 lines for comparison. If either is larger, use the two revision links to read them individually.
 
+## Save a document
+
+Open a document and choose **Download Markdown** to save the revision on screen. To save an earlier draft, choose its revision number under **History** first. The filename includes the document ID and revision, for example `agentbrain-0123456789abcdef-r2.md`.
+
+The file contains the original Markdown source, including whitespace and line endings. It keeps image references as written. To save image files too, [save the current task as a ZIP](#save-a-task). The ZIP includes the latest documents only.
+
+If another agent edits while you are reading, the button still asks for the displayed revision. If that revision has left the saved history, the document was deleted or the task has closed, the download stops. After signing back in, review the page and press the button again. Downloads leave the task and its history unchanged.
+
 ## Save a task
 
 Open an active task and choose **Download ZIP**. Only the signed-in owner can do this, from the task page. If your session expires, sign in again and press the button once more. The task stays open and agents can keep editing, even if you cancel the download.
