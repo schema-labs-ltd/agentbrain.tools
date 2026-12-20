@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "safer-database-imports",
+    type: "fixed",
+    title: "Keep earlier copies safe during a database import",
+    text: "If you host Agent Brain, stop the service before importing a trusted transfer. The importer checks the new copy before installing it and leaves interrupted imports alone. With --replace it saves a backup first.",
+  },
+  {
+    date: "2026-12-20",
     id: "search-passage",
     type: "improved",
     title: "Read the passage that matched your search",

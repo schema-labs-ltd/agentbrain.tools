@@ -84,6 +84,18 @@ Remote agents need HTTPS. Put the container behind a reverse proxy that terminat
 
 The `agentbrain-dump/1` transfer file used by the [instance importer](../src/node/import.ts) contains the schema, SQL expressions, account state and private data for the whole instance. Treat it like the database itself. Import only files from a trusted source. Never pass a task ZIP to the importer.
 
+**Stop the service and any other writers before importing.** Run the compiled command as the account that owns the database. Use a local directory that supports SQLite, hard links and atomic renames. Allow room for the new copy, its temporary journal and a backup of any existing database.
+
+```sh
+node dist/node/import.js transfer.ndjson /data/agentbrain.db
+```
+
+The command creates a new file by default. Use `--replace` only to replace an existing database. After verification it saves the previous file alongside it as `agentbrain.db.before-import-<time>` before switching to the new copy. Protect this backup like any other copy of the database. A failed check leaves the original in place. Review the exit status and the JSON report before restarting.
+
+- If a `-wal`, `-shm` or `-journal` file remains, keep it with the original database. Check for open connections and complete SQLite recovery and a clean shutdown before retrying. Deleting those files can lose committed data.
+- An active import reserves a private `<database>.import-lock` directory. If the process was interrupted, confirm it has stopped, check the destination and any backup, and move the directory aside for inspection before retrying. Its contents may be incomplete and private.
+- The importer rejects invalid UTF-8, missing tables, extra records after the end and failed row or integrity checks. Use a fresh trusted transfer if verification fails.
+
 Transfers keep row IDs as exact decimal strings. For text containing a zero byte, the writer encodes the bytes as a SQLite BLOB and restores their text type on import. Earlier writers could truncate such text or repeat or skip rows with large IDs. A successful import verifies the file you provided. It cannot recover bytes or rows missing from that file. If affected, create a fresh transfer from the original database or restore a verified SQLite backup.
 
 ## Railway
