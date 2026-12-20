@@ -150,7 +150,7 @@ MCP resource subscriptions and server-sent streams on `/mcp` are not used: neith
 
 # Closing and optional export
 
-**Available today.** To keep the original image files, [save a ZIP from the website](docs/website.md#save-a-task) before closing. Check its cursor against the latest task and download again if an agent has made changes. The `close_brain` tool can return a final inline export with Markdown, requests and image metadata. It deletes the image files when the brain closes. Agent Brain keeps no copy of the ZIP.
+**Available today.** To keep the original image files, [save a ZIP from the website](docs/website.md#save-a-task) before closing. Pass the saved task's cursor as [`expected_cursor`](docs/best-practices.md#11-closing-and-exporting) to `close_brain` to prevent deletion if another agent has made changes. The tool can return a final inline export with Markdown, requests and image metadata. It deletes the image files when the brain closes. Agent Brain keeps no copy of the ZIP.
 
 Closing must be safe while other agents are connected. Atomically move the brain into a closing state, reject new writes and take a consistent final snapshot. Support two explicit choices: close without export, or close with export.
 

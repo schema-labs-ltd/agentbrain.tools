@@ -48,11 +48,14 @@ Rewrite the **Handover** with `replace_document`, every session, even a short on
 
 ### Closing a brain
 
-Closing permanently deletes documents, history and events. Only close when the user asks.
+Closing permanently deletes documents, images, requests, history and events. Only close when the user asks.
 
 1. Ask whether they want an export, if they haven't said.
 2. Consolidate and update the Handover first, so the export reads as a clean record.
-3. `close_brain` with `export: true` or `false`. An export comes back in the response and is not kept by Agent Brain; save it at once wherever the user chooses and tell them where. The export lists images without their files, so save any image worth keeping with `read_image` first.
+3. Review the latest `read_index`. To keep image files, save them with `read_image` or have the owner choose **Download ZIP** on the active task page. Check the ZIP manifest belongs to this reference.
+4. Confirm the `close_brain` tool lists `expected_cursor`. Older servers may ignore it. If missing, pause and tell the user. Pass the exact cursor string from the reviewed index or saved ZIP as `expected_cursor`, with `export: true` or `false`.
+5. On a close `conflict`, stop. Read the index again, review changes and refresh the saved copy before deciding whether to close. Never retry a close automatically.
+6. Save any inline export at once where the user chooses and tell them where. It includes image metadata only. Agent Brain keeps no copy.
 
 ## What to write
 

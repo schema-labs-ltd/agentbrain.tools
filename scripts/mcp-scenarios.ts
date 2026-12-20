@@ -15,6 +15,9 @@ const tools = [
 async function checkGuide({ client }: Agent) {
   const inventory = await client.listTools();
   assert.deepEqual(inventory.tools.map((t) => t.name).sort(), [...tools].sort(), "Unexpected MCP tool inventory.");
+  const close = inventory.tools.find((t) => t.name === "close_brain")!;
+  assert(close.inputSchema.properties?.expected_cursor, "The server must advertise the close guard before clients use it.");
+  assert(!close.inputSchema.required?.includes("expected_cursor"));
   assert((await client.listPrompts()).prompts.some((p) => p.name === "agent-brain"));
   assert((await client.listResources()).resources.some((r) => r.uri === "agentbrain://guide"));
 
@@ -148,9 +151,18 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     assert.equal(last.hasMore, false);
     assert.equal(last.requests[0].id, older.request.id);
 
-    const result = await required(b, "close_brain", { reference, export: true });
+    // The second request arrived after the first review. Closing must protect the newer work.
+    const stale = await b.call("close_brain", { reference, export: true, expected_cursor: older.cursor });
+    assert(stale.isError);
+    assert.equal(stale.body.error.code, "conflict");
+    assert.equal(stale.body.error.latestCursor, newer.cursor);
+    const reviewed = await required(a, "read_index", { reference });
+    assert.equal(reviewed.cursor, newer.cursor);
+    assert.equal(reviewed.requests.length, 2);
+    const result = await required(b, "close_brain", { reference, export: true, expected_cursor: reviewed.cursor });
     active.delete(reference);
     assert.equal(result.export.reference, reference);
+    assert.equal(result.export.finalCursor, reviewed.cursor);
     assert.equal(result.export.documents.length, 1);
     assert.equal(result.export.documents[0].markdown, merged);
     assert.equal(result.export.requests.length, 2);
@@ -158,7 +170,7 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
 
     // Exercise deliberate closure without an export only on a fresh, empty task.
     const empty = await createBrain({ project, title: "Empty" });
-    const discard = await required(a, "close_brain", { reference: empty.reference, export: false });
+    const discard = await required(a, "close_brain", { reference: empty.reference, export: false, expected_cursor: empty.cursor });
     active.delete(empty.reference);
     assert.equal(discard.export, null);
     assert.equal((await b.call("read_index", { reference: empty.reference })).body.error?.code, "brain_closed");

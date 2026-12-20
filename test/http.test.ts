@@ -210,6 +210,17 @@ describe("two agents sharing a brain over MCP", () => {
       ["document.updated", "Codex"],
     ]);
 
+    const stale = await codex.call("close_brain", { reference, export: false, expected_cursor: startCursor });
+    expect(stale.isError).toBe(true);
+    expect(stale.body.error).toMatchObject({ code: "conflict", latestCursor: merged.body.cursor });
+    expect(stale.body.error.message).toContain("read_index");
+    const invalid = await claude.call("close_brain", { reference, export: true, expected_cursor: "" });
+    expect(invalid.body.error.code).toBe("invalid_request");
+    const numeric = await claude.client.callTool({ name: "close_brain", arguments: {
+      reference, export: true, expected_cursor: Number(merged.body.cursor),
+    } });
+    expect(numeric.isError).toBe(true);
+    expect((await claude.call("read_index", { reference })).body.cursor).toBe(merged.body.cursor);
     const closed = await codex.call("close_brain", { reference, export: true });
     expect(closed.body.export.documents[0].markdown).toContain("LP2 rejects at size");
     const after = await claude.call("read_index", { reference });
@@ -226,6 +237,9 @@ describe("two agents sharing a brain over MCP", () => {
     expect(write.body.error.code).toBe("insufficient_scope");
     const close = await reader.call("close_brain", { reference, export: false });
     expect(close.body.error.code).toBe("insufficient_scope");
+    const guarded = await reader.call("close_brain", { reference, export: true, expected_cursor: "0" });
+    expect(guarded.body.error.code).toBe("insufficient_scope");
+    expect(guarded.body.error).not.toHaveProperty("latestCursor");
   });
 });
 

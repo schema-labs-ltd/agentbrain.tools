@@ -279,6 +279,49 @@ describe("changes", () => {
 });
 
 describe("closing", () => {
+  it("preserves the entire task if someone wrote after the saved copy", () => {
+    const { sql, store, a1, a2, b } = setup();
+    const { reference } = store.createBrain(a1, { project: "Orchard" });
+    const doc = store.createDocument(a1, reference, { title: "Findings", markdown: "Draft" });
+    const saved = store.archiveSnapshot(a1.userId, reference).snapshot;
+    store.replaceDocument(a2, reference, { id: doc.document.id, baseRevision: 1, markdown: "After review" });
+    const data = Uint8Array.from([71, 73, 70, 56, 57, 97, 1, 0, 1, 0, 0, 0, 0]);
+    const image = store.createImage(a2, reference, { title: "New plot", data });
+    const task = store.createRequest(a2, reference, { title: "Check totals", to: "Reviewer" });
+    const current = store.getIndex(a1.userId, reference);
+    const events = store.getChanges(a1.userId, reference, saved.finalCursor);
+    expect(code(() => store.closeBrain(b, reference, true, saved.finalCursor))).toBe("forbidden");
+    const writes = () => sql.all("SELECT total_changes() AS changes");
+    const before = writes();
+    for (const cursor of [saved.finalCursor, image.cursor, String(Number(current.cursor) + 1)]) {
+      expect(code(() => store.closeBrain(a1, reference, false, cursor))).toBe("conflict");
+    }
+    for (const cursor of ["", " ", "-1", "0" + current.cursor, current.cursor + " ", "1.0", "1e1", "9".repeat(80)]) {
+      expect(code(() => store.closeBrain(a1, reference, true, cursor))).toBe("invalid_request");
+    }
+    expect(writes()).toEqual(before);
+    expect(store.getIndex(a1.userId, reference)).toEqual(current);
+    expect(store.getChanges(a1.userId, reference, saved.finalCursor)).toEqual(events);
+    expect(store.readRevision(a1.userId, reference, doc.document.id, 1).markdown).toBe("Draft");
+    const newer = store.archiveSnapshot(a1.userId, reference);
+    expect(newer.files[0]).toEqual(data);
+    expect(newer.snapshot.requests[0]).toEqual(task.request);
+    const closed = store.closeBrain(a1, reference, true, newer.snapshot.finalCursor);
+    expect(closed.export).toMatchObject({ finalCursor: current.cursor, documents: [{ markdown: "After review" }] });
+    expect(store.closeBrain(a1, reference, true, current.cursor)).toMatchObject({
+      alreadyClosed: true, closedAt: closed.closedAt, export: null,
+    });
+  });
+
+  it("can discard an unchanged version, even with a short event history", () => {
+    const { store, a1, a2 } = setup({ ...DEFAULT_LIMITS, eventsPerBrain: 1 });
+    const brain = store.createBrain(a1, { project: "P" });
+    store.updateBrain(a2, brain.reference, { title: "Revised" });
+    const changed = store.getIndex(a1.userId, brain.reference);
+    expect(code(() => store.closeBrain(a1, brain.reference, false, brain.cursor))).toBe("conflict");
+    expect(store.closeBrain(a1, brain.reference, false, changed.cursor)).toMatchObject({ alreadyClosed: false, export: null });
+  });
+
   it("closes with an export, deletes content and rejects further use", () => {
     const { sql, store, a1 } = setup();
     const brain = store.createBrain(a1, { project: "P", title: "Task" });
