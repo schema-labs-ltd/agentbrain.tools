@@ -15,7 +15,8 @@ export function selectChecks(paths: string[]) {
   return {
     docs: all || paths.some((p) =>
       p.endsWith(".md") || p.startsWith("docs/") || p.startsWith("src/node/") || p.startsWith("src/channel/") ||
-      ["src/core/instance.ts", ".env.example", "compose.yaml", "scripts/docs.ts", "test/docs.test.ts"].includes(p),
+      ["src/core/instance.ts", ".env.example", "compose.yaml", "scripts/docs.ts", "test/docs.test.ts",
+        "scripts/external-docs.ts", "test/external-docs.test.ts"].includes(p),
     ),
     plugin: all || paths.some((p) =>
       p.startsWith("plugins/") || p.startsWith(".claude-plugin/") || p.startsWith(".agents/plugins/") || p.startsWith("scripts/claude-cli/") ||

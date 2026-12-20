@@ -32,7 +32,9 @@ function settings(rootDir: string, read: (file: string) => string) {
   return names;
 }
 
-export function checkDocs(directory: string): string[] {
+export type DocLink = { file: string; href: string };
+
+export function inspectDocs(directory: string) {
   const root = realpathSync(directory);
   const read = (file: string) => readFileSync(join(root, file), "utf8");
   const errors: string[] = [];
@@ -40,7 +42,8 @@ export function checkDocs(directory: string): string[] {
   const documented = new Set<string>();
   const scripts = JSON.parse(read("package.json")).scripts;
   const headings = new Map<string, Set<string>>();
-  const links: { file: string; href: string }[] = [];
+  const links: DocLink[] = [];
+  const external: DocLink[] = [];
 
   function scan(file: string, anchorsOnly = false) {
     const source = read(file);
@@ -90,7 +93,10 @@ export function checkDocs(directory: string): string[] {
   for (const name of known) if (!documented.has(name)) errors.push(`Missing environment variable in docs tables: ${name}`);
 
   for (const { file, href } of links) {
-    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) continue;
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/)/i.test(href)) {
+      if (!/^mailto:/i.test(href)) external.push({ file, href });
+      continue;
+    }
     try {
       const [url, fragment] = href.split("#");
       const path = decodeURIComponent(url!.split("?")[0]!);
@@ -109,7 +115,11 @@ export function checkDocs(directory: string): string[] {
       errors.push(`${file}: invalid escape in ${href}`);
     }
   }
-  return errors;
+  return { errors, external };
+}
+
+export function checkDocs(directory: string): string[] {
+  return inspectDocs(directory).errors;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

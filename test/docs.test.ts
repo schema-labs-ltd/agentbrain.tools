@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkDocs } from "../scripts/docs.js";
+import { checkDocs, inspectDocs } from "../scripts/docs.js";
 
 const page = [
   "# Set up",
@@ -16,7 +16,7 @@ const page = [
   ...["OWNER", "SAMPLE", "DOCKER", "HOST", "CHANNEL"].map((name) => "| `" + name + "` | [Help](#set-up) |"),
 ].join("\n");
 
-function fixture(files: Record<string, string> = {}) {
+function inspectFixture(files: Record<string, string>) {
   const root = mkdtempSync(join(tmpdir(), "agentbrain-docs-"));
   try {
     for (const [path, text] of Object.entries({
@@ -34,13 +34,34 @@ function fixture(files: Record<string, string> = {}) {
       mkdirSync(dirname(join(root, path)), { recursive: true });
       writeFileSync(join(root, path), text);
     }
-    return checkDocs(root);
+    return inspectDocs(root);
   } finally {
     rmSync(root, { recursive: true });
   }
 }
 
+function fixture(files: Record<string, string>) {
+  return inspectFixture(files).errors;
+}
+
 describe("offline documentation checks", () => {
+  it("finds published references and images but ignores links inside examples and email addresses", () => {
+    const file = "docs/links.md";
+    const { external } = inspectFixture({ [file]: [
+      "[Spec][ref] and ![logo](https://example.invalid/logo.svg)",
+      '<a href="https://example.invalid/help">Help</a>',
+      "", "[Contact](mailto:owner@example.invalid)",
+      "`[inline](https://example.invalid/inline)`",
+      "```md", "[Example](https://example.invalid/fenced)", "```",
+      "", "[ref]: https://example.invalid/spec#intro",
+    ].join("\n") });
+    expect(external.filter((entry) => entry.file === file)).toEqual([
+      { file, href: "https://example.invalid/spec#intro" },
+      { file, href: "https://example.invalid/logo.svg" },
+      { file, href: "https://example.invalid/help" },
+    ]);
+  });
+
   it("keeps links in the published pages valid when other files move", () => {
     expect(checkDocs(join(import.meta.dirname, ".."))).toEqual([]);
   });

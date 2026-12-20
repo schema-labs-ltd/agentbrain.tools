@@ -17,6 +17,7 @@
     "typecheck": "tsc -p tsconfig.test.json",
     "test": "vitest run",
     "check:docs": "tsx scripts/docs.ts",
+    "check:links": "tsx scripts/external-docs.ts",
     "test:docker": "tsx scripts/docker-check.ts",
     "test:upgrade": "tsx scripts/upgrade.ts",
     "test:browser": "playwright test",
