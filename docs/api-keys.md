@@ -99,6 +99,8 @@ Read-only keys can use [`search_brains`](best-practices.md#finding-a-task-by-phr
 
 `list_requests` applies the key's project limits and any filters before filling each page. To narrow the list, supply a permitted `project` name or token, or a single task `reference`. Use one of these filters at a time. When `hasMore` is true, pass `nextCursor` as `cursor` with the same filters to continue. Every page checks the key's current access.
 
+Set `compact` to `true` to get short rows with `hasResult` and skip result text, delivery destinations and authors. This works with a read key. Pass up to 50 selected IDs from one task as `request_ids` to `read_requests` with its `reference` to get the current details and results. Omitting `compact` or setting it to `false` keeps the usual list format.
+
 ## Errors
 
 - **HTTP 401** with `error: "invalid_token"` means the key is wrong, expired or revoked, or its account has been switched off.

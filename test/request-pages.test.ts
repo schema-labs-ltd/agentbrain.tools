@@ -217,6 +217,92 @@ describe("agent requests on the website", () => {
 });
 
 describe("request pages", () => {
+  it("returns compact request pages with the same filters and cursors and reads the full selected result separately", async () => {
+    const t = await setup();
+    const task = t.store.createBrain(t.actor, { project: "Field", title: "Station" });
+    const { reference } = task;
+    const long = "Findings " + "x".repeat(3991);
+    const details = "Private observations";
+    const deliverTo = "https://example.test/field-reports";
+    for (const status of ["open", "accepted", "declined", "cancelled", "done"] as const) {
+      const { request } = t.store.createRequest(t.actor, reference, { to: "Reader", title: status, details, deliverTo });
+      if (status !== "open") t.store.updateRequest(t.actor, reference, {
+        id: request.id, baseRevision: 1, status, result: status === "done" ? long : status === "declined" ? "Outside remit" : undefined,
+      });
+    }
+    t.request(reference, "Other recipient", "Other");
+    const before = t.store.getIndex(t.actor.userId, reference);
+    const { client, call } = await t.reader();
+    const spec = (await client.listTools()).tools.find(x => x.name === "list_requests")!;
+    expect(spec.annotations?.readOnlyHint).toBe(true);
+    expect(spec.inputSchema.properties?.compact).toMatchObject({ type: "boolean" });
+    expect(spec.inputSchema.required ?? []).toEqual([]);
+    const filters = { to: " READER ", reference, status: "all", limit: 2 };
+    const first = (await call("list_requests", filters)).body;
+    expect(first.requests[0]).toMatchObject({ result: long, deliverTo, createdBy: expect.any(Object) });
+    expect((await call("list_requests", { ...filters, compact: false })).body).toEqual(first);
+    let cursor: string | undefined;
+    const titles: string[] = [];
+    do {
+      const args = { ...filters, cursor };
+      const full = (await call("list_requests", args)).body;
+      const reads = vi.spyOn(t.sql, "all");
+      const small = (await call("list_requests", { ...args, compact: true })).body;
+      const rows = reads.mock.results.flatMap(r => r.type === "return" ? r.value : []).filter(r => "feed_seq" in r);
+      reads.mockRestore();
+      expect(rows.length).toBeGreaterThan(0);
+      for (const prop of ["result", "details", "deliver_to", "created_by", "updated_by"]) expect(rows.some(row => prop in row)).toBe(false);
+      expect(small).toEqual({
+        ...full, requests: full.requests.map((r: Record<string, unknown>) => ({
+          id: r.id, reference, brainTitle: "Station", title: r.title, to: "Reader", status: r.status,
+          revision: r.revision, updatedAt: r.updatedAt, hasResult: r.result !== null,
+        })),
+      });
+      for (const r of small.requests) titles.push(r.title);
+      expect(titles.length).toBeLessThanOrEqual(5);
+      cursor = small.nextCursor;
+    } while (cursor);
+    expect(titles).toEqual(["done", "cancelled", "declined", "accepted", "open"]);
+    const id = first.requests[0].id;
+    const selected = (await call("read_requests", { reference, request_ids: [id] })).body;
+    expect(selected.requests[0]).toEqual({ ...first.requests[0], details });
+    expect(t.store.getIndex(t.actor.userId, reference)).toEqual(before);
+    t.store.updateRequest(t.actor, reference, { id, baseRevision: 2, status: "open" });
+    const reopened = (await call("list_requests", { to: "Reader", compact: true, limit: 1 })).body;
+    expect(reopened.requests[0]).toMatchObject({ id, revision: 3, status: "open", hasResult: false });
+    await client.close();
+  });
+
+  it("keeps compact request lists scoped before paging and rejects invalid flags", async () => {
+    const t = await setup();
+    const task = t.brain("Selected");
+    const hidden = t.brain("Other");
+    const foreign = { userId: t.store.upsertUser("elsewhere@example.test", "unused"), clientId: "fixture" };
+    const separate = t.store.createBrain(foreign, { project: "Selected" });
+    const visible = t.request(task.reference, "Visible");
+    t.request(hidden.reference, "Other");
+    t.store.createRequest(foreign, separate.reference, { title: "Other owner", to: "Reader" });
+    const { client, call } = await t.reader([task.project.token]);
+    const args = { compact: true, limit: 1 };
+    const page = (await call("list_requests", args)).body;
+    expect(page).toMatchObject({ requests: [{ id: visible.id, hasResult: false }], hasMore: false, nextCursor: null });
+    expect(page.requests[0]).not.toHaveProperty("result");
+    expect((await call("list_requests", { ...args, project: task.project.token })).body).toEqual(page);
+    await expect(call("list_requests", { ...args, reference: hidden.reference })).rejects.toMatchObject({ code: 403 });
+    for (const compact of ["true", 1, null, {}, []]) {
+      const reply = await client.callTool({ name: "list_requests", arguments: { compact } });
+      expect(reply.isError, JSON.stringify(compact)).toBe(true);
+    }
+    const unauthenticated = await t.fetch(BASE + "/mcp", {
+      method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "list_requests", arguments: args } }),
+    });
+    expect(unauthenticated.status).toBe(401);
+    t.store.closeBrain(t.actor, task.reference, false);
+    expect((await call("list_requests", args)).body.requests).toEqual([]);
+    await client.close();
+  });
+
   it("bounds recipient lookups in inboxes, tools and event feeds with and without SQLite statistics", async () => {
     const { sql, store, brain, request, actor: { userId } } = await setup();
     const { reference } = brain("Coast");
