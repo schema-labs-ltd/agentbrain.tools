@@ -636,17 +636,19 @@ function requestStatus(status: RequestStatus): string {
 const REQUEST_STYLE = `
 .request-filter { display:flex; flex-wrap:wrap; gap:12px; align-items:end; margin:16px 0; }
 .request-filter label { flex:1 1 210px; min-width:0; font-weight:600; font-size:14px; }
-.request-filter input, .request-filter select { display:block; width:100%; margin-top:4px; padding:8px 10px; height:42px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:inherit; font:normal 16px system-ui,sans-serif; }
+.request-filter input[type=text], .request-filter select { display:block; width:100%; margin-top:4px; padding:8px 10px; height:42px; border-radius:8px; border:1px solid var(--line); background:var(--card); color:inherit; font:normal 16px system-ui,sans-serif; }
+.request-filter .choice { flex:0 0 auto; min-height:42px; align-items:center; cursor:pointer; }
+.request-filter .choice input { margin:0; }
 .request-filter .btn { min-height:42px; }
 .request-filter .actions { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
 .request-filter a { font-size:14px; padding-block:9px; }
 .request-list .name { display:flex; align-items:baseline; flex-wrap:wrap; gap:4px 12px; }
 .request-list .pill { margin-left:auto; }
 .request-list .meta { font-size:14px; }
-.request-list .meta span:last-child { margin-left:auto; }
+.request-list .meta span:nth-child(2) { margin-left:auto; }
 @media (max-width:560px) {
   .request-filter label { flex-basis:100%; }
-  .request-list .meta span:last-child { margin-left:0; }
+  .request-list .meta span:nth-child(2) { margin-left:0; }
 }
 `;
 
@@ -657,7 +659,7 @@ export function agentRequestsPage(
   const title = project ? "Project requests" : "Agent requests";
   const trail = project ? [{ href: path, label: project.name }] : [];
   const form = esc(path + "/requests");
-  const { to, status, before, after } = query;
+  const { to, status, oldest, before, after } = query;
   const labels = REQUEST_STATUSES.map((key) => {
     const label = STATUS_LABELS[key]!;
     return [key, label[0]!.toUpperCase() + label.slice(1)];
@@ -668,6 +670,7 @@ export function agentRequestsPage(
     const params = new URLSearchParams();
     if (status) params.set("status", status);
     if (to) params.set("to", to);
+    if (oldest) params.set("order", "oldest");
     if (direction && cursor) params.set(direction, String(cursor));
     return `<a href="${base}${params.size ? "?" + esc(params.toString()) : ""}">${label}</a>`;
   };
@@ -675,19 +678,26 @@ export function agentRequestsPage(
     const base = `/brains/${r.projectId}/${r.brainId}`;
     const href = `${base}#request-${r.id}`;
     const task = r.brainTitle ?? "Untitled task";
+    const delay = r.updatedAt - r.createdAt;
+    const update = r.revision === 1 ? "" : delay >= 0 && delay < 60_000
+      ? "<span>Updated within a minute</span>" : `<span>Updated ${when(new Date(r.updatedAt).toISOString())}</span>`;
     return `<li class="item"><a href="${esc(href)}">
 <div class="name"><bdi>${esc(r.title)}</bdi> ${requestStatus(r.status)}</div>
 <div class="desc">${project ? "" : `<bdi>${esc(r.projectName)}</bdi> · `}<bdi>${esc(task)}</bdi></div>
-<div class="meta"><span>For <strong><bdi>${esc(r.recipient)}</bdi></strong></span><span>Updated ${when(new Date(r.updatedAt).toISOString())}</span></div>
+<div class="meta"><span>For <strong><bdi>${esc(r.recipient)}</bdi></strong></span>
+<span>Asked ${when(new Date(r.createdAt).toISOString())}</span>${update}</div>
 </a>${directRequestLink(base, r.id, r.title, r.projectName + " / " + task)}</li>`;
   }).join("");
   const empty = before || after ? "No requests left on this page." : to || status ? "No matching requests." : "No outstanding requests.";
-  const results = !list ? `<p class="notice" role="alert">Check the status and page link. Agent names can be up to ${REQUEST_LIMITS.to} characters. <a href="${form}">Start again</a></p>`
+  const results = !list ? `<p class="notice" role="alert">Check the status, order and page link. Agent names can be up to ${REQUEST_LIMITS.to} characters. <a href="${form}">Start again</a></p>`
     : rows ? `<ul class="list request-list">${rows}</ul>` : `<p class="empty">${empty}</p>`;
+  const newer = list?.newer && link(form, "Newer requests", "after", list.newer);
+  const older = list?.older && link(form, "Older requests", "before", list.older);
+  const start = oldest ? "Oldest requests" : "Newest requests";
   const links = [
-    (before || after) && link(form, "Newest requests"),
-    list?.newer && link(form, "Newer requests", "after", list.newer),
-    list?.older && link(form, "Older requests", "before", list.older),
+    (before || after) && link(form, start),
+    oldest ? older : newer,
+    oldest ? newer : older,
   ].filter(Boolean).join("");
   return page(project ? title + " · " + project.name : title, `${crumbs([{ href: "/", label: "Projects" }, ...trail, { label: title }])}
 <h1>${title}</h1>
@@ -696,10 +706,11 @@ ${project ? `<nav class="account-links widen" aria-label="Widen requests">${link
 <form class="request-filter" method="get" action="${form}">
 <label>Status<select name="status">${options}</select></label>
 <label>Recipient<input type="text" name="to" placeholder="Exact agent name" maxlength="${REQUEST_LIMITS.to}" value="${esc(to ?? "")}"></label>
+<label class="choice"><input type="checkbox" name="order" value="oldest"${oldest ? " checked" : ""}>Oldest first</label>
 <div class="actions"><button class="btn primary" type="submit">Apply filters</button>
-${to || status ? `<a href="${form}">Reset filters</a>` : ""}</div>
+${to || status || oldest ? `<a href="${form}">Reset filters</a>` : ""}</div>
 </form>
-${rows ? '<p class="muted">Newest requests first. Editing a request keeps its place in the list.</p>' : ""}
+${rows ? `<p class="muted">${start} first. Editing a request keeps its place in the list.</p>` : ""}
 ${results}${links ? `<nav class="pages" aria-label="Request pages">${links}</nav>` : ""}`, user, { styles: REQUEST_STYLE + ITEM_ACTION_STYLE });
 }
 

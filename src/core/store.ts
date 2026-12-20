@@ -257,6 +257,7 @@ export type WebsiteRequest = RequestSummary & { details: string | null; hasResul
 export interface AgentRequestQuery {
   status?: RequestStatus | "all";
   to?: string;
+  oldest?: boolean;
   before?: number;
   after?: number;
 }
@@ -270,7 +271,9 @@ type AgentRequestRow = {
   projectName: string;
   brainId: string;
   brainTitle: string | null;
+  createdAt: number;
   updatedAt: number;
+  revision: number;
   position: number;
 };
 
@@ -1425,28 +1428,31 @@ export class BrainStore {
 
     // Feed positions are stable even if a request is renamed or its neighbours are closed.
     const cursor = query.before ?? query.after;
+    // Always fetch the nearest neighbours of a cursor, then apply the display order.
+    const ascending = cursor ? !!query.after : !!query.oldest;
     const rows = this.sql.all<AgentRequestRow>(
-      `SELECT r.id, r.title, r.to_name AS recipient, r.status, r.updated_at AS updatedAt, r.feed_seq AS position,
+      `SELECT r.id, r.title, r.to_name AS recipient, r.status, r.revision,
+         r.created_at AS createdAt, r.updated_at AS updatedAt, r.feed_seq AS position,
          p.id AS projectId, p.name AS projectName, b.id AS brainId, b.title AS brainTitle
-       ${source} ${cursor ? "AND r.feed_seq " + (query.after ? "> ?" : "< ?") : ""}
-       ORDER BY r.feed_seq ${query.after ? "ASC" : "DESC"} LIMIT ?`,
+       ${source} ${cursor ? "AND r.feed_seq " + (ascending ? "> ?" : "< ?") : ""}
+       ORDER BY r.feed_seq ${ascending ? "ASC" : "DESC"} LIMIT ?`,
       ...params, ...(cursor ? [cursor] : []), limit + 1,
     );
     if (!rows.length) return { items: [] };
     const items = rows.slice(0, limit);
-    if (query.after) items.reverse();
     const first = items[0]!.position;
     const last = items.at(-1)!.position;
     // The page we came from may no longer have matching requests.
     const back = cursor && one<{ found: number }>(this.sql,
-      `SELECT 1 AS found ${source} AND r.feed_seq ${query.after ? "<" : ">"} ? LIMIT 1`,
-      ...params, query.after ? last : first,
+      `SELECT 1 AS found ${source} AND r.feed_seq ${ascending ? "<" : ">"} ? LIMIT 1`,
+      ...params, first,
     );
-    const more = rows.length > limit;
+    const previous = back ? first : undefined;
+    const next = rows.length > limit ? last : undefined;
     return {
-      items,
-      older: (query.after ? back : more) ? last : undefined,
-      newer: (query.after ? more : back) ? first : undefined,
+      items: ascending === !!query.oldest ? items : items.reverse(),
+      older: ascending ? previous : next,
+      newer: ascending ? next : previous,
     };
   }
 

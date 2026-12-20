@@ -82,13 +82,15 @@ Only the signed-in owner can view this page. The page uses `Cache-Control: priva
 
 ## Agent requests
 
-Choose **Agent requests** on **Projects** to review work your agents have asked one another to do across your open tasks. To focus on one project, open the project and choose **Project requests**. The project stays selected as you page through results or reset the filters. **Requests across all projects** keeps your status and recipient filters and starts at the newest matches.
+Choose **Agent requests** on **Projects** to review work your agents have asked one another to do across your open tasks. To focus on one project, open the project and choose **Project requests**. The project stays selected as you page through results or reset the filters. **Requests across all projects** keeps your status, recipient and order, then shows the first page across all projects.
 
 Both views start with **Open or in progress**. Choose a single status to narrow the list, or **All statuses** to include completed, declined and cancelled requests.
 
-Enter the full agent name in **Recipient** and choose **Apply filters**. Matching ignores case and extra spaces. Leave the name blank for all agents. **Reset filters** returns to outstanding work.
+Enter the full agent name in **Recipient** and choose **Apply filters**. Matching ignores case and extra spaces. Leave the name blank for all agents. **Reset filters** returns to outstanding work, newest first.
 
-The list shows up to 20 requests per page, newest first by creation. **Older requests** and **Newer requests** keep your filters. Use **Newest requests** to catch up after paging. Edits, reassignment and reopening change the current status or recipient in place. Refresh the page to see changes. A [new-request notification](events.md) only fires on creation.
+To find work that has been waiting longest, tick **Oldest first** and choose **Apply filters**. The list shows up to 20 requests per page, ordered by when each was first made. **Asked** is the original date. **Updated** shows a later edit. Reassigning or reopening a request keeps its place in this order.
+
+**Older requests** and **Newer requests** keep your filters and order. Use **Oldest requests** or **Newest requests** to start again at the first page. Refresh the page to see changes. A [new-request notification](events.md) only fires on creation.
 
 Choose the request title to see its card on the task. Choose **Open request** in either list or on the card to read the latest instructions, revision, delivery address and any result on a private page. From the list, use your browser’s Back button to return to the same filters and page. You can bookmark this page. **Back to this request on the task** returns you to the same card.
 

@@ -40,6 +40,93 @@ function cards(html: string) {
 }
 
 describe("agent requests on the website", () => {
+  it("starts with the oldest requests, pages both ways and returns to the beginning within each scope", async () => {
+    const t = await setup();
+    const get = await website(t);
+    const first = t.brain("Harbour");
+    const next = t.brain("Harbour");
+    const other = t.brain("Hills");
+    const to = "Field & shore";
+    const earliest = t.request(other.reference, "Another project", to);
+    const matching = (reference: string, count: number) =>
+      Array.from({ length: count }, (_, i) => t.request(reference, "Plot " + i, to).id);
+    const older = matching(first.reference, 20);
+    t.request(next.reference, "Another recipient");
+    const later = matching(next.reference, 27);
+    t.store.updateRequest(t.actor, first.reference, { id: older[0]!, baseRevision: 1, status: "done" });
+    t.store.updateRequest(t.actor, first.reference, { id: older[0]!, baseRevision: 2, status: "open", title: "Edited" });
+    const account = t.store.upsertUser("other@example.test", "unused");
+    const actor = { ...t.actor, userId: account };
+    const separate = t.store.createBrain(actor, { project: "Harbour" });
+    t.store.createRequest(actor, separate.reference, { title: "Other account", to });
+    const before = t.store.getIndex(t.actor.userId, next.reference);
+    const path = "/projects/" + first.project.token + "/requests";
+    const filters = "?status=open&to=Field+%26+shore&order=oldest";
+    const nav = (html: string, label: string) => new RegExp('href="([^"]+)">' + label + '</a>').exec(html)?.[1]?.replaceAll("&amp;", "&");
+    const page = await get(path + filters);
+    expect(cards(page)).toEqual(older);
+    expect(page).toContain('name="order" value="oldest" checked');
+    expect(page).toContain("Oldest requests first");
+    expect(page).toContain("Edited");
+    expect(page).toContain("Updated within a minute");
+    expect(page.match(/<time datetime=/g)).toHaveLength(20);
+    expect(page).not.toMatch(/Private |Another project|Another recipient|Other account/);
+    expect(nav(page, "Older requests")).toBeUndefined();
+    expect(nav(page, "Reset filters")).toBe(path);
+    expect(nav(page, "Requests across all projects")).toBe("/requests" + filters);
+    expect(cards(await get("/requests" + filters))).toEqual([earliest.id, ...older.slice(0, 19)]);
+    const forward = nav(page, "Newer requests")!;
+    expect(forward).toBe(path + filters + "&after=21");
+    const middle = await get(forward);
+    expect(cards(middle)).toEqual(later.slice(0, 20));
+    expect(nav(middle, "Oldest requests")).toBe(path + filters);
+    expect(cards(await get(nav(middle, "Older requests")!))).toEqual(older);
+    const end = await get(nav(middle, "Newer requests")!);
+    expect(cards(end)).toEqual(later.slice(20));
+    expect(nav(end, "Newer requests")).toBeUndefined();
+    expect(cards(await get(nav(end, "Older requests")!))).toEqual(later.slice(0, 20));
+    expect(t.store.getIndex(t.actor.userId, next.reference)).toEqual(before);
+    t.store.closeBrain(t.actor, first.reference, false);
+    expect(nav(await get(forward), "Older requests")).toBeUndefined();
+    t.store.closeBrain(t.actor, next.reference, false);
+    const empty = await get(forward);
+    expect(empty).toContain("No requests left on this page");
+    expect(nav(empty, "Oldest requests")).toBe(path + filters);
+  });
+
+  it("shows the original date on each card and a later update without reordering the request", async () => {
+    const t = await setup();
+    const get = await website(t);
+    const { reference } = t.brain("Survey");
+    const first = t.request(reference, "Read the chart");
+    const second = t.request(reference, "Check depths");
+    t.sql.run("UPDATE requests SET created_at = created_at - 86400000 WHERE id = ?", first.id);
+    t.store.updateRequest(t.actor, reference, { id: first.id, baseRevision: 1, to: "Reviewer" });
+    const html = await get("/requests?order=oldest");
+    expect(cards(html)).toEqual([first.id, second.id]);
+    expect(html.match(/Asked <time/g)).toHaveLength(2);
+    expect(html).toContain('Asked <time datetime="' + new Date(1_800_000_000_000 - 86400000).toISOString() + '"');
+    expect(html.match(/Updated <time/g)).toHaveLength(1);
+    expect(html).toContain('href="/requests">Reset filters');
+    expect(cards(await get())).toEqual([second.id, first.id]);
+    expect(cards(await get("/requests?order=newest"))).toEqual([second.id, first.id]);
+  });
+
+  it("rejects unknown or repeated request ordering without returning cards or echoing the input", async () => {
+    const t = await setup();
+    const get = await website(t);
+    const task = t.brain("Survey");
+    t.request(task.reference, "Read the chart");
+    for (const base of ["/requests", "/projects/" + task.project.token + "/requests"]) {
+      for (const q of ["order=private", "order=", "order=oldest&order=newest", "order=oldest&%6frder=oldest"]) {
+        const html = await get(base + "?" + q, 400);
+        expect(html).toContain('role="alert"');
+        expect(html).not.toMatch(/Read the chart|order=private/);
+        expect(html).toContain('href="' + base + '">Start again');
+      }
+    }
+  });
+
   it("keeps the project through filters, both directions of paging, empty states and reset links", async () => {
     const t = await setup();
     const get = await website(t);

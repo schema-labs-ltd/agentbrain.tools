@@ -1244,6 +1244,60 @@ test.describe("Request activity without JavaScript", () => {
     await checkPage(page);
   });
 
+  test("reviews the oldest requests first and pages by keyboard", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const { reference, project } = (await call("create_brain", { project: "Coastal survey", title: "Breakwater" })).body;
+    const to = "Field team";
+    const { request } = (await call("create_request", { reference, to, title: "Mark the high water line" })).body;
+    for (let i = 1; i <= 20; i++) {
+      await call("create_request", { reference, to, title: "Check marker " + i });
+    }
+    await call("create_request", { reference, to: "Office", title: "Print charts" });
+    await call("update_request", { reference, request_id: request.id, base_revision: 1, title: "Mark the high water line at Pier 3" });
+    const path = base + "/projects/" + project.token + "/requests";
+    await page.goto(path);
+    await signIn(page);
+    const list = page.locator(".request-list");
+    const oldest = page.getByRole("checkbox", { name: "Oldest first" });
+    await expect(oldest).not.toBeChecked();
+    await expect(list.locator("li").first()).toContainText("Print charts");
+    await page.getByRole("combobox", { name: "Status" }).selectOption("open");
+    await page.getByRole("textbox", { name: "Recipient" }).fill(to);
+    await oldest.press("Space");
+    await page.getByRole("button", { name: "Apply filters" }).press("Enter");
+    const filters = "?status=open&to=Field+team&order=oldest";
+    await expect(page).toHaveURL(path + filters);
+    await expect(oldest).toBeChecked();
+    await expectRequestLinks(list, 20);
+    const row = list.locator("li").first();
+    await expect(row).toContainText("Pier 3");
+    await expect(row).toContainText("Asked");
+    await expect(row).toContainText("Updated");
+    await expect(row.locator("time")).toHaveCount(1);
+    await expect(list).not.toContainText("Print charts");
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("oldest-requests.png") });
+    await page.getByRole("link", { name: "Newer requests" }).press("Enter");
+    await expectRequestLinks(list, 1);
+    await expect(row).toContainText("Check marker 20");
+    await expect(oldest).toBeChecked();
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("remaining-requests.png"), fullPage: true });
+    await page.getByRole("link", { name: "Older requests" }).press("Enter");
+    await expect(row).toContainText("Pier 3");
+    await page.getByRole("link", { name: "Oldest requests" }).press("Enter");
+    await expect(page).toHaveURL(path + filters);
+    await page.getByRole("link", { name: "Requests across all projects" }).press("Enter");
+    await expect(page).toHaveURL(base + "/requests" + filters);
+    await expect(row).toContainText("Pier 3");
+    await expect(oldest).toBeChecked();
+    await page.getByRole("link", { name: "Reset filters" }).press("Enter");
+    await expect(page).toHaveURL(base + "/requests");
+    await expect(oldest).not.toBeChecked();
+    await expect(row).toContainText("Print charts");
+    await checkPage(page);
+  });
+
   test("follows links to an item from documents, request details and results by keyboard", async ({ page, site }, info) => {
     const { base, call } = site;
     const { reference } = (await call("create_brain", { project: "Coastal survey", title: "Compare readings" })).body;
