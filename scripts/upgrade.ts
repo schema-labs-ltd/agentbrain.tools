@@ -8,6 +8,17 @@ import { connect, temporaryKey, temporarySignIn, testPicture, withCleanup, type 
 
 export async function checkUpgrade(server: Target, credentials: Owner, replaceServer: () => void) {
   const { base, fetch } = server;
+  const publishedNotes = async (previous: boolean) => {
+    const res = await fetch(base + "/whats-new", { redirect: "manual" });
+    // A local upgrade can start from an image that predates the page.
+    if (previous && res.status === 404) return new Set<string>();
+    assert.equal(res.status, 200, "Could not check What’s new.");
+    const html = await res.text();
+    const ids = new Set([...html.matchAll(/<article [^>]*\bid="([a-z0-9-]+)"/g)].map((match) => match[1]!));
+    assert(ids.size > 0, "Expected public release notes.");
+    for (const id of ids) assert(html.includes(`href="/whats-new#${id}"`), `Missing release link /whats-new#${id}`);
+    return ids;
+  };
   const form = async (path: string, fields: Record<string, string>, status: number, cookie = "") => {
     const res = await fetch(base + path, {
       method: "POST", headers: { origin: base, cookie }, body: new URLSearchParams(fields), redirect: "manual",
@@ -50,7 +61,10 @@ export async function checkUpgrade(server: Target, credentials: Owner, replaceSe
     };
     assert((await page()).includes("Two <strong>before</strong>"));
 
+    const before = await publishedNotes(true);
     replaceServer();
+    const after = await publishedNotes(false);
+    for (const id of before) assert(after.has(id), `Lost published link /whats-new#${id}`);
 
     const index = (await agent.call("read_index", { reference })).body;
     assert.equal(index.cursor, cursor);

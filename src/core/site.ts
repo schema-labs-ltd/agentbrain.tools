@@ -5,6 +5,7 @@ import { escapeHtml as esc, renderMarkdown, safeHref } from "./markdown.js";
 import type { ApiKeySummary } from "./apikeys.js";
 import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisions.js";
 import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
+import { NEWS_FEED } from "./rss.js";
 import { SCOPES, type ConnectionList } from "./oauth.js";
 import type { ActivityItem, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo } from "./store.js";
 
@@ -189,7 +190,8 @@ function page(title: string, body: string, user?: SiteUser, { styles = "", news 
 <a class="navlink" href="/whats-new"${news ? ' aria-current="page"' : ""}>What’s new</a></nav>
 ${user ? '<form method="post" action="/logout"><button class="btn" type="submit">Sign out</button></form>' : news ? '<a class="btn" href="/login">Sign in</a>' : ""}
 </div></header>`;
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="same-origin">${FAVICON_LINK}<title>${esc(title)} · Agent Brain</title><style>${STYLE}${styles}</style></head><body>${header}<main class="wrap">${body}</main></body></html>`;
+  const feed = `<link rel="alternate" type="application/rss+xml" title="Agent Brain · What’s new" href="${NEWS_FEED}">`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="same-origin">${FAVICON_LINK}${feed}<title>${esc(title)} · Agent Brain</title><style>${STYLE}${styles}</style></head><body>${header}<main class="wrap">${body}</main></body></html>`;
 }
 
 function when(isoString: string): string {
@@ -228,6 +230,8 @@ function crumbs(parts: { href?: string; label: string }[]): string {
 const NEWS_STYLE = `
 .news-head { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:16px; margin:16px 0 28px; scroll-margin-top:120px; }
 .news-head h1 { margin:0; font-size:32px; letter-spacing:-.035em; }
+.news-title { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 14px; }
+.news-title a { font-size:14px; text-underline-offset:3px; padding:6px 0; }
 .filters { display:flex; flex-wrap:wrap; gap:4px; padding:4px; background:var(--soft); border:1px solid var(--line); border-radius:12px; }
 .filters a { flex:auto; text-align:center; font-size:14px; font-weight:600; padding:7px 14px; border-radius:8px; text-decoration:none; color:var(--muted); }
 .filters a:hover { color:var(--fg); background:var(--card); }
@@ -297,7 +301,7 @@ export function whatsNewPage(user?: SiteUser, type?: string): string {
 <div class="notes">${notes.map(releaseNote).join("")}</div></section>`).join("");
   return page(
     "What’s new",
-    `<div class="news-head" id="top"><h1>What’s new</h1><nav class="filters" aria-label="Filter updates">${filters}</nav></div>
+    `<div class="news-head" id="top"><div class="news-title"><h1>What’s new</h1><a href="${NEWS_FEED}" type="application/rss+xml" title="Copy this link into your feed reader">RSS feed</a></div><nav class="filters" aria-label="Filter updates">${filters}</nav></div>
 ${editions}<a class="news-end" href="#top">Back to top ↑</a>`,
     user, { styles: NEWS_STYLE, news: true },
   );

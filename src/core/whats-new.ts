@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "follow-updates",
+    type: "new",
+    title: "Follow updates in your RSS reader",
+    text: "Copy the RSS feed link beside What’s new into your feed reader to see new features, improvements and fixes as they arrive. Each update links back to its entry here. You can follow along without signing in.",
+  },
+  {
+    date: "2026-12-20",
     id: "connected-agents",
     type: "new",
     title: "Review and disconnect agent sign-ins",

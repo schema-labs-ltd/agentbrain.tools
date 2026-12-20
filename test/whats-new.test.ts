@@ -1,10 +1,41 @@
 import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { escapeHtml } from "../src/core/markdown.js";
+import { releaseFeed } from "../src/core/rss.js";
 import { changeTypes, releaseNotes } from "../src/core/whats-new.js";
 import { BASE, testInstance } from "./helpers.js";
 
 describe("What’s new", () => {
+  it("keeps markup as plain text and preserves Unicode in XML 1.0", () => {
+    const xml = releaseFeed(BASE, [{
+      id: "test", type: "improved", date: "2026-12-01", title: 'One & two <three> "four" ☕',
+      text: "Café 🧑‍💻 <em>notes</em> & data\u0000\uD800\uFFFE",
+    }]);
+    expect(xml).toContain("<title>One &amp; two &lt;three&gt; &quot;four&quot; ☕</title>");
+    expect(xml).toContain("<description>Café 🧑‍💻 &amp;lt;em&amp;gt;notes&amp;lt;/em&amp;gt; &amp;amp; data���</description>");
+    expect(xml).toContain("<pubDate>Tue, 01 Dec 2026 00:00:00 GMT</pubDate>");
+    expect(xml).not.toContain("<em>");
+  });
+
+  it("offers a discoverable RSS feed of every public note at the configured origin", async () => {
+    const origin = "https://team.example.test:9443";
+    const { fetch } = testInstance({ PUBLIC_URL: origin + "/" });
+    const feed = await fetch(BASE + "/whats-new.xml", { headers: { "x-forwarded-host": "other.example.test" } });
+    expect(feed.status).toBe(200);
+    const xml = await feed.text();
+    expect(xml).toContain(`<link>${origin}/whats-new</link>`);
+    expect(xml).toContain(`<atom:link href="${origin}/whats-new.xml" rel="self" type="application/rss+xml"/>`);
+    expect(xml).not.toContain(BASE);
+    expect(xml).not.toContain("other.example.test");
+    expect([...xml.matchAll(/<guid isPermaLink="true">([^<]+)<\/guid>/g)].map((m) => m[1]))
+      .toEqual(releaseNotes.map((note) => origin + "/whats-new#" + note.id));
+    for (const path of ["/whats-new", "/whats-new?type=fixed"]) {
+      const page = await (await fetch(origin + path)).text();
+      expect(page).toMatch(/<link rel="alternate" type="application\/rss\+xml" [^>]*href="\/whats-new.xml"/);
+      expect(page).toMatch(/<a [^>]*href="\/whats-new.xml"[^>]*>[^<]*RSS feed/);
+    }
+  });
+
   it("keeps public updates in date order, with unique, stable link targets and valid actions", async () => {
     const { fetch } = testInstance();
     const today = new Date().toISOString().slice(0, 10);

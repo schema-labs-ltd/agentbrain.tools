@@ -13,6 +13,7 @@ import { renderMarkdown } from "./markdown.js";
 import { SERVER_VERSION } from "./mcp.js";
 import type { OAuthService } from "./oauth.js";
 import { COMPARISON_BYTES, compareLines } from "./revisions.js";
+import { NEWS_FEED, releaseFeed } from "./rss.js";
 import { SEARCH_MAX_LENGTH } from "./search.js";
 import {
   apiKeysPage,
@@ -225,6 +226,15 @@ export function registerWebsite(
   // ---------------------------------------------------------------- browsing
 
   app.get("/whats-new", async (c) => html(whatsNewPage(await currentUser(c), c.req.query("type"))));
+
+  const feed = releaseFeed(origin);
+  const feedHash = sha256Hex(feed);
+  app.get(NEWS_FEED, async (c) => {
+    const etag = `W/"${(await feedHash).slice(0, 32)}"`;
+    const headers = { ...SITE_HEADERS, "content-type": "application/rss+xml; charset=utf-8", "cache-control": "public, no-cache", etag };
+    if (etagMatches(c.req.header("if-none-match"), etag)) return new Response(null, { status: 304, headers });
+    return new Response(feed, { headers });
+  });
 
   app.get(
     "/search",

@@ -96,7 +96,7 @@ SQLite serialises writes and keeps each change transactional, which is plenty fo
 
 Run `AGENTBRAIN_URL=https://brain.example.com npm run canary` to check a running server without signing in. Use the public origin, with no path or query. The default is `http://localhost:8787`. This command needs Node 22.12 or later and no installed npm packages.
 
-The check reads the health and version, OAuth discovery documents, plain-text home page, sign-in page and public [What’s new page](website.md#whats-new). It checks that `GET /mcp` advertises POST and that an anonymous POST receives the right authentication challenge. It never follows redirects, sends credentials or calls a tool.
+The check reads the health and version, OAuth discovery documents, plain-text home page, sign-in page and public [What’s new page and RSS feed](website.md#whats-new). The latest RSS item must link to the first update on this site's page. It checks that `GET /mcp` advertises POST and that an anonymous POST receives the right authentication challenge. It never follows redirects, sends credentials or calls a tool.
 
 Each request has a ten-second timeout and a 256 KiB response limit. The check discards unexpected HTTP responses without reading their bodies. It checks both the declared length and the number of bytes received after decompression. The version string is limited to 128 characters. A failure reports the route and exits non-zero without printing the response body.
 
@@ -135,6 +135,8 @@ To generate reports locally, run `CI=true npm test` or prefix a Docker check wit
 Build the previous revision as `agentbrain:base` and the proposed revision as `agentbrain:ci`. Run `npm run test:upgrade` from the proposed checkout with port 8787 free. To use other local image tags, run `npm run test:upgrade -- my-old-image my-new-image`.
 
 The test creates an isolated Compose project. It signs in and stores a document with two revisions and a multi-chunk image. It replaces the container on the original volume, checks the old credentials and content, edits the document again, exports the brain and rotates the OAuth grant. It revokes the temporary credentials and removes the test volume. It never opens your running instance or uses its `.env` file.
+
+The test also checks that every published What’s new link on the old image still leads to a note on the new image. An older image that predates the page can return HTTP 404. The proposed version must serve the page with working links.
 
 The Docker job runs this check for changes to the server, image, Compose settings, Railway template, dependencies, build configuration, workflows or upgrade checks. It compares against the pull request base or the previous push to `main`. A manual deploy compares against the preceding commit.
 
