@@ -895,6 +895,119 @@ describe("website", () => {
     }
   });
 
+  it("keeps every request target on the task while bounding inline Markdown and looking up the task once", async () => {
+    const t = testInstance({}, { now: () => 1_800_000_000_000 });
+    const { actor, brain: { reference } } = await seed(t);
+    const path = pathOf(reference);
+    const cookie = await session(t);
+    const get = (suffix = "") => t.fetch(BASE + path + suffix, { headers: { cookie } });
+    const create = (title: string, details: string) =>
+      t.store.createRequest(actor, reference, { to: "Readers", title, details }).request;
+    const first = create("Check tide", "Review **all** stations.");
+    t.store.updateRequest(actor, reference, { id: first.id, baseRevision: 1, status: "accepted" });
+    const long = Array.from({ length: 10 }, (_, n) => create("Survey " + n, "🌊".repeat(4000)));
+    const last = create("Return readings", "Original findings");
+    t.store.updateRequest(actor, reference, { id: last.id, baseRevision: 1, status: "done", result: "Full **report**" });
+    const before = t.store.getIndex(actor.userId, reference);
+    const reads = vi.spyOn(t.sql, "all");
+    const res = await get();
+    const html = await res.text();
+    const statements = reads.mock.calls.map(([q]) => q);
+    const rows = reads.mock.results.flatMap(r => r.type === "return" ? r.value : []);
+    reads.mockRestore();
+    expect(res.status).toBe(200);
+    expect(statements.filter(q => q.includes("FROM brains b"))).toHaveLength(1);
+    expect(statements.filter(q => q.includes("FROM requests r") || q.includes("FROM requests WHERE"))).toHaveLength(1);
+    const source = rows.map(r => String(r.details ?? "") + String(r.result ?? "")).join("");
+    expect(Buffer.byteLength(source)).toBeLessThanOrEqual(64 * 1024);
+    expect(html).toContain("Review <strong>all</strong> stations.");
+    expect(html).not.toMatch(/Original findings|Full <strong>report/);
+    const cards = Array.from(html.matchAll(/id="request-([^"]+)"/g), m => m[1]);
+    const order = [first, ...long.reverse(), last].map(r => r.id);
+    expect(cards).toEqual(order);
+    for (const id of order) expect(html).toContain(`href="${path}/requests/${id}"`);
+    const page = await (await get("/requests/" + last.id)).text();
+    expect(page).toContain("Original findings");
+    expect(page).toContain("Full <strong>report</strong>");
+    expect(page).toContain(`href="${path}#request-${last.id}"`);
+    expect(page).not.toMatch(/Check tide|🌊/);
+    expect(t.store.getIndex(actor.userId, reference)).toEqual(before);
+  });
+
+  it("reads only the selected request, including current Markdown, attribution and result", async () => {
+    const t = testInstance({}, { now: () => 1_800_000_000_000 });
+    const { actor, brain: { reference } } = await seed(t);
+    const path = pathOf(reference);
+    const cookie = await session(t);
+    const image = t.store.createImage(actor, reference, { title: "Chart", data: testPicture().slice(0, 128) }).image;
+    const { request: { id } } = t.store.createRequest(actor, reference, {
+      to: "Water team", title: "Read <Gauge>", deliverTo: "https://example.org/review",
+    });
+    t.store.createRequest(actor, reference, { to: "Archives", title: "Unrelated", details: "Other work" });
+    const get = () => t.fetch(BASE + path + "/requests/" + id, { headers: { cookie } });
+    const empty = await (await get()).text();
+    expect(empty).toContain("No details supplied");
+    expect(empty).not.toMatch(/Updated by|>Result<|Unrelated/);
+    const reviewer = { ...actor, clientName: "Lee & Co" };
+    t.store.updateRequest(reviewer, reference, {
+      id, baseRevision: 1, to: "New <team>", status: "done", result: "**Success**",
+      details: "## Check tide\n\n![Tide](image:" + image.id + ")\n\n<script>example()</script>",
+    });
+    const reads = vi.spyOn(t.sql, "all");
+    const res = await get();
+    const queries = reads.mock.calls.map(([q]) => q).filter(q => q.includes("FROM requests"));
+    reads.mockRestore();
+    expect(queries).toHaveLength(1);
+    expect(queries[0]).toContain("WHERE brain_id = ? AND id = ?");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
+    const html = await res.text();
+    for (const part of ["Read &lt;Gauge&gt;", "New &lt;team&gt;", "Revision 2", "Asked by <bdi>Claude Code",
+      "Updated by <bdi>Lee &amp; Co", 'href="https://example.org/review"', "Check tide", "<strong>Success</strong>",
+      'src="' + path + "/images/" + image.id + '/raw"', 'href="' + path + "#request-" + id + '"']) expect(html).toContain(part);
+    expect(html).not.toMatch(/<script>|Water team|Unrelated|Other work/);
+    const overview = await (await t.fetch(BASE + path, { headers: { cookie } })).text();
+    expect(overview).toContain("<strong>Success</strong>");
+    expect(overview).toContain("<summary>Details</summary>");
+    t.store.updateRequest(reviewer, reference, { id, baseRevision: 2, status: "open" });
+    const reopened = await (await get()).text();
+    expect(reopened).toContain("Revision 3");
+    expect(reopened).not.toMatch(/Success|>Result</);
+  });
+
+  it("checks the account and task on each request read, including closed tasks and expired sign-ins", async () => {
+    let now = Date.now();
+    const t = testInstance({}, { now: () => now });
+    const { actor, brain } = await seed(t);
+    const { request } = t.store.createRequest(actor, brain.reference, { to: "Fran", title: "Private tides", details: "High water" });
+    const another = t.store.createBrain(actor, { project: brain.project.name, title: "Another" });
+    const other = { userId: t.store.upsertUser("another@example.org", "unused"), clientId: "c2" };
+    const theirs = t.store.createBrain(other, { project: "Private coast", title: "Private map" });
+    const hidden = t.store.createRequest(other, theirs.reference, { to: "Jo", title: "Private chart" }).request;
+    const path = pathOf(brain.reference) + "/requests/" + request.id;
+    const cookie = await session(t);
+    const get = (target: string) => t.fetch(BASE + target, { headers: { cookie, ...HTML }, redirect: "manual" });
+    for (const [target, status] of [
+      [pathOf(another.reference) + "/requests/" + request.id, 404],
+      [pathOf(theirs.reference) + "/requests/" + hidden.id, 403],
+      [pathOf(brain.reference) + "/requests/" + hidden.id, 404],
+    ] as const) {
+      const denied = await get(target);
+      expect(denied.status).toBe(status);
+      expect(await denied.text()).not.toMatch(/Private (chart|tides|coast|map)|High water/);
+    }
+    now += 8 * 24 * 60 * 60 * 1000;
+    const expired = await get(path);
+    expect(expired.status).toBe(303);
+    expect(expired.headers.get("location")).toBe("/login?next=" + encodeURIComponent(path));
+    expect((await login(t, { next: path })).headers.get("location")).toBe(path);
+    t.store.closeBrain(actor, brain.reference, false);
+    const closed = await t.fetch(BASE + path, { headers: { cookie: await session(t), ...HTML } });
+    expect(closed.status).toBe(410);
+    expect(closed.headers.get("cache-control")).toBe("private, no-store");
+    expect(await closed.text()).not.toMatch(/Private tides|High water|Fran/);
+  });
+
   it("links each activity entry to its request without attributing a later edit to the original author", async () => {
     const t = testInstance();
     const { brain: { reference }, actor } = await seed(t);

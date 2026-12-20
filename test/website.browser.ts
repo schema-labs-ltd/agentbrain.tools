@@ -734,6 +734,40 @@ test("opens an earlier edit and a comparison from private task activity", async 
 
 test.describe("Request activity without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
+  test("reads one request on a busy task and returns to its exact card", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const { reference } = (await call("create_brain", { project: "Coastal survey", title: "Collect field notes" })).body;
+    const title = "Review the tide readings";
+    const { request } = (await call("create_request", {
+      reference, to: "Field team", title, details: "Check the **north jetty** before Friday.\n\n- Check units\n- Record the time",
+      deliver_to: "https://example.org/surveys",
+    })).body;
+    await call("update_request", {
+      reference, request_id: request.id, base_revision: 1, status: "done", result: "High tide was at **14:35**.",
+    });
+    for (let i = 0; i < 5; i++) {
+      await call("create_request", { reference, to: "Archives", title: "Archive " + i, details: "A".repeat(15000) });
+    }
+    const path = base + "/brains/" + reference.slice("agentBrain:".length).replace(".", "/");
+    await page.goto(path);
+    await signIn(page);
+    const card = page.locator("#request-" + request.id);
+    await expect(card).not.toContainText("north jetty");
+    await expect(card).not.toContainText("High tide");
+    await checkPage(page);
+    await card.getByRole("link", { name: /Open request and result/ }).press("Enter");
+    await expect(page).toHaveURL(path + "/requests/" + request.id);
+    await expect(page.locator("h1")).toContainText(title);
+    await expect(page.locator(".md strong")).toHaveText(["north jetty", "14:35"]);
+    await expect(page.getByRole("link", { name: "https://example.org/surveys" })).toHaveAttribute("href", "https://example.org/surveys");
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("request-detail.png"), fullPage: true });
+    await page.getByRole("link", { name: "Back to this request on the task" }).press("Enter");
+    await expect(page).toHaveURL(path + "#request-" + request.id);
+    await expect(card).toBeFocused();
+    await checkPage(page);
+  });
+
   test("filters agent requests across tasks and follows a reassignment", async ({ page, site }, info) => {
     const { base, call } = site;
     const one = (await call("create_brain", { project: "Orchard survey", title: "Harvest records" })).body;

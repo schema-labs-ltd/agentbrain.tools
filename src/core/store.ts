@@ -207,8 +207,13 @@ type RequestRow = {
 
 type RequestListRow = Omit<RequestRow, "details" | "user_id" | "to_key">;
 type RequestSummaryRow = Omit<RequestListRow, "brain_id" | "feed_seq">;
-const REQUEST_SUMMARY_COLUMNS = `r.id, r.to_name, r.title, r.deliver_to, r.status, r.result, r.revision,
+const REQUEST_META_COLUMNS = `r.id, r.to_name, r.title, r.deliver_to, r.status, r.revision,
   r.created_at, r.created_by, r.updated_at, r.updated_by`;
+const REQUEST_SUMMARY_COLUMNS = REQUEST_META_COLUMNS + ", r.result";
+const INLINE_REQUEST_BYTES = 64 * 1024;
+
+/** A null details field means the Markdown is available on the request page. */
+export type WebsiteRequest = RequestSummary & { details: string | null; hasResult: boolean };
 
 export interface AgentRequestQuery {
   status?: RequestStatus | "all";
@@ -1173,11 +1178,27 @@ export class BrainStore {
     };
   }
 
-  /** The signed-in website displays all details for a single brain, including completed requests. */
-  requestsForWebsite(userId: string, reference: string): RequestDetail[] {
-    const brain = this.loadActiveBrain(userId, reference);
-    return this.sql.all<RequestRow>("SELECT * FROM requests WHERE brain_id = ? ORDER BY feed_seq DESC", brain.id)
-      .map((r) => this.requestDetail(brain, r));
+  /** Preserve every fragment on the overview, but only render a bounded amount
+   * of Markdown. Rank by priority before reading the potentially large text. */
+  private requestsForWebsite(brain: BrainRow): WebsiteRequest[] {
+    const reference = formatReference(brain.project_id, brain.id);
+    const rows = this.sql.all<RequestSummaryRow & { details: string | null; has_result: number }>(
+      `WITH ranked AS MATERIALIZED (
+         SELECT rowid AS pos, ROW_NUMBER() OVER priority AS rank,
+           SUM(octet_length(details) + coalesce(octet_length(result), 0)) OVER priority AS total
+         FROM requests WHERE brain_id = ?
+         WINDOW priority AS (ORDER BY CASE status WHEN 'accepted' THEN 0 WHEN 'open' THEN 1 ELSE 2 END,
+                                      created_at DESC, feed_seq DESC)
+       )
+       SELECT ${REQUEST_META_COLUMNS}, r.result IS NOT NULL AS has_result,
+         CASE WHEN ranked.total <= ? THEN r.details END AS details,
+         CASE WHEN ranked.total <= ? THEN r.result END AS result
+       FROM ranked JOIN requests r ON r.rowid = ranked.pos ORDER BY ranked.rank`,
+      brain.id, INLINE_REQUEST_BYTES, INLINE_REQUEST_BYTES,
+    );
+    return rows.map(r => ({
+      ...this.requestSummary(r, reference, brain.title), details: r.details, hasResult: !!r.has_result,
+    }));
   }
 
   /**
@@ -1526,7 +1547,24 @@ export class BrainStore {
   private websiteTask(userId: string, reference: string) {
     const row = this.loadBrain(userId, this.requireReference(reference));
     const brain = { ...this.summary(row), closedAt: row.closed_at ? iso(row.closed_at) : null };
-    return { brain, brainId: row.id };
+    return { brain, brainId: row.id, row };
+  }
+
+  taskForWebsite(userId: string, reference: string) {
+    const { brain, row } = this.websiteTask(userId, reference);
+    if (brain.status !== "active") return { closed: true as const, brain };
+    return {
+      closed: false as const,
+      brain: this.overview(row),
+      requests: this.requestsForWebsite(row),
+      activity: taskActivityRows(this.sql, row.id, {}, 20).map(activityItem),
+    };
+  }
+
+  requestForWebsite(userId: string, reference: string, id: string) {
+    const { brain, row } = this.websiteTask(userId, reference);
+    const request = brain.status === "active" ? this.findRequest(row.id, id) : undefined;
+    return { brain, request: request && this.requestDetail(row, request) };
   }
 
   imageDetailsForWebsite(userId: string, reference: string, id: string) {
@@ -1561,12 +1599,6 @@ export class BrainStore {
         history,
       },
     };
-  }
-
-  /** The compact task view and full history use the same saved revision links. */
-  recentActivity(userId: string, reference: string, limit = 20): ActivityItem[] {
-    const brain = this.loadActiveBrain(userId, reference);
-    return taskActivityRows(this.sql, brain.id, {}, Math.min(Math.max(limit, 1), 100)).map(activityItem);
   }
 
   activityHistory(userId: string, reference: string, query: ActivityQuery): ActivityHistory {
@@ -2061,6 +2093,10 @@ export class BrainStore {
   }
 
   private index(row: BrainRow): BrainIndex {
+    return { ...this.overview(row), requests: this.activeRequests(row) };
+  }
+
+  private overview(row: BrainRow): Omit<BrainIndex, "requests"> {
     const docs = this.sql.all<DocSummaryRow>(
       `SELECT id, title, description, revision, bytes, updated_at
        FROM documents WHERE brain_id = ? AND deleted = 0 ORDER BY created_at, rowid`,
@@ -2072,7 +2108,6 @@ export class BrainStore {
       cursor: String(row.last_seq),
       documents: docs.map(docSummary),
       images: images.map((r) => this.imageSummary(r)),
-      requests: this.activeRequests(row),
       usage: {
         documents: docs.length,
         bytes: docs.reduce((sum, doc) => sum + doc.bytes, 0),

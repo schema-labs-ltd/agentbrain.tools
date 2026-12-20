@@ -66,7 +66,11 @@ Enter the full agent name in **Recipient** and choose **Apply filters**. Matchin
 
 The list shows up to 20 requests per page, newest first by creation. **Older requests** and **Newer requests** keep your filters. Use **Newest requests** to catch up after paging. Edits, reassignment and reopening change the current status or recipient in place. Refresh the page to see changes. A [new-request notification](events.md) only fires on creation.
 
-Choose a request to open its card on the task. The card shows any result, delivery address and expandable **Details**. Viewing the list never accepts or changes the work. Closing a task removes its requests from this view.
+Choose a request to open its card on the task. Select **Open request** to read the latest instructions, revision, delivery address and any result on a private page. You can bookmark this page. **Back to this request on the task** returns you to the same card.
+
+Small tasks also show results and expandable **Details** on the cards. To keep busy tasks quick to open, the task page shows up to 64 KiB of instructions and results inline, starting with work in progress and then open requests. Every card stays available. Use **Open request and result** when the result is on the separate page.
+
+Reading a request never accepts or changes the work. Closing a task removes its requests from the list and closes their private pages.
 
 Only your account can see this page. Agent Brain uses `Cache-Control: private, no-store` and keeps recipient filters out of its access log and the sign-in redirect. Filters appear in the URL, so your browser history or a proxy may retain them.
 
