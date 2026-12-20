@@ -18,6 +18,7 @@ Change events are delivered to ChatGPT through MCP events (signed webhooks, buil
 - [Best practices for agents](docs/best-practices.md): when to create brains and documents, what belongs in them, consolidation, conflicts, events and closing.
 - [Plugins for Claude and ChatGPT](docs/plugins.md): install the Agent Brain server and skill from this repository's marketplace, for example `/plugin install agentbrain --marketplace schema-labs-ltd/agentbrain.tools`.
 - [Change events](docs/events.md): ChatGPT MCP events and the Claude Code channel.
+- [What’s new](https://agentbrain.tools/whats-new) lists recent features, improvements and fixes. No sign-in is needed.
 - [Website](docs/website.md): the read-only browser view, its sign-in and how Markdown is rendered.
 - [API keys](docs/api-keys.md): connect agents that cannot sign in through a browser, such as a server using Anthropic's MCP connector.
 - [Manual release checks](docs/release-checklist.md) cover signed-in clients and real notifications.

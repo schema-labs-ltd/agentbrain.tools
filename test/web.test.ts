@@ -213,6 +213,57 @@ describe("website", () => {
     expect(t.store.getIndex(userId, brain.reference)).toEqual(before);
   });
 
+  it("links to public, script-free release notes without exposing signed-in account data", async () => {
+    const t = testInstance();
+    const { brain } = await seed(t);
+    const cookie = await session(t);
+    const get = (path: string, headers: Record<string, string> = {}) => t.fetch(BASE + path, { headers: { ...HTML, ...headers } });
+    for (const [path, headers] of [["/", {}], ["/login", {}], ["/", { cookie }], [pathOf(brain.reference), { cookie }]] as const) {
+      expect(await (await get(path, headers)).text()).toContain('href="/whats-new"');
+    }
+    const publicPage = await get("/whats-new");
+    expect(publicPage.status).toBe(200);
+    expect(publicPage.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(publicPage.headers.get("vary")).toContain("Cookie");
+    const etag = publicPage.headers.get("etag")!;
+    expect((await get("/whats-new", { "if-none-match": etag })).status).toBe(304);
+    const ownerPage = await get("/whats-new", { cookie, "if-none-match": etag });
+    expect(ownerPage.status).toBe(200);
+    const anonymous = await publicPage.text();
+    const signedIn = await ownerPage.text();
+    expect(anonymous).toContain('href="/login"');
+    expect(anonymous).not.toContain('action="/logout"');
+    expect(signedIn).toContain('action="/logout"');
+    for (const body of [anonymous, signedIn]) {
+      expect(body).toContain("<h1>What’s new</h1>");
+      expect(body).toContain("Compare document revisions");
+      expect(body).toContain("Download ZIP");
+      expect(body).toContain("Search");
+      expect(body).toContain('id="compare-revisions"');
+      expect(body).toContain('href="/whats-new#compare-revisions"');
+      expect(body).not.toMatch(/<script|AFX Markets|Fix the export|Second \*\*version/i);
+      for (const hidden of [brain.reference, cookie, OWNER.email]) expect(body).not.toContain(hidden);
+    }
+    expect(anonymous.split("<main")[1]).toBe(signedIn.split("<main")[1]);
+    expect((await t.fetch(BASE + "/")).headers.get("content-type")).toContain("text/plain");
+  });
+
+  it("filters release notes using ordinary links and ignores unknown filter values", async () => {
+    const t = testInstance();
+    const read = async (query: string) => (await t.fetch(BASE + "/whats-new" + query)).text();
+    const all = await read("");
+    const filters = ["new", "improved", "fixed"];
+    for (const type of filters) {
+      const path = "?type=" + type;
+      expect(all).toContain(`href="/whats-new${path}"`);
+      const filtered = await read(path);
+      expect(filtered).toContain(`href="/whats-new${path}" aria-current="page"`);
+      const types = [...filtered.matchAll(/<article [^>]*data-type="([^"]+)"/g)].map((m) => m[1]);
+      expect(new Set(types)).toEqual(new Set([type]));
+    }
+    for (const value of ["unknown", "constructor", "__proto__", "%3Cscript%3E"]) expect(await read("?type=" + value)).toBe(all);
+  });
+
   it("keeps the plain-text root for agents and shows a landing page to browsers", async () => {
     const t = testInstance();
     expect(await (await t.fetch(`${BASE}/`)).text()).toContain("This is an MCP server");

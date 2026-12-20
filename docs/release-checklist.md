@@ -1,5 +1,14 @@
 # Manual release checks
 
+## Public release notes
+
+For each user-facing change, update [What’s new](../src/core/whats-new.ts) in the PR that ships it. The website serves these entries with the installed version. Internal changes such as CI maintenance need no entry.
+
+1. Add the note at the top with the UTC release date, a short permanent ID and the type `new`, `improved` or `fixed`. Recheck the date before merging. Keep earlier IDs when correcting the wording.
+2. Write a short title and explain the change in plain English. Include where to find it and any action or compatibility requirement. Use only public information. Leave out private references, credentials and internal discussions.
+3. Run `npm test` to check dates, unique links, filters, actions and rendering. Review the browser screenshots at phone and desktop widths. Check that the link to the entry still opens after filtering.
+4. After deployment, confirm the anonymous check passed for the expected image. It requests `/whats-new` without credentials and checks for release notes and the page security policy.
+
 ## Failed production checks
 
 1. Read the failed Deploy step. Record the UTC time, commit, run link, route and short failure reason. Treat a failure of the optional signed-in smoke test separately from an anonymous check.
