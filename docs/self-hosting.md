@@ -136,6 +136,8 @@ Build the previous revision as `agentbrain:base` and the proposed revision as `a
 
 The test creates an isolated Compose project. It signs in and stores a document with two revisions and a multi-chunk image. It replaces the container on the original volume, checks the old credentials and content, edits the document again, exports the brain and rotates the OAuth grant. It revokes the temporary credentials and removes the test volume. It never opens your running instance or uses its `.env` file.
 
+The test retries the original document creation with the same idempotency key. The new image must return the saved reply without duplicating the document or adding a change. It also checks that an accepted request keeps its ID, assignment, revision and private details. A second agent completes the request and the test checks the exported result. If the old image predates requests, the test creates and completes one on the new image.
+
 The test also checks that every published What’s new link on the old image still leads to one note on the new image. Each target must be unique. New entries must appear above the previously published ones, even on the same date. You can correct the wording of an existing note without changing its link. An older image that predates the page can return HTTP 404. The proposed version must serve the page with working links.
 
 The Docker job runs this check for changes to the server, image, Compose settings, Railway template, dependencies, build configuration, workflows or upgrade checks. It compares against the pull request base or the previous push to `main`. A manual deploy compares against the preceding commit.
