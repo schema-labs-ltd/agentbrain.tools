@@ -18,6 +18,139 @@ async function setup() {
   return { ...t, actor, brain, request, reader };
 }
 
+async function website(t: Awaited<ReturnType<typeof setup>>) {
+  const login = await t.fetch(BASE + "/login", {
+    method: "POST", headers: { origin: BASE }, body: new URLSearchParams(OWNER), redirect: "manual",
+  });
+  const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+  return async (path = "/requests", status = 200) => {
+    const res = await t.fetch(BASE + path, { headers: { cookie, accept: "text/html" }, redirect: "manual" });
+    expect(res.status, path).toBe(status);
+    if (path !== "/") {
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+      expect(res.headers.get("etag")).toBeNull();
+    }
+    return res.text();
+  };
+}
+
+function cards(html: string) {
+  return [...html.matchAll(/href="\/brains\/[^"]+#request-([a-z0-9]+)"/g)].map((m) => m[1]);
+}
+
+describe("agent requests on the website", () => {
+  it("shows the signed-in owner's current assignments with no details, results or delivery links", async () => {
+    const t = await setup();
+    const get = await website(t);
+    const first = t.brain("Orchard & river");
+    const second = t.store.createBrain(t.actor, { project: "Crops", title: "Harvest <north>" });
+    const to = "Field Agent";
+    const a = t.request(first.reference, "Review <plot>", to);
+    const b = t.request(second.reference, "Review <plot>", "Reader");
+    const c = t.request(second.reference, "Filed");
+    t.store.updateRequest(t.actor, first.reference, {
+      id: a.id, baseRevision: 1, status: "accepted", result: "Confidential result", deliverTo: "https://private.invalid/",
+    });
+    t.store.updateRequest(t.actor, second.reference, { id: c.id, baseRevision: 1, status: "done" });
+    const other = { ...t.actor, userId: t.store.upsertUser("other@example.test", "unused") };
+    const separate = t.store.createBrain(other, { project: "Crops" });
+    t.store.createRequest(other, separate.reference, { title: "Another account", to });
+    const before = t.store.getIndex(t.actor.userId, first.reference);
+    expect(await get("/")).toContain('href="/requests"');
+    const page = await get();
+    expect(cards(page)).toEqual([b.id, a.id]);
+    expect(page).toContain("in progress");
+    expect(page).toContain("Review &lt;plot&gt;");
+    expect(page).toContain("Orchard &amp; river");
+    expect(page).toContain("Harvest &lt;north&gt;");
+    expect(page).toContain("Untitled task");
+    expect(page).toContain(`href="/brains/${first.reference.slice("agentBrain:".length).replace(".", "/")}#request-${a.id}"`);
+    expect(page).not.toMatch(/Another account|Filed|Private |Confidential|private\.invalid|<plot>|<north>|<script/);
+    expect(cards(await get("/requests?to=field++AGENT"))).toEqual([a.id]);
+    expect(cards(await get("/requests?to=Field"))).toEqual([]);
+    expect(cards(await get("/requests?status=open"))).toEqual([b.id]);
+    expect(cards(await get("/requests?status=accepted"))).toEqual([a.id]);
+    expect(cards(await get("/requests?status=done"))).toEqual([c.id]);
+    expect(cards(await get("/requests?status=all"))).toEqual([c.id, b.id, a.id]);
+    expect(t.store.getIndex(t.actor.userId, first.reference)).toEqual(before);
+    t.store.updateRequest(t.actor, second.reference, { id: c.id, baseRevision: 2, status: "open", to });
+    expect(cards(await get("/requests?to=Field+Agent"))).toEqual([c.id, a.id]);
+    t.store.closeBrain(t.actor, second.reference, false);
+    expect(cards(await get("/requests?status=all"))).toEqual([a.id]);
+    t.store.closeBrain(t.actor, first.reference, false);
+    expect(await get()).toContain("No outstanding requests");
+  });
+
+  it("preserves both filters and follows older and newer pages past 500 equal timestamps", async () => {
+    const t = await setup();
+    const get = await website(t);
+    const { reference } = t.brain("A");
+    const ids = Array.from({ length: 501 }, (_, i) => t.request(reference, "Check " + i, "Jo & Lee").id).reverse();
+    t.request(reference, "Someone else");
+    const skipped = t.request(reference, "In progress", "Jo & Lee");
+    t.store.updateRequest(t.actor, reference, { id: skipped.id, baseRevision: 1, status: "accepted" });
+    const nav = (html: string, label: string) => new RegExp('href="([^"]+)">' + label + '</a>').exec(html)?.[1]?.replaceAll("&amp;", "&");
+    const first = await get("/requests?status=open&to=Jo+%26+Lee");
+    expect(cards(first)).toEqual(ids.slice(0, 20));
+    expect(nav(first, "Newer requests")).toBeUndefined();
+    const late = t.request(reference, "New arrival", "Jo & Lee");
+    let page = first;
+    for (let i = 20; i < ids.length; i += 20) {
+      const older = nav(page, "Older requests")!;
+      expect(older).toContain("status=open");
+      expect(older).toContain("to=Jo+%26+Lee");
+      page = await get(older);
+      expect(cards(page)).toEqual(ids.slice(i, i + 20));
+    }
+    expect(nav(page, "Older requests")).toBeUndefined();
+    const prev = await get(nav(page, "Newer requests")!);
+    expect(cards(prev)).toEqual(ids.slice(480, 500));
+    expect(cards(await get(nav(prev, "Newest requests")!))[0]).toBe(late.id);
+  });
+
+  it("validates filter and page values without reflecting invalid input or exposing terms at sign-in", async () => {
+    const t = await setup();
+    const res = await t.fetch(BASE + "/requests?to=Personal+name", { redirect: "manual" });
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/login?next=%2Frequests");
+    const get = await website(t);
+    const escaped = await get("/requests?to=%22%3E%3Cscript%3E");
+    expect(escaped).toContain('value="&quot;&gt;&lt;script&gt;"');
+    expect(escaped).not.toContain("<script");
+    expect(await get("/requests?to=" + "a".repeat(100))).toContain("No matching requests");
+    for (const q of ["status=owner", "status=open&status=done", "to=one&%74o=two", "before=1&after=1", "before=0",
+      "after=-1", "before=1&before=2", "after=9007199254740992", "after=2.5", "before=01", "to=" + "a".repeat(101)]) {
+      const html = await get("/requests?" + q, 400);
+      expect(html).toContain('role="alert"');
+      expect(html).not.toMatch(/a{101}|value="one"|value="two"/);
+      expect(cards(html)).toEqual([]);
+    }
+  });
+
+  it("keeps a way back when the previous or next page no longer matches", async () => {
+    const t = await setup();
+    const get = await website(t);
+    const first = t.brain("Older");
+    const last = t.brain("Newer");
+    const a = t.request(first.reference, "Oldest");
+    const b = t.request(first.reference, "Also older");
+    for (let i = 0; i < 20; i++) t.request(last.reference, "Latest " + i);
+    const link = /href="([^"]+)">Older requests/.exec(await get("/requests?to=Reader"))![1]!.replaceAll("&amp;", "&");
+    expect(cards(await get(link))).toEqual([b.id, a.id]);
+    t.store.closeBrain(t.actor, last.reference, false);
+    const page = await get(link);
+    expect(cards(page)).toEqual([b.id, a.id]);
+    expect(page).not.toMatch(/Newer requests|Older requests/);
+    t.store.updateRequest(t.actor, first.reference, { id: a.id, baseRevision: 1, status: "declined" });
+    t.store.updateRequest(t.actor, first.reference, { id: b.id, baseRevision: 1, status: "cancelled" });
+    const empty = await get(link);
+    expect(empty).toContain("No requests left on this page.");
+    expect(empty).toContain('href="/requests?to=Reader">Newest requests');
+    expect(cards(await get("/requests?status=declined"))).toEqual([a.id]);
+    expect(cards(await get("/requests?status=cancelled"))).toEqual([b.id]);
+  });
+});
+
 describe("request pages", () => {
   it("filters before the 500-row limit, including for a project-limited key", async () => {
     const t = await setup();

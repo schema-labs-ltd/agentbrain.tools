@@ -386,6 +386,61 @@ test("opens an earlier edit and a comparison from private task activity", async 
 
 test.describe("Request activity without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
+  test("filters agent requests across tasks and follows a reassignment", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const one = (await call("create_brain", { project: "Orchard survey", title: "Harvest records" })).body;
+    const two = (await call("create_brain", { project: "River survey", title: "Water quality" })).body;
+    const title = "Review field notes";
+    const first = await call("create_request", { reference: one.reference, to: "Field team", title, details: "Plot 12." });
+    const second = await call("create_request", { reference: two.reference, to: "Reader", title, details: "Water sample 34." });
+    const request_id = first.body.request.id;
+    await call("update_request", { reference: one.reference, request_id, base_revision: 1, status: "accepted" });
+    await page.goto(base + "/login");
+    await signIn(page);
+    await page.getByRole("link", { name: "Agent requests", exact: true }).press("Enter");
+    await expect(page).toHaveURL(base + "/requests");
+    const requests = page.locator(".request-list");
+    await expect(requests.getByRole("link")).toHaveCount(2);
+    await expect(requests).not.toContainText("Water sample 34");
+    await expect(requests).toContainText("in progress");
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("agent-requests.png") });
+    const recipient = page.getByRole("textbox", { name: "Recipient" });
+    await recipient.fill("field  TEAM");
+    const status = page.getByRole("combobox", { name: "Status" });
+    await status.selectOption({ label: "In progress" });
+    await page.getByRole("button", { name: "Apply filters" }).press("Enter");
+    await expect(requests.getByRole("link")).toHaveCount(1);
+    await expect(requests).toContainText("Orchard survey");
+    await expect(recipient).toHaveValue("field TEAM");
+    await expect(status).toHaveValue("accepted");
+    await checkPage(page);
+    await requests.getByRole("link").press("Enter");
+    const card = page.locator("#request-" + request_id);
+    await expect(card).toBeFocused();
+    await card.locator("summary").press("Enter");
+    await expect(card).toContainText("Plot 12.");
+    await call("update_request", { reference: one.reference, request_id, base_revision: 2, status: "done" });
+    await call("update_request", {
+      reference: two.reference, request_id: second.body.request.id, base_revision: 1, status: "accepted", to: "Field team",
+    });
+    await page.goBack();
+    await page.reload();
+    await expect(requests.getByRole("link")).toHaveCount(1);
+    await expect(requests).toContainText("River survey");
+    await recipient.fill("No such agent");
+    await recipient.press("Enter");
+    await expect(page.getByText("No matching requests.")).toBeVisible();
+    await page.getByRole("link", { name: "Reset filters" }).press("Enter");
+    await expect(page).toHaveURL(base + "/requests");
+    await expect(requests).toContainText("River survey");
+    await status.selectOption({ label: "All statuses" });
+    await page.getByRole("button", { name: "Apply filters" }).press("Enter");
+    await expect(requests.getByRole("link")).toHaveCount(2);
+    await expect(requests).toContainText("done");
+    await checkPage(page);
+  });
+
   test("opens the exact request from activity after reassignment", async ({ page, site }, info) => {
     const { base, call } = site;
     const { project, reference } = (await call("create_brain", { project: "Orchard survey", title: "Harvest records" })).body;

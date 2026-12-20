@@ -35,6 +35,15 @@ describe("access log", () => {
     expect(line).not.toContain("topsecret");
   });
 
+  it("keeps recipient filters out of access logs and sign-in links", async () => {
+    const { fetch } = testInstance({}, { accessLog: true });
+    const res = await fetch(BASE + "/requests?to=private-test-agent&status=accepted");
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/login?next=%2Frequests");
+    expect(last().path).toBe("/requests");
+    expect(JSON.stringify(entries)).not.toContain("private-test-agent");
+  });
+
   it("keeps release note searches out of request logs", async () => {
     const { fetch } = testInstance({}, { accessLog: true });
     const res = await fetch(BASE + "/whats-new?type=fixed&q=private-test-phrase");
