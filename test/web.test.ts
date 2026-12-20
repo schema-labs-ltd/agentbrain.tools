@@ -992,6 +992,65 @@ describe("website", () => {
     expect(await res.text()).toContain("1,000");
   });
 
+  it("offers the offline reader only on an explicit, authorised task download", async () => {
+    const t = testInstance();
+    const { actor, brain: { reference } } = await seed(t);
+    const other = { ...actor, userId: t.store.upsertUser("other@example.test", "unused") };
+    const privateTask = t.store.createBrain(other, { project: "Other" });
+    const path = pathOf(reference);
+    const cookie = await session(t);
+    const save = (body: string, at = path, auth = cookie, origin = BASE) => t.fetch(BASE + at + "/archive", {
+      method: "POST", headers: { cookie: auth, origin, "content-type": "application/x-www-form-urlencoded" }, body,
+    });
+    const html = await (await t.fetch(BASE + path, { headers: { cookie } })).text();
+    expect(html).toContain("Include offline reader");
+    expect(html).toContain('type="checkbox" name="reader" value="1"');
+    const before = t.store.getIndex(actor.userId, reference);
+    const out = await save("reader=1", path, "");
+    expect(out.headers.get("location")).toBe("/login?next=" + encodeURIComponent(path));
+    expect((await save("reader=1", path, cookie, "https://other.test")).status).toBe(403);
+    expect((await save("reader=1", pathOf(privateTask.reference))).status).toBe(403);
+    for (const invalid of ["reader=", "reader=0", "reader=1&reader=1"]) {
+      const rejected = await save(invalid);
+      expect(rejected.status).toBe(400);
+      expect(rejected.headers.has("content-disposition")).toBe(false);
+    }
+    const download = await save("reader=1");
+    expect(download.status).toBe(200);
+    expect(download.headers.get("content-type")).toBe("application/zip");
+    expect(download.headers.get("cache-control")).toContain("no-store");
+    expect(download.headers.get("content-disposition")).toContain("-" + before.cursor + "-reader.zip");
+    const entries = unzipSync(new Uint8Array(await download.arrayBuffer()));
+    expect(strFromU8(entries["index.html"]!)).toContain("Overview");
+    expect(t.store.getIndex(actor.userId, reference)).toEqual(before);
+    t.store.closeBrain(actor, reference, false);
+    expect((await save("reader=1")).status).toBe(410);
+    expect(strFromU8(entries["reader/document-001.html"]!)).toContain("Second <strong>version</strong>");
+  });
+
+  it("keeps the ordinary ZIP available if one item is too large for the offline reader", async () => {
+    const t = testInstance({ LIMIT_DOCUMENT_BYTES: "200000" });
+    const { actor, brain: { reference } } = await seed(t);
+    const markdown = "🌙".repeat(33000);
+    t.store.createDocument(actor, reference, { title: "Long log", markdown });
+    const cookie = await session(t);
+    const save = (body: string) => t.fetch(BASE + pathOf(reference) + "/archive", {
+      method: "POST", headers: { cookie, origin: BASE, "content-type": "application/x-www-form-urlencoded" }, body,
+    });
+    const large = await save("reader=1");
+    expect(large.status).toBe(413);
+    expect(large.headers.has("content-disposition")).toBe(false);
+    const message = await large.text();
+    expect(message).toContain("128 KiB");
+    expect(message).toContain("Return to the task");
+    expect(message).not.toContain("🌙");
+    const plain = await save("");
+    expect(plain.status).toBe(200);
+    const files = unzipSync(new Uint8Array(await plain.arrayBuffer()));
+    expect(strFromU8(files["documents/002-long-log.md"]!)).toBe(markdown);
+    expect(files["index.html"]).toBeUndefined();
+  });
+
   it("offers an active task as a private ZIP without closing or changing it", async () => {
     const t = testInstance();
     const { brain, userId } = await seed(t);

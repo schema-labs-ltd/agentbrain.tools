@@ -1,4 +1,6 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { strFromU8, unzipSync } from "fflate";
 import { expect, type Locator, type Page } from "@playwright/test";
 import { temporarySignIn, withCleanup } from "../scripts/test-client.js";
@@ -7,6 +9,9 @@ import { openDatabase } from "../src/node/sqlite.js";
 import { withBrowserServer } from "./browser-server.js";
 import { checkPage, signIn, test } from "./browser-fixture.js";
 import { OWNER } from "./helpers.js";
+
+// A 1200 × 240 one-bit PNG. Its natural width exceeds both page layouts.
+const TEST_PRINT = "iVBORw0KGgoAAAANSUhEUgAABLAAAADwAQAAAAA4TaAdAAAAtklEQVR42u3asQ0AMAgDsPz/NBVPIIrMlNEKa1J96duUgoWFhYWFhYWFhYWFhYWFhYWFhYWFhXWSpTIsLCwsLCwsLCwsLCwsLCwsLCwsLCysuaQoLCwsLCwsLCwsLCwsLCwsLCwsLCwsLHt5LCwsLCwsLCwsLCwsLCwsLCwsLCwsLHt5/8PCwsLCwsLCwsLCwsLCwsLCwsLCwsKyl8fCwsLCwsLCwsLCwsLCwsLCwsLCwsL6gvUAyJANyy6dsXQAAAAASUVORK5CYII=";
 
 const columns = Array.from({ length: 14 }, (_, i) => "Plot " + (i + 1));
 const notes = [
@@ -414,6 +419,79 @@ test("sign in, browse revisions, read wide Markdown and sign out", async ({ page
 
 test.describe("Images without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
+  test("extracts the offline reader and follows local sections, pictures and results by keyboard", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const { reference } = (await call("create_brain", {
+      project: "Coastal survey", title: "Winter tide log", description: "Compare the field notes and the final reading.",
+    })).body;
+    const task = base + "/brains/" + reference.slice("agentBrain:".length).replace(".", "/");
+    const { image } = (await call("upload_image", { reference, title: "Survey line", description: "Measured transect", data_base64: TEST_PRINT })).body;
+    const { request } = (await call("create_request", { reference, title: "Check distances", to: "Field team", details: "Compare high water." })).body;
+    const { document } = (await call("create_document", {
+      reference, title: "Measurements",
+      markdown: [
+        "# North bank", "A morning survey along the coast.", "## Readings", "First pass", "## Readings",
+        "![Transect](image:" + image.id + ")", "![Remote](https://outside.example.invalid/chart.png)",
+        "Point | Height\n---|---:\nNorth | 1.4 m\nSouth | 1.1 m",
+        "[Check the decision](request:" + request.id + "#result)",
+      ].join("\n\n"),
+    })).body;
+    const target = "[Second reading](document:" + document.id + "?revision=1#h-readings-1)";
+    await call("create_document", { reference, title: "Handover", markdown: target + "\n\n[Example](https://example.invalid/)" });
+    await call("update_request", { reference, request_id: request.id, base_revision: 1, status: "done", result: "Use **1.4 m**. " + target });
+    await page.goto(task);
+    await signIn(page);
+    const reader = page.getByRole("checkbox", { name: "Include offline reader" });
+    await expect(reader).not.toBeChecked();
+    await reader.press("Space");
+    await expect(reader).toBeChecked();
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("include-reader.png") });
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download ZIP" }).press("Enter");
+    const file = await download;
+    expect(file.suggestedFilename()).toMatch(/-reader\.zip$/);
+    const files = unzipSync(await readFile(await file.path()));
+    const root = info.outputPath("copy");
+    for (const [path, bytes] of Object.entries(files)) {
+      expect(path).toMatch(/^(?:(?:reader|images|documents|requests)\/)?[a-z0-9-]+\.[a-z]+$/);
+      const to = join(root, path);
+      await mkdir(dirname(to), { recursive: true });
+      await writeFile(to, bytes);
+    }
+    const webRequests: string[] = [];
+    const index = pathToFileURL(join(root, "index.html")).href;
+    await page.context().setOffline(true);
+    try {
+      page.on("request", req => { if (/^https?:/.test(req.url())) webRequests.push(req.resourceType()); });
+      await page.goto(index);
+      await expect(page.locator("main")).toHaveCSS("max-width", "840px");
+      await expect(page.getByRole("heading", { name: "Winter tide log" })).toBeVisible();
+      await checkPage(page);
+      await page.screenshot({ path: info.outputPath("offline-index.png"), fullPage: true });
+      await page.getByRole("link", { name: /Handover/ }).press("Enter");
+      await expect(page.getByRole("link", { name: "Example" })).toHaveCount(0);
+      await page.getByRole("link", { name: "Second reading" }).press("Enter");
+      await expect(page.locator("#h-readings-1")).toBeFocused();
+      const local = page.getByRole("img", { name: "Transect" });
+      await local.scrollIntoViewIfNeeded();
+      await expect(local).toHaveJSProperty("naturalWidth", 1200);
+      await expect(page.getByText("External image blocked", { exact: false })).toBeVisible();
+      await checkPage(page);
+      await page.screenshot({ path: info.outputPath("offline-document.png"), fullPage: true });
+      await page.getByRole("link", { name: "Check the decision" }).press("Enter");
+      await expect(page.locator("#result")).toBeFocused();
+      await expect(page.locator("article strong")).toHaveText("1.4 m");
+      await checkPage(page);
+      await page.getByRole("link", { name: "Back to task" }).press("Enter");
+      await expect(page).toHaveURL(index);
+      await expect(page.getByRole("img", { name: "Measured transect" })).toHaveJSProperty("naturalWidth", 1200);
+      expect(webRequests).toEqual([]);
+    } finally {
+      await page.context().setOffline(false);
+    }
+  });
+
   test("blocks external images on this browser and keeps task pictures visible by keyboard", async ({ page, site }, info) => {
     const { base, call } = site;
     const { reference } = (await call("create_brain", { project: "Survey", title: "Estuary" })).body;
@@ -467,8 +545,7 @@ test.describe("Images without JavaScript", () => {
     const task = base + "/brains/" + reference.slice("agentBrain:".length).replace(".", "/");
     const title = 'Sample [2 & "A" <west> 🌱 \\';
     const description = "Black and white print test";
-    // A 1200 × 240 one-bit PNG. Its natural width exceeds both page layouts.
-    const data_base64 = "iVBORw0KGgoAAAANSUhEUgAABLAAAADwAQAAAAA4TaAdAAAAtklEQVR42u3asQ0AMAgDsPz/NBVPIIrMlNEKa1J96duUgoWFhYWFhYWFhYWFhYWFhYWFhYWFhXWSpTIsLCwsLCwsLCwsLCwsLCwsLCwsLCysuaQoLCwsLCwsLCwsLCwsLCwsLCwsLCwsLHt5LCwsLCwsLCwsLCwsLCwsLCwsLCwsLHt5/8PCwsLCwsLCwsLCwsLCwsLCwsLCwsKyl8fCwsLCwsLCwsLCwsLCwsLCwsLCwsL6gvUAyJANyy6dsXQAAAAASUVORK5CYII=";
+    const data_base64 = TEST_PRINT;
     const { image } = (await call("upload_image", { reference, title, description, data_base64 })).body;
     const detail = task + "/images/" + image.id;
     const raw = detail + "/raw";

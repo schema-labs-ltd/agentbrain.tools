@@ -981,6 +981,8 @@ ${brain.description ? `<p class="lead">${esc(brain.description)}</p>` : ""}
       brain.usage.images ? `<span>${plural(brain.usage.images, "image")} (${size(brain.usage.imageBytes)})</span>` : ""
     }<span>Created ${when(brain.createdAt)}</span><span>Updated ${when(brain.updatedAt)}</span></div>
 <form class="archive" method="post" action="${esc(`${base}/archive`)}">
+<div><label class="choice"><input type="checkbox" name="reader" value="1" aria-describedby="reader-note">Include offline reader</label>
+<span id="reader-note">Extract the ZIP and open index.html. Keep your copy private.</span></div>
 <button type="submit" class="btn" aria-describedby="archive-note">Download ZIP</button>
 <span id="archive-note">Save documents, images and requests. The task stays open.</span>
 </form>

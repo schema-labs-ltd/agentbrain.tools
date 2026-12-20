@@ -69,6 +69,14 @@ export interface RenderOptions {
   requestBase?: string;
   /** Hide HTTPS embeds in this browser. Task images still use the private image base. */
   blockExternalImages?: boolean;
+  /** Relative paths generated for one extracted task archive. */
+  offline?: {
+    documents: ReadonlyMap<string, { revision: number; path: string }>;
+    requests: ReadonlyMap<string, string>;
+    images: ReadonlyMap<string, string>;
+    /** Request details and the result share one HTML file. */
+    part?: "details" | "result";
+  };
 }
 
 export function taskMarkdown(base: string, blockExternalImages = false): RenderOptions {
@@ -90,16 +98,10 @@ export function requestReference(id: string, title: string, result = false): str
   return result ? `[${label}, result](request:${id}#result)` : `[${label}](request:${id})`;
 }
 
-function requestHref(href: string, base?: string): string | null {
-  if (!base) return null;
-  const ref = /^request:([0-9a-hjkmnp-tv-z]{16})(#result)?$/i.exec(href);
-  return ref ? base + "/" + ref[1]!.toLowerCase() + (ref[2] ? "#result" : "") : null;
-}
-
-/** Build a link to the signed-in route without looking up the document or
- * allowing a path, another task, or arbitrary parameters in the reference. */
-function documentHref(href: string, base?: string): string | null {
-  if (!base) return null;
+/** Share the grammar between the signed-in website, incoming links and offline copies. */
+function itemTarget(href: string) {
+  const request = /^request:([0-9a-hjkmnp-tv-z]{16})(#result)?$/i.exec(href);
+  if (request) return { collection: "requests" as const, id: request[1]!.toLowerCase(), suffix: request[2] ? "#result" : "" };
   const ref = /^document:([0-9a-hjkmnp-tv-z]{16})(?:\?revision=([1-9]\d{0,15}))?(?:#(.+))?$/i.exec(href);
   if (!ref) return null;
   const [, id, revision, fragment] = ref;
@@ -113,7 +115,14 @@ function documentHref(href: string, base?: string): string | null {
     }
     if (!/^h-[\p{L}\p{N}-]+$/u.test(section)) return null;
   }
-  return base + "/" + id!.toLowerCase() + (revision ? "?revision=" + revision : "") + (section ? "#" + section : "");
+  return { collection: "documents" as const, id: id!.toLowerCase(), revision, suffix: section ? "#" + section : "" };
+}
+
+function itemHref(target: NonNullable<ReturnType<typeof itemTarget>>, opts: RenderOptions): string | null {
+  const base = target.collection === "documents" ? opts.documentBase : opts.requestBase;
+  if (!base) return null;
+  const query = target.collection === "documents" && target.revision ? "?revision=" + target.revision : "";
+  return base + "/" + target.id + query + target.suffix;
 }
 
 export type LinkCollection = "documents" | "images" | "requests";
@@ -122,7 +131,6 @@ export type LinkCollection = "documents" | "images" | "requests";
 export function countItemLinks(markdown: string, collection: LinkCollection, id: string): number {
   const marked = new Marked({ gfm: true, breaks: false });
   const tokens = marked.lexer(markdown);
-  const target = collection + "/" + id;
   let count = 0;
   marked.walkTokens(tokens, token => {
     if (token.type === "image") {
@@ -132,8 +140,8 @@ export function countItemLinks(markdown: string, collection: LinkCollection, id:
       if (collection === "images" && IMAGE_REF.exec(image.href.trim())?.[1]?.toLowerCase() === id) count++;
     } else if (token.type === "link" && collection !== "images") {
       const { href } = token as Tokens.Link;
-      const path = collection === "documents" ? documentHref(href, collection) : requestHref(href, collection);
-      if (path?.split(/[?#]/, 1)[0] === target) count++;
+      const target = itemTarget(href);
+      if (target?.collection === collection && target.id === id) count++;
     }
   });
   return count;
@@ -157,8 +165,9 @@ function parseMarkdown(markdown: string, opts: RenderOptions, document: boolean,
   // IDs are local to this rendering. A generated suffix can also be a literal heading.
   const nextSuffix = new Map<string, number>();
   const headings = new Map<Tokens.Heading, DocumentSection>();
+  const prefix = opts.offline?.part ? opts.offline.part + "-" : "";
   function headingId(inner: string) {
-    const base = "h-" + (slug(inner) || "section");
+    const base = prefix + "h-" + (slug(inner) || "section");
     let id = base;
     let n = nextSuffix.get(base) ?? 1;
     while (nextSuffix.has(id)) id = base + "-" + n++;
@@ -176,7 +185,8 @@ function parseMarkdown(markdown: string, opts: RenderOptions, document: boolean,
       return href;
     }
     if (nextSuffix.has(fragment)) return href;
-    const id = "h-" + fragment.toLowerCase().replace(/\s+/g, "-");
+    if (prefix && nextSuffix.has(prefix + fragment)) return "#" + prefix + fragment;
+    const id = prefix + "h-" + fragment.toLowerCase().replace(/\s+/g, "-");
     return nextSuffix.has(id) ? "#" + id : href;
   }
 
@@ -188,6 +198,7 @@ function parseMarkdown(markdown: string, opts: RenderOptions, document: boolean,
         return escapeHtml(text);
       },
       code({ text, lang }: Tokens.Code) {
+        if (opts.offline) return `<pre><code>${escapeHtml(text)}</code></pre>\n`;
         const { html, language } = highlight(text, lang);
         const label = language ? `<span class="code-lang">${escapeHtml(language)}</span>` : "";
         const cls = language ? ` class="hljs language-${escapeHtml(language)}"` : ` class="hljs"`;
@@ -207,7 +218,7 @@ function parseMarkdown(markdown: string, opts: RenderOptions, document: boolean,
       },
       table(token: Tokens.Table) {
         const cell = (c: Tokens.TableCell, tag: "th" | "td") => {
-          const align = c.align ? ` style="text-align:${c.align}"` : "";
+          const align = !c.align ? "" : opts.offline ? ` class="align-${c.align}"` : ` style="text-align:${c.align}"`;
           return `<${tag}${align}>${this.parser.parseInline(c.tokens)}</${tag}>`;
         };
         const head = `<tr>${token.header.map((c) => cell(c, "th")).join("")}</tr>`;
@@ -219,7 +230,22 @@ function parseMarkdown(markdown: string, opts: RenderOptions, document: boolean,
       },
       link({ href, title, tokens }: Tokens.Link) {
         const inner = this.parser.parseInline(tokens);
-        const safe = documentHref(href, opts.documentBase) ?? requestHref(href, opts.requestBase) ?? safeHref(href);
+        const target = itemTarget(href);
+        const offline = !collectingHeadings && opts.offline;
+        if (offline && target) {
+          const unavailable = (what: string) => `${inner} <span class="omitted">(${what} unavailable offline)</span>`;
+          if (target.collection === "documents") {
+            const file = offline.documents.get(target.id);
+            if (!file) return unavailable("Document");
+            if (target.revision && Number(target.revision) !== file.revision) return unavailable("Revision " + target.revision);
+            return `<a href="${escapeHtml(file.path + target.suffix)}">${inner}</a>`;
+          }
+          const file = offline.requests.get(target.id);
+          return file ? `<a href="${escapeHtml(file + target.suffix)}">${inner}</a>` : unavailable("Request");
+        }
+        // Only a local fragment may come directly from Markdown in a reading copy.
+        if (offline && !href.startsWith("#")) return inner;
+        const safe = target ? itemHref(target, opts) : safeHref(href);
         if (!safe) return inner;
         const external = /^(https?:|mailto:)/i.test(safe);
         const t = title ? ` title="${escapeHtml(title)}"` : "";
@@ -229,16 +255,23 @@ function parseMarkdown(markdown: string, opts: RenderOptions, document: boolean,
       image({ href, title, text }: Tokens.Image) {
         const ref = IMAGE_REF.exec(href.trim());
         if (ref) {
-          if (!opts.imageBase) return escapeHtml(text ? `[image: ${text}]` : "[image]");
-          const page = `${opts.imageBase}/${ref[1]!.toLowerCase()}`;
+          const id = ref[1]!.toLowerCase();
           const t = title ? ` title="${escapeHtml(title)}"` : "";
           // Marked unescapes most brackets but keeps backslashes, backticks and escapes inside code spans.
           const alt = text.replace(/\\([\\[\]`])/g, "$1");
+          if (opts.offline && !collectingHeadings) {
+            const path = opts.offline.images.get(id);
+            return path
+              ? `<img src="${escapeHtml(path)}" alt="${escapeHtml(alt)}"${t} loading="lazy">`
+              : `<span class="omitted">Image unavailable offline${alt ? " · " + escapeHtml(alt) : ""}</span>`;
+          }
+          if (!opts.imageBase) return escapeHtml(text ? `[image: ${text}]` : "[image]");
+          const page = `${opts.imageBase}/${id}`;
           return `<a class="brain-image" href="${escapeHtml(page)}"><img src="${escapeHtml(`${page}/raw`)}" alt="${escapeHtml(alt)}"${t} loading="lazy"></a>`;
         }
         const safe = safeHref(href, { images: true });
         if (!safe) return escapeHtml(text ? `[image: ${text}]` : "[image]");
-        if (opts.blockExternalImages && !collectingHeadings) {
+        if ((opts.blockExternalImages || opts.offline) && !collectingHeadings) {
           const label = text ? ` · <bdi>${escapeHtml(text)}</bdi>` : "";
           return `<span class="blocked-image">External image blocked${label}</span>`;
         }

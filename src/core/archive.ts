@@ -1,4 +1,5 @@
 import { zipSync } from "fflate";
+import { readingPages } from "./reader.js";
 import { extensionFor } from "./images.js";
 import { checkArchiveSize, type BrainStore } from "./store.js";
 
@@ -51,7 +52,7 @@ export function historyArchive(snapshot: ReturnType<BrainStore["historySnapshot"
 }
 
 /** Package the saved snapshot without fetching image URLs or rewriting the owner's Markdown. */
-export function taskArchive({ snapshot, files }: ReturnType<BrainStore["archiveSnapshot"]>): Uint8Array {
+export function taskArchive({ snapshot, files }: ReturnType<BrainStore["archiveSnapshot"]>, reader = false): Uint8Array {
   const { add, finish } = archive();
   const { reference, project, title, description, createdAt, exportedAt, finalCursor: cursor } = snapshot;
   const index = [
@@ -89,5 +90,6 @@ export function taskArchive({ snapshot, files }: ReturnType<BrainStore["archiveS
   const manifest = { format: "agentbrain-archive/1", reference, project, title, description, createdAt, exportedAt, cursor, documents, images, requests };
   add("index.txt", index.join("\n") + "\n");
   add("manifest.json", JSON.stringify(manifest, null, 2) + "\n");
+  if (reader) readingPages(snapshot, images, add);
   return finish();
 }
