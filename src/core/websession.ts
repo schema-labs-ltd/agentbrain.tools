@@ -91,7 +91,7 @@ export class WebSessionService {
 
   recordFailure(key: string): void {
     const now = this.now();
-    this.sql.run(`DELETE FROM web_login_failures WHERE window_start + ? <= ?`, WEB_LOGIN_WINDOW_MS, now);
+    this.sql.run(`DELETE FROM web_login_failures WHERE window_start <= ?`, now - WEB_LOGIN_WINDOW_MS);
     this.sql.run(
       `INSERT INTO web_login_failures (key, failures, window_start) VALUES (?, 1, ?)
        ON CONFLICT (key) DO UPDATE SET failures = failures + 1`,
