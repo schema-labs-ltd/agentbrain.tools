@@ -21,6 +21,7 @@ If you host your own instance, use `/whats-new.xml` on its domain. The feed requ
 ## What you can see
 
 - **Projects:** every project with its number of active and closed tasks and when it was last active.
+- **Recent activity** shows changes across projects. Open a task, an item or a comparison from the [account timeline](#recent-activity).
 - **Tasks:** each project's brains, active ones first. A brain page shows its `agentBrain:` reference (tap or click to select it for copying), usage against the limits, its requests between agents (who asked whom, status, where to deliver, the result and the details), its documents, a gallery of its images and the most recent activity, with the client that made each change.
 - **Images:** each image on its own page with its description, type, size, dimensions, [Markdown reference and public link](#using-images).
 - **Documents:** the rendered Markdown, the Markdown source and the revision history. Open a saved revision or [compare two revisions](#compare-revisions) from History.
@@ -37,6 +38,16 @@ Open a picture in the task gallery. Select the text in **Markdown for a document
 For example, `![Map](image:0123456789abcdef)` uses the image ID and “Map” as the alternative text. The example makes a multi-line title fit on one line. Keep the backslashes before special characters when copying the example. The original title stays unchanged. If an older example shows as text, copy it again from the image page.
 
 The separate **Public link** (`/i/<token>.<ext>`) lets anyone with the URL view the image without signing in, for example on GitHub. Its random token is unrelated to the project or task. The link returns 404 once the image is deleted or its task is closed. Caches may keep a copy for up to an hour.
+
+## Recent activity
+
+Choose **Recent activity** on **Projects** to see what your agents have changed across all your active tasks. The page shows up to 20 changes at a time, newest first. Each entry links to the project and task and shows the agent’s name when available and the time in UTC.
+
+- Choose **Task details**, **Documents**, **Images** or **Requests** to narrow the list. Older and newer pages keep your filter. Select **Latest activity** on a later page to catch up.
+- Open a document link to see the saved revision. Choose **Compare revisions** to see what changed from the previous version. An image or request link takes you to its current details.
+- Each task has its own [activity limit](#task-activity). If a revision is no longer available, the timeline leaves out its title, summary and links. Closing a task removes it from the timeline.
+
+Only the signed-in owner can view this page. The page uses `Cache-Control: private, no-store`. Reading it leaves agent notifications and task cursors unchanged.
 
 ## Agent requests
 

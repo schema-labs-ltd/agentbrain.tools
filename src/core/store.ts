@@ -1,3 +1,4 @@
+import { accountActivityRows, taskActivityRows, type AccountActivityQuery, type ActivityQuery, type ActivityRow } from "./activity.js";
 import { API_KEY_CLIENT_PREFIX, keyAccess } from "./apikeys.js";
 import { BrainError } from "./errors.js";
 import { formatReference, newDocumentId, newOpaqueId, parseReference, type ParsedReference } from "./ids.js";
@@ -1377,12 +1378,12 @@ export class BrainStore {
   /** The compact task view and full history use the same saved revision links. */
   recentActivity(userId: string, reference: string, limit = 20): ActivityItem[] {
     const brain = this.loadActiveBrain(userId, reference);
-    return this.activityRows(brain.id, {}, Math.min(Math.max(limit, 1), 100));
+    return taskActivityRows(this.sql, brain.id, {}, Math.min(Math.max(limit, 1), 100)).map(activityItem);
   }
 
   activityHistory(userId: string, reference: string, query: ActivityQuery): ActivityHistory {
     const brain = this.loadActiveBrain(userId, reference);
-    const items = this.activityRows(brain.id, query, 20);
+    const items = taskActivityRows(this.sql, brain.id, query, 20).map(activityItem);
     // Use the sequence boundaries, even if a filter leaves gaps or an agent changes the task between pages.
     const pattern = query.type ? query.type + ".*" : "*";
     const bounds = one<{ older: number; newer: number; pruned: number }>(this.sql,
@@ -1395,45 +1396,17 @@ export class BrainStore {
     return { items, older: !!bounds.older, newer: !!bounds.newer, pruned: !!bounds.pruned, limit: this.limits.eventsPerBrain };
   }
 
-  private activityRows(brainId: string, query: ActivityQuery, limit: number): ActivityItem[] {
-    // For "Newer" take the closest later changes, then put them back in newest-first order.
-    const { before, after, type } = query;
-    const rows = this.sql.all<{
-      seq: number; type: string; document_id: string | null; revision: number | null; actor: string; created_at: number;
-      title: string | null; summary: string | null; comparable: number; image_title: string | null;
-      request_title: string | null; request_status: string | null; request_to: string | null; request_revision: number | null;
-    }>(
-      `SELECT e.seq, e.type, e.document_id, e.revision, e.actor, e.created_at, r.title, r.summary,
-         EXISTS (SELECT 1 FROM revisions p WHERE p.brain_id = r.brain_id AND p.document_id = r.document_id
-           AND p.revision = r.revision - 1) AS comparable,
-         i.title AS image_title, rq.title AS request_title, rq.status AS request_status, rq.to_name AS request_to,
-         rq.revision AS request_revision
-       FROM events e
-       LEFT JOIN revisions r ON e.type GLOB 'document.*' AND r.brain_id = e.brain_id
-         AND r.document_id = e.document_id AND r.revision = e.revision
-       LEFT JOIN images i ON e.type GLOB 'image.*' AND i.brain_id = e.brain_id AND i.id = e.document_id AND i.deleted = 0
-       LEFT JOIN requests rq ON e.type GLOB 'request.*' AND rq.brain_id = e.brain_id AND rq.id = e.document_id
-       WHERE e.brain_id = ? AND e.type GLOB ? AND e.seq ${before ? "<" : ">"} ?
-       ORDER BY e.seq ${after ? "ASC" : "DESC"} LIMIT ?`,
-      brainId, type ? type + ".*" : "*", before ?? after ?? 0, limit,
-    );
-    if (after) rows.reverse();
-    return rows.map((r) => ({
-      seq: r.seq,
-      type: r.type,
-      ...subjectOf(r.type, r.document_id),
-      documentTitle: r.title,
-      summary: r.summary,
-      comparable: !!r.comparable,
-      requestTitle: r.request_title,
-      requestTo: r.request_to,
-      requestStatus: r.request_status,
-      requestRevision: r.request_revision,
-      imageTitle: r.image_title,
-      revision: r.revision,
-      clientName: parseActor(r.actor).clientName,
-      at: iso(r.created_at),
+  accountActivity(userId: string, query: AccountActivityQuery): AccountActivity {
+    const { rows, older, newer } = accountActivityRows(this.sql, userId, query);
+    const items = rows.map(r => ({
+      ...activityItem(r),
+      reference: formatReference(r.project_id, r.brain_id),
+      projectToken: r.project_id,
+      projectName: r.project_name,
+      brainTitle: r.brain_title,
+      cursor: `${r.created_at}.${r.brain_id}.${r.seq}`,
     }));
+    return { items, older, newer };
   }
 
   // ---------------------------------------------------------------- internals
@@ -1932,10 +1905,18 @@ export interface BrainListing extends BrainSummary {
   bytes: number;
 }
 
-export interface ActivityQuery {
-  type?: "brain" | "document" | "image" | "request";
-  before?: number;
-  after?: number;
+export type { ActivityQuery } from "./activity.js";
+
+export interface AccountActivity {
+  items: (ActivityItem & {
+    reference: string;
+    projectToken: string;
+    projectName: string;
+    brainTitle: string | null;
+    cursor: string;
+  })[];
+  older: boolean;
+  newer: boolean;
 }
 
 export interface ActivityHistory {
@@ -1964,6 +1945,25 @@ export interface ActivityItem {
   revision: number | null;
   clientName: string | null;
   at: string;
+}
+
+function activityItem(r: ActivityRow): ActivityItem {
+  return {
+    seq: r.seq,
+    type: r.type,
+    ...subjectOf(r.type, r.document_id),
+    documentTitle: r.title,
+    summary: r.summary,
+    comparable: !!r.comparable,
+    requestTitle: r.request_title,
+    requestTo: r.request_to,
+    requestStatus: r.request_status,
+    requestRevision: r.request_revision,
+    imageTitle: r.image_title,
+    revision: r.revision,
+    clientName: parseActor(r.actor).clientName,
+    at: iso(r.created_at),
+  };
 }
 
 export interface ChangeEvent {

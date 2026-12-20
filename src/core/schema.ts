@@ -273,6 +273,13 @@ const MIGRATIONS: string[][] = [
     // Keys created before this release have no automatic expiry.
     `ALTER TABLE api_keys ADD COLUMN expires_at INTEGER`,
   ],
+  [
+    // The authenticated account has been recorded in actor since the first release.
+    // One ordered range per activity type, with no copied history or global cursor.
+    `CREATE INDEX events_activity ON events (
+       json_extract(actor, '$.user'), substr(type, 1, instr(type, '.') - 1), created_at, brain_id, seq
+     ) WHERE json_valid(actor)`,
+  ],
 ];
 
 export function migrate(sql: Sql): void {

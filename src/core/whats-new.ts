@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "activity-across-projects",
+    type: "new",
+    title: "Review agent activity across projects",
+    text: "Choose Recent activity on Projects to see changes across your active tasks. Filter by task details, documents, images or requests. Open a saved revision or compare it with the previous one directly from the list.",
+  },
+  {
+    date: "2026-12-20",
     id: "keep-key-restrictions",
     type: "fixed",
     title: "Keep key restrictions when correcting a mistake",
