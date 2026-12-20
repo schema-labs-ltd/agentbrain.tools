@@ -568,6 +568,56 @@ test.describe("API keys without JavaScript", () => {
   });
 });
 
+test.describe("Browser sessions without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+  test("ends the other browser session after keyboard confirmation", async ({ page, browser, site }, info) => {
+    const { base, call } = site;
+    const other = await browser.newContext({ ignoreHTTPSErrors: true, javaScriptEnabled: false });
+    try {
+      const second = await other.newPage();
+      for (const view of [second, page]) {
+        await view.goto(base + "/login");
+        await signIn(view);
+        await expect(view.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
+      }
+      await page.getByRole("link", { name: "Browser sessions" }).press("Enter");
+      await expect(page).toHaveURL(base + "/sessions");
+      await expect(page.getByRole("heading", { name: "1 other active session" })).toBeVisible();
+      await expect(page.locator("time")).toHaveCount(2);
+      const review = page.locator("summary");
+      const confirm = page.getByRole("button", { name: "End other sessions" });
+      await expect(confirm).toBeHidden();
+      await review.press("Enter");
+      await expect(confirm).toBeVisible();
+      await review.press("Enter");
+      await expect(confirm).toBeHidden();
+      await second.goto(base + "/connections");
+      await expect(second.getByRole("heading", { name: "Connected agents" })).toBeVisible();
+      await review.press("Enter");
+      await page.keyboard.press("Tab");
+      await expect(confirm).toBeFocused();
+      await checkPage(page);
+      await page.screenshot({ path: info.outputPath("sessions.png"), fullPage: true });
+      await page.keyboard.press("Enter");
+      await expect(page.getByRole("status")).toContainText("This browser is still signed in");
+      await expect(page.getByRole("heading", { name: "No other active sessions" })).toBeVisible();
+      await expect(review).toHaveCount(0);
+      await checkPage(page);
+      await second.reload();
+      await expect(second).toHaveURL(/\/login\?next=%2Fconnections/);
+      await page.getByRole("link", { name: "connected agents", exact: true }).press("Enter");
+      await expect(page.getByRole("heading", { name: "Connected agents" })).toBeVisible();
+      expect((await call("list_projects")).isError).toBe(false);
+      await signIn(second);
+      await expect(second.getByRole("heading", { name: "Connected agents" })).toBeVisible();
+      await page.goto(base + "/sessions");
+      await expect(review).toBeVisible();
+    } finally {
+      await other.close();
+    }
+  });
+});
+
 test("reviews and disconnects an agent sign-in from the keyboard", async ({ page }, info) => {
   await withBrowserServer(OWNER, async (target) => withCleanup(async (defer) => {
     const first = await temporarySignIn(target, "Lab notebook", OWNER, defer);

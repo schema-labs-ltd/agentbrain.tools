@@ -23,6 +23,7 @@ import {
   apiKeysPage,
   type ApiKeysView,
   brainPage,
+  browserSessionsPage,
   closedBrainPage,
   comparisonPage,
   type ComparisonView,
@@ -173,7 +174,7 @@ export function registerWebsite(
     if (!user) {
       const url = new URL(c.req.url);
       // Keep private search terms, recipients and activity positions out of the sign-in URL.
-      const privateQuery = ["/search", "/requests", "/activity"].includes(url.pathname) || /^\/projects\/[^/]+\/(?:activity|requests)$/.test(url.pathname);
+      const privateQuery = ["/search", "/requests", "/activity", "/sessions"].includes(url.pathname) || /^\/projects\/[^/]+\/(?:activity|requests)$/.test(url.pathname);
       let next = privateQuery ? url.pathname : url.pathname + url.search;
       // Resume at the page the user was reading. A download always takes a fresh button press.
       if (c.req.method === "POST" && url.pathname.endsWith("/archive")) next = url.pathname.slice(0, -"/archive".length);
@@ -524,6 +525,30 @@ export function registerWebsite(
     signedIn((c, user) => {
       const { image, data } = store.imageForWebsite(user.userId, referenceOf(c), c.req.param("image")!.toLowerCase());
       return new Response(data as Uint8Array<ArrayBuffer>, { headers: imageHeaders(image.mimeType, `${image.title}.${extensionFor(image.mimeType)}`) });
+    }),
+  );
+
+  // ---------------------------------------------------------------- website sessions
+
+  app.get(
+    "/sessions",
+    signedIn(async (c, user) => {
+      const summary = await sessions.describe(user.userId, getCookie(c, cookieName));
+      if (!summary) return redirect("/login?next=%2Fsessions");
+      return new Response(browserSessionsPage(user, summary, !!clerkUi, c.req.query("ended") === "1"), {
+        headers: { ...SITE_HEADERS, "cache-control": "private, no-store" },
+      });
+    }),
+  );
+
+  app.post(
+    "/sessions",
+    signedIn(async (c, user) => {
+      if (!sameOrigin(c, true)) return html(messagePage("Request blocked", "Sign out other browsers from Browser sessions.", user), 403);
+      const { confirm } = await c.req.parseBody({ all: true });
+      if (confirm !== "others") return html(messagePage("Confirmation required", "Review your sessions before signing out other browsers.", user), 400);
+      const ended = await sessions.endOthers(user.userId, getCookie(c, cookieName));
+      return redirect(ended ? "/sessions?ended=1" : "/login?next=%2Fsessions");
     }),
   );
 

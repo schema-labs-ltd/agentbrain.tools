@@ -311,6 +311,12 @@ const MIGRATIONS: string[][] = [
     `CREATE INDEX brains_active_owner ON brains (user_id, updated_at DESC) WHERE status = 'active'`,
     `CREATE INDEX brains_active_project ON brains (project_id, updated_at DESC) WHERE status = 'active'`,
   ],
+  [
+    // Sign-in removes expired sessions across accounts. Session review and
+    // sign-out use just the active records for the signed-in account.
+    `CREATE INDEX web_sessions_expiry ON web_sessions (expires_at)`,
+    `CREATE INDEX web_sessions_active ON web_sessions (user_id, expires_at)`,
+  ],
 ];
 
 export function migrate(sql: Sql): void {

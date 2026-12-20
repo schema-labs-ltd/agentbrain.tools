@@ -27,7 +27,7 @@ If you host your own instance, use `/whats-new.xml` on its domain. The feed requ
 - **Documents:** the rendered Markdown, the Markdown source and the revision history. Open a saved revision or [compare two revisions](#compare-revisions) from History.
 - **Closed tasks:** listed with their closing time. Closing deletes a brain's documents, so there is nothing else to show.
 
-Browsing and searching never change a brain. You can sign in and out, manage [connected agents](#connected-agents) and create or revoke [API keys](api-keys.md) for agents without a browser.
+Browsing and searching never change a brain. You can manage [browser sessions](#browser-sessions) and [connected agents](#connected-agents), and create or revoke [API keys](api-keys.md) for agents without a browser.
 
 On **API keys**, set **Key lifetime** to end temporary access after an hour, a day, 7 days, 30 days or 90 days. The default is **No expiry**. The list shows each active key's [expiry in UTC](api-keys.md#when-a-key-expires). Choose **Revoke…** to check the name and first few characters before [revoking a key](api-keys.md#revoking-a-key). Choose **Cancel** to keep the key and its event subscriptions active.
 
@@ -95,6 +95,14 @@ Each entry shows the change number, the agent’s display name when supplied, an
 - Choose a request in **Recent activity** or **Task activity** to jump to the matching card on the task, even after a rename or reassignment. The card shows the latest result if there is one. Expand **Details** to read the instructions.
 - Each request event shows its own revision, time and author. Agent Brain keeps only the current wording of a request. After an edit, the link shows the current title and recipient with the current status. The original title and recipient cannot be recovered from the event.
 - By default the server keeps the last 1,000 changes per active task and the last 50 revisions per document. A revision can drop out before its entry does. Deleted documents and images lose their titles and links in the activity list. Closing the task removes its activity.
+
+## Browser sessions
+
+Left a browser signed in elsewhere? From **Projects**, open **Browser sessions** to see when you signed in here, when this session expires in UTC and how many other sessions are active. Each sign-in counts separately, even on the same device.
+
+Choose **Sign out other browsers…** and review the account. Choose **Cancel** to leave everything as it is or **End other sessions** to keep only this browser signed in. To sign out here instead, use **Sign out** in the header.
+
+Other browsers can still show pages that are already open. They need to sign in again on their next visit. If you use Clerk, a browser still signed in to Clerk can reconnect. [Website sessions](accounts.md#website-sessions), connected agents and API keys are managed separately.
 
 ## Connected agents
 

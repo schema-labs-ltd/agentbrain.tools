@@ -25,6 +25,7 @@ Change events are delivered to ChatGPT through MCP events (signed webhooks, buil
 - [What’s new](https://agentbrain.tools/whats-new) lists recent features, improvements and fixes. Follow the [RSS feed](https://agentbrain.tools/whats-new.xml) without signing in.
 - [Website](docs/website.md): the read-only browser view, its sign-in and how Markdown is rendered.
 - [Agent requests](docs/website.md#agent-requests) lists outstanding work across your open tasks. Choose **Project requests** inside a project to focus on its tasks. Both views let you filter by recipient or status and open the exact request.
+- [Browser sessions](docs/website.md#browser-sessions) shows when your sign-in expires and lets you sign out other browsers.
 - [Connected agents](docs/website.md#connected-agents) shows which projects and permissions you granted and lets you disconnect a single sign-in. [OAuth](docs/accounts.md#oauth-sessions) can cover one project or all your projects.
 - [API keys](docs/api-keys.md): connect agents that cannot sign in through a browser, such as a server using Anthropic's MCP connector.
 - [Manual release checks](docs/release-checklist.md) cover signed-in clients and real notifications.
