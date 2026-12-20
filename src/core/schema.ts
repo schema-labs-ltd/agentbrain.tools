@@ -299,6 +299,12 @@ const MIGRATIONS: string[][] = [
     )`,
     `CREATE INDEX oauth_choice_expiry ON oauth_project_choices (expires_at)`,
   ],
+  [
+    // Exchange and refresh purge expired tokens, usually none. Grant checks and
+    // Connected agents need a different path through one owner's live grants.
+    `CREATE INDEX oauth_tokens_expiry ON oauth_tokens (expires_at)`,
+    `CREATE INDEX oauth_tokens_active ON oauth_tokens (user_id, client_id) WHERE revoked = 0`,
+  ],
 ];
 
 export function migrate(sql: Sql): void {
