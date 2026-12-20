@@ -205,6 +205,8 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
 
   /** Wrap a mutation so a repeated idempotency key replays the original result. */
   const once = async <T>(op: string, args: { idempotency_key?: string; reference?: string }, fn: () => T): Promise<T> => {
+    // A fingerprint is only used for keyed retries. Inline images can be several MiB.
+    if (!args.idempotency_key) return fn();
     const hash = await sha256Hex(JSON.stringify([op, args]));
     return store.idempotent(auth.userId, args.idempotency_key, hash, args.reference, fn);
   };

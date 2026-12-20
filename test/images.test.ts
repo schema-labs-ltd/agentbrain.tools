@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BrainError } from "../src/core/errors.js";
 import { base64ToBytes, bytesToBase64, detectImage } from "../src/core/images.js";
 import { renderMarkdown } from "../src/core/markdown.js";
@@ -70,6 +70,16 @@ describe("image formats", () => {
     expect(base64ToBytes(`data:image/png;base64,${b64}`)).toEqual(data);
     expect(base64ToBytes(b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""))).toEqual(data);
     expect(base64ToBytes("not base64!")).toBeNull();
+  });
+
+  it.each([0, 1, 2, 3, 1_200_001])("encodes exactly the %i bytes in a view without its neighbours", (length) => {
+    const bytes = new Uint8Array(length + 32).fill(0xff);
+    const view = bytes.subarray(17, 17 + length);
+    for (let i = 0; i < view.length; i++) view[i] = i % 256;
+    const encoded = bytesToBase64(view);
+    const expected = Buffer.from(view);
+    expect(encoded === expected.toString("base64")).toBe(true);
+    expect(expected.equals(base64ToBytes(encoded)!)).toBe(true);
   });
 });
 
@@ -175,6 +185,30 @@ describe("images over MCP and HTTP", () => {
     const ref = (await call("create_brain", { project: "Images" })).body.reference as string;
     return { t, client, call, ref };
   }
+
+  it("skips idempotency for an ordinary upload and keeps keyed replay and conflict checks", async () => {
+    const { t, client, call, ref } = await agent();
+    const idempotent = vi.spyOn(t.store, "idempotent");
+    const input = { reference: ref, title: "Diagram", data_base64: bytesToBase64(PNG_1X1) };
+    try {
+      const ordinary = await call("upload_image", input);
+      expect(ordinary.isError).toBe(false);
+      expect(idempotent).not.toHaveBeenCalled();
+      const keyed = { ...input, idempotency_key: "diagram-upload" };
+      const created = await call("upload_image", keyed);
+      expect(created.isError).toBe(false);
+      expect(created.body.image.id).not.toBe(ordinary.body.image.id);
+      const retry = await call("upload_image", keyed);
+      expect(retry.body).toMatchObject({ replayed: true, image: created.body.image });
+      const changed = await call("upload_image", { ...keyed, data_base64: bytesToBase64(png(1000)) });
+      expect(changed.body.error.code).toBe("idempotency_mismatch");
+      expect(idempotent).toHaveBeenCalledTimes(3);
+      expect((await call("read_index", { reference: ref })).body.images).toHaveLength(2);
+    } finally {
+      idempotent.mockRestore();
+      await client.close();
+    }
+  });
 
   it("uploads inline base64 and returns the picture from read_image", async () => {
     const { client, call, ref } = await agent();
