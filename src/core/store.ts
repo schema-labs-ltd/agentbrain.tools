@@ -1,6 +1,7 @@
 import { accountActivityRows, activityCursor, activityPosition, recentActivityRows, taskActivityRows, type AccountActivityQuery, type ActivityQuery, type ActivityRow } from "./activity.js";
 import { API_KEY_CLIENT_PREFIX, keyAccess } from "./apikeys.js";
 import { backlinks } from "./backlinks.js";
+import { checkTaskLinks } from "./linkcheck.js";
 import { BrainError } from "./errors.js";
 import { formatReference, newDocumentId, newOpaqueId, parseReference, type ParsedReference } from "./ids.js";
 import { detectImage, extensionFor, IMAGE_TYPES } from "./images.js";
@@ -1888,6 +1889,20 @@ export class BrainStore {
       requests: this.requestsForWebsite(row),
       activity: taskActivityRows(this.sql, row.id, {}, 20).map(activityItem),
     };
+  }
+
+  taskLinks(userId: string, reference: string, page: number, expectedCursor?: string) {
+    const row = this.loadActiveBrain(userId, reference);
+    const cursor = String(row.last_seq);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000 || (page > 1 && expectedCursor === undefined)) {
+      throw new BrainError("invalid_request", "Follow the page links from the first check.");
+    }
+    if (expectedCursor !== undefined && expectedCursor !== cursor) {
+      throw new BrainError("conflict", "The task has changed. Check the links again.", { latestCursor: cursor });
+    }
+    const base = `/brains/${row.project_id}/${row.id}`;
+    const check = checkTaskLinks(this.sql, row.id, userId, base, page);
+    return { brain: this.summary(row), cursor, check };
   }
 
   itemLinks(userId: string, reference: string, collection: LinkCollection, id: string, page: number, expectedCursor?: string) {

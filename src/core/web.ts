@@ -24,6 +24,7 @@ import {
   apiKeysPage,
   type ApiKeysView,
   backlinksPage,
+  linkCheckPage,
   brainPage,
   browserSessionsPage,
   closedBrainPage,
@@ -206,7 +207,8 @@ export function registerWebsite(
       const url = new URL(c.req.url);
       // Keep private search terms, recipients and activity positions out of the sign-in URL.
       const privateQuery = ["/search", "/requests", "/activity", "/sessions", "/webhooks"].includes(url.pathname) ||
-        /^\/projects\/[^/]+\/(?:activity|requests)$/.test(url.pathname);
+        /^\/projects\/[^/]+\/(?:activity|requests)$/.test(url.pathname) ||
+        /^\/brains\/[^/]+\/[^/]+\/links$/.test(url.pathname);
       let next = privateQuery ? url.pathname : url.pathname + url.search;
       // Resume at the page the user was reading. A download always takes a fresh button press.
       if (c.req.method === "POST" && url.pathname.endsWith("/archive")) next = url.pathname.slice(0, -"/archive".length);
@@ -439,6 +441,31 @@ export function registerWebsite(
       return new Response(requestPage(user, brain, request), {
         headers: { ...readingHeaders(user), "cache-control": "private, no-store" },
       });
+    }),
+  );
+
+  app.get(
+    "/brains/:project/:brain/links",
+    signedIn((c, user) => {
+      const { pathname, searchParams } = new URL(c.req.url);
+      const page = searchParams.has("page") ? positiveInteger(searchParams.getAll("page")) : 1;
+      const cursors = searchParams.getAll("cursor");
+      const cursor = cursors[0];
+      const headers = { ...SITE_HEADERS, "cache-control": "private, no-store" };
+      const back = { href: pathname, label: "Start again" };
+      const invalid = () => new Response(messagePage("Invalid link check", "Follow the page links from the first check.", user, back), { status: 400, headers });
+      if (!page || cursors.length > 1 ||
+          (cursor !== undefined && (!/^(0|[1-9]\d{0,15})$/.test(cursor) || !Number.isSafeInteger(Number(cursor))))) return invalid();
+      try {
+        const result = store.taskLinks(user.userId, referenceOf(c), page, cursor);
+        return new Response(linkCheckPage(user, result.brain, result.check, result.cursor), { headers });
+      } catch (e) {
+        if (e instanceof BrainError && e.code === "conflict") {
+          return new Response(messagePage("Task changed", e.message, user, back), { status: 409, headers });
+        }
+        if (e instanceof BrainError && e.code === "invalid_request") return invalid();
+        throw e;
+      }
     }),
   );
 

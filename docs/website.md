@@ -106,6 +106,20 @@ Open a request and choose **Link to this request**. Select the **Request** text 
 
 The links use `[Review](request:<id>)` and `[Outcome](request:<id>#result)`. They open the current request, even from an older document revision. The label stays as written. If an agent removes a result, the result link tells you there is no result recorded. For a record of an earlier decision, save the relevant text in a document and [link to that revision](#link-to-another-document).
 
+## Check task links
+
+Before a handover, open the task and choose **Check task links** beside **Search this task**. Follow **Next page** until you reach the end, even if a page looks clear. The check runs when you open it and leaves the task untouched. Only the signed-in owner can see the report.
+
+Open a title to see the source. For a document, the link opens the draft that was checked. For a request, it opens the current details or result. Repeated destinations in one source share a count. If the task changes between pages, choose **Start again**.
+
+- **Document unavailable**, **Image unavailable** or **Request unavailable** means the target could not be found on this task. Confirm the ID with your agent.
+- **Revision unavailable** means the specified draft is missing. **Heading unavailable** means the draft exists but the section link no longer matches. Open the intended draft and check the **#** beside the heading.
+- **No result yet** means the request exists without a recorded answer. The work may still be open or someone may have reopened it.
+
+The check recognises `document:` and `request:` Markdown links and `image:` pictures in current documents, request details and results. It skips code examples, ordinary text, unsupported addresses, links like `#notes` within a page and earlier source drafts. It never contacts outside websites. A working link can still point to the wrong content.
+
+Each page considers up to ten possible sources and the first 20 distinct destinations in each. It checks headings in up to ten destination drafts. The limit for each source or draft is 128 KiB. Follow any manual review notices for the remaining links and headings.
+
 ## Find links to an item
 
 Open a document, image or request and choose **Where this document is linked**, **Where this image is linked** or **Where this request is linked**. Use this before replacing a diagram or retiring a document. Only the signed-in owner can see the list.
