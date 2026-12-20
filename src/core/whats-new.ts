@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "refresh-saved-requests",
+    type: "improved",
+    title: "Catch up on long handovers with less reading",
+    text: "Ask your agent to refresh requests it has already read. It can now reuse complete copies, pick up changed requests and see the latest task title without downloading every detail again.",
+  },
+  {
+    date: "2026-12-20",
     id: "external-image-preference",
     type: "new",
     title: "Read notes without loading outside pictures",

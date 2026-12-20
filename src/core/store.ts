@@ -664,13 +664,7 @@ export class BrainStore {
     const brain = this.loadActiveBrain(userId, reference);
     const selection = new Set(ids);
     const hints = known ?? [];
-    const seen = new Set<string>();
-    for (const { id, revision } of hints) {
-      if (!selection.has(id) || seen.has(id) || !Number.isSafeInteger(revision) || revision < 1) {
-        throw new BrainError("invalid_request", "Give one positive known revision per selected document that you already have.");
-      }
-      seen.add(id);
-    }
+    checkKnownRevisions(selection, hints, "document");
     if (!selection.size) return known ? { documents: [], missing: [], unchanged: [] } : { documents: [], missing: [] };
     const selected = [...selection];
     // A live document's body is never NULL. Use that marker only for exact matches,
@@ -1302,25 +1296,47 @@ export class BrainStore {
     });
   }
 
-  /** Read requests in full, including their details. */
-  readRequests(userId: string, reference: string, ids: string[]): { requests: RequestDetail[]; missing: string[] } {
+  /** A task rename changes brainTitle independently of any request revision. */
+  readRequests(
+    userId: string, reference: string, ids: string[], known?: { id: string; revision: number }[],
+  ): { requests: RequestDetail[]; missing: string[]; unchanged?: string[]; brainTitle?: string | null } {
     const brain = this.loadActiveBrain(userId, reference);
-    if (!ids.length) return { requests: [], missing: [] };
+    const selection = new Set(ids.map(id => id.trim()));
+    const hints = (known ?? []).map(({ id, revision }) => ({ id: id.trim(), revision }));
+    checkKnownRevisions(selection, hints, "request");
     const requests: RequestDetail[] = [];
     const missing: string[] = [];
-    const selected = [...new Set(ids.map((id) => id.trim()))];
-    const rows = this.sql.all<RequestRow>(
-      `SELECT * FROM requests WHERE brain_id = ? AND id IN (${selected.map(() => "?").join(",")})`,
-      brain.id, ...selected,
-    );
-    const byId = new Map(rows.map((row) => [row.id, row]));
-    // Request reads preserve repetitions and report missing IDs exactly as supplied.
+    const unchanged: string[] = [];
+    const result = known ? { requests, missing, unchanged, brainTitle: brain.title } : { requests, missing };
+    if (!selection.size) return result;
+
+    // Preserve the complete set of live IDs but only join the payload for
+    // changed or unknown revisions. A missing ID has no row on either side.
+    const selected = [...selection];
+    // Keep ownership as a filter so the feed index cannot displace the task lookup.
+    const scope = `p.brain_id = ? AND +p.user_id = ? AND p.id IN (${selected.map(() => "?").join(",")})`;
+    const rows = hints.length
+      ? this.sql.all<{ selected_id: string } & (RequestRow | { id: null })>(
+        `SELECT p.id AS selected_id, r.* FROM requests p
+         LEFT JOIN requests r ON r.brain_id = p.brain_id AND r.id = p.id
+           AND (p.id, p.revision) NOT IN (VALUES ${hints.map(() => "(?, ?)").join(",")})
+         WHERE ${scope}`,
+        ...hints.flatMap(hint => [hint.id, hint.revision]), brain.id, userId, ...selected,
+      )
+      : this.sql.all<RequestRow>(`SELECT p.* FROM requests p WHERE ${scope}`, brain.id, userId, ...selected);
+    const byId = new Map<string, RequestRow | null>();
+    for (const row of rows) {
+      if (row.id === null) byId.set(row.selected_id, null);
+      else byId.set(row.id, row);
+    }
+    // Preserve repetitions. Report missing IDs exactly as supplied.
     for (const id of ids) {
       const row = byId.get(id.trim());
-      if (row) requests.push(this.requestDetail(brain, row));
+      if (row === null) unchanged.push(id.trim());
+      else if (row) requests.push(this.requestDetail(brain, row));
       else missing.push(id);
     }
-    return { requests, missing };
+    return result;
   }
 
   /** Share scope, assignment and status rules between the owner site and the agent tool. */
@@ -2681,6 +2697,16 @@ function toImageSummary(r: ImageRow, url: string): ImageSummary {
 
 function docSummary(d: DocSummaryRow): DocumentSummary {
   return { id: d.id, title: d.title, description: d.description, revision: d.revision, bytes: d.bytes, updatedAt: iso(d.updated_at) };
+}
+
+function checkKnownRevisions(selection: Set<string>, hints: { id: string; revision: number }[], item: "document" | "request"): void {
+  const seen = new Set<string>();
+  for (const { id, revision } of hints) {
+    if (!selection.has(id) || seen.has(id) || !Number.isSafeInteger(revision) || revision < 1) {
+      throw new BrainError("invalid_request", `Give one positive known revision per selected ${item} that you already have.`);
+    }
+    seen.add(id);
+  }
 }
 
 /** Compare inside the write transaction, after checking ownership and task status. */

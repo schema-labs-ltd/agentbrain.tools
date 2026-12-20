@@ -17,7 +17,7 @@ If you remember a phrase but have lost the reference, ask your agent to [find th
 
 On a busy task, agents can [start with a short index](docs/best-practices.md#getting-a-short-index) to see what changed without bringing every request result and public image link into the conversation.
 
-An agent with complete copies of selected documents can [refresh those copies](docs/best-practices.md#refreshing-copies-you-already-have) in one call. `read_documents` can skip sending unchanged Markdown.
+An agent with complete copies of selected documents can [refresh those copies](docs/best-practices.md#refreshing-copies-you-already-have) in one call. `read_documents` can skip sending unchanged Markdown. `read_requests` can also skip unchanged handovers when you have full copies.
 
 An agent can [read one section](docs/best-practices.md#reading-one-section) of a long report and link to the exact heading in the saved draft.
 

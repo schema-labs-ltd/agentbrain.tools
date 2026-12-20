@@ -159,6 +159,10 @@ describe("project choice during OAuth sign-in", () => {
     const legacy = (ref: string) => "agentBrain:" + ref.split(".")[1];
     expect((await call("read_index", { reference: legacy(reference) })).body.reference).toBe(reference);
     const refreshArgs = (document_id: string) => ({ document_ids: [document_id], known_revisions: [{ document_id, revision: 1 }] });
+    const requestRefresh = (request_id: string) => ({ request_ids: [request_id], known_revisions: [{ request_id, revision: 1 }] });
+    const requestId = allowed.requests[0]!.id;
+    expect((await call("read_requests", { reference: legacy(reference), ...requestRefresh(requestId) })).body)
+      .toEqual({ requests: [], unchanged: [requestId], missing: [], brainTitle: allowed.title });
     const current = allowed.documents[0]!.id;
     expect((await call("read_index", { reference: legacy(reference), compact: true })).body)
       .toMatchObject({ reference, cursor: allowed.cursor, documents: [{ id: current }] });
@@ -177,6 +181,7 @@ describe("project choice during OAuth sign-in", () => {
       })) }],
       ["read_index", { ...outside, compact: true }], ["read_index", outside], ["read_index", { reference: legacy(other.reference) }],
       ["read_documents", { ...outside, ...refreshArgs(hidden.documents[0]!.id) }],
+      ["read_requests", { ...outside, ...requestRefresh(hidden.requests[0]!.id) }],
       ["search_brains", { query: "Measured", project: other.project.token }],
       ["search_brains", { query: "Measured", type: "images", ...outside }],
       ["read_image", { ...outside, image_id: second.id, as: "url" }],
