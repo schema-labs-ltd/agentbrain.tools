@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "project-request-reads",
+    type: "improved",
+    title: "Catch up faster across selected projects",
+    text: "An agent with access to a few projects can skip more unrelated work when listing requests or checking for new ones. Keep using the same key and saved page positions.",
+  },
+  {
+    date: "2026-12-20",
     id: "oldest-requests-first",
     type: "new",
     title: "Find the requests that have waited longest",
