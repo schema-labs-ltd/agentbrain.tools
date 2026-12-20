@@ -100,6 +100,71 @@ describe("delivery scheduling", () => {
     }
   });
 
+  it("skips history on caught-up tasks and still delivers new changes and final closure", async () => {
+    const t = setup();
+    const a = await agent(t);
+    const quiet = (await a.call("create_brain", { project: "Marsh", title: "Quiet" })).body.reference;
+    const active = (await a.call("create_brain", { project: "Marsh", title: "Active" })).body.reference;
+    await a.rpc("events/subscribe", subscribeParams(quiet));
+    await a.rpc("events/subscribe", subscribeParams(active));
+    const reads = vi.spyOn(t.sql, "all");
+    const history = () => reads.mock.calls.filter(([q]) => /\bFROM events\b/i.test(q));
+    try {
+      expect(await t.events.deliver()).toBeNull();
+      expect(history()).toEqual([]);
+      expect(t.hooks()).toEqual([]);
+
+      await a.call("create_document", { reference: active, title: "Survey", markdown: "Notes" });
+      reads.mockClear();
+      await t.events.deliver();
+      expect(t.hooks().map(h => h.json.data.type)).toEqual(["document.created"]);
+      expect(history().some(args => args.includes(quiet.split(".")[1]))).toBe(false);
+      reads.mockClear();
+      await t.events.deliver();
+      expect(history()).toEqual([]);
+
+      await a.call("close_brain", { reference: quiet, export: false });
+      await t.events.deliver();
+      await t.events.deliver();
+      expect(t.hooks().map(h => h.json.data.type)).toEqual(["document.created", "brain.closed"]);
+      expect(t.events.subscriptionCount()).toBe(1);
+    } finally {
+      reads.mockRestore();
+      await a.client.close();
+    }
+  });
+
+  it("reads only request titles, recipients and status for change webhooks and polls", async () => {
+    const t = setup();
+    const a = await agent(t);
+    const { reference } = (await a.call("create_brain", { project: "Coast" })).body;
+    const { cursor } = await a.rpc("events/subscribe", subscribeParams(reference));
+    const { request } = (await a.call("create_request", {
+      reference, title: "Review", to: "Reader", details: "Notes".repeat(3200), deliver_to: "Notebook",
+    })).body;
+    await a.call("update_request", { reference, request_id: request.id, base_revision: 1, status: "done", result: "Done".repeat(1000) });
+    const reads = vi.spyOn(t.sql, "all");
+    try {
+      await t.events.deliver();
+      const poll = await a.rpc("events/poll", { name: "brain.changed", arguments: { reference }, cursor });
+      expect(poll.events.map((e: { data: unknown }) => e.data)).toEqual(t.hooks().map(h => h.json.data));
+      expect(t.hooks().map(h => h.json.data.type)).toEqual(["request.created", "request.updated"]);
+      for (const hook of t.hooks()) {
+        expect(hook.json.data).toMatchObject({ requestId: request.id, requestTitle: "Review", requestTo: "Reader", requestStatus: "done" });
+        expect(hook.body).not.toMatch(/NotesNotes|DoneDone|Notebook/);
+      }
+      const columns = reads.mock.calls.flatMap(([q], i) => {
+        if (!/\bFROM requests\b/i.test(q)) return [];
+        return reads.mock.results[i]!.value.map((row: object) => Object.keys(row).sort());
+      });
+      expect(columns.length).toBeGreaterThan(0);
+      for (const names of columns) expect(names).toEqual(["status", "title", "to_name"]);
+    } finally {
+      reads.mockRestore();
+      await a.client.close();
+    }
+  });
+
   it("hands a failed replay to the runtime timer without relying on another client request", async () => {
     let fail = true;
     const { t, drain, passes } = runtime(hit => {

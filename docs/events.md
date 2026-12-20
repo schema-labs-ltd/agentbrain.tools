@@ -37,6 +37,8 @@ How delivery works:
 
 The Node server checks for pending deliveries in the background after successful write and close calls, uploads through a link and webhook subscriptions. Reading a task, listing tools or polling for changes skips that work. A timer retries failed deliveries even when no clients are connected. The server also checks at startup and once a minute.
 
+For `brain.changed`, each pass checks access and task status. When a subscription has already received the latest change to an active task, the server skips its history. A closed task still sends its final notice. For request changes, the server reads only the title, recipient and status to describe the request in a webhook or poll.
+
 If you run a receiver, verify the raw request body and headers before echoing a challenge or processing an event. Parsing and reformatting JSON can change the signed bytes. Use `eventId` to recognise retries. The [receiver tests](../test/events.test.ts) use the independent `standardwebhooks` package and show how to verify a delivery during a secret change.
 
 ### Reviewing webhook subscriptions

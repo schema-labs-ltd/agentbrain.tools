@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "quiet-task-webhooks",
+    type: "improved",
+    title: "Less background work for quiet tasks",
+    text: "Servers can skip checking a task’s history once its webhook has received every change. Existing subscriptions keep working and still send a final notice when the task closes.",
+  },
+  {
+    date: "2026-12-20",
     id: "compact-request-lists",
     type: "new",
     title: "Check many requests in a smaller response",

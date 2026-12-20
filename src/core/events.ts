@@ -526,6 +526,8 @@ export class EventService {
         this.drop(sub.id);
         continue;
       }
+      // A closed task still needs its final notice even at the last acknowledged sequence.
+      if (brain.status === "active" && sub.delivered_seq >= brain.last_seq) continue;
       const reference = formatReference(brain.project_id, brain.id);
       if (brain.status !== "active") {
         if (brain.status !== "closed") continue; // closing right now; try again on the next run
