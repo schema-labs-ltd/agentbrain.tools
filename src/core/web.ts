@@ -1,6 +1,7 @@
 import type { Context, Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { CLERK_SIGN_IN_ERRORS, type AccountService } from "./accounts.js";
+import { ACTIVITY_TYPES, activityPosition, type ActivityQuery } from "./activity.js";
 import type { ApiKeyService, KeyAccess } from "./apikeys.js";
 import { taskArchive } from "./archive.js";
 import { clerkCsp, clerkPage } from "./clerkui.js";
@@ -16,6 +17,7 @@ import { COMPARISON_BYTES, compareLines } from "./revisions.js";
 import { NEWS_FEED, releaseFeed } from "./rss.js";
 import { SEARCH_MAX_LENGTH } from "./search.js";
 import {
+  accountActivityPage,
   activityPage,
   agentRequestsPage,
   apiKeysPage,
@@ -37,12 +39,21 @@ import {
   type SiteUser,
   whatsNewPage,
 } from "./site.js";
-import { REQUEST_LIMITS, REQUEST_STATUSES, type ActivityQuery, type AgentRequestQuery, type BrainStore } from "./store.js";
+import { REQUEST_LIMITS, REQUEST_STATUSES, type AgentRequestQuery, type BrainStore } from "./store.js";
 import { WEB_SESSION_TTL_MS, type WebSessionService } from "./websession.js";
 
 function positiveInteger(values: string[]): number | undefined {
   const n = Number(values[0]);
   return values.length === 1 && Number.isSafeInteger(n) && n > 0 && String(n) === values[0] ? n : undefined;
+}
+
+function activityQuery<T>(params: URLSearchParams, cursor: (values: string[]) => T | undefined): ActivityQuery<T> | undefined {
+  const type = ACTIVITY_TYPES.find(value => value === params.get("type"));
+  const before = cursor(params.getAll("before"));
+  const after = cursor(params.getAll("after"));
+  if (params.getAll("type").length > 1 || (params.has("type") && !type) ||
+      (params.has("before") && !before) || (params.has("after") && !after) || (before && after)) return undefined;
+  return { type, before, after };
 }
 
 /**
@@ -130,8 +141,8 @@ export function registerWebsite(
     const user = await currentUser(c);
     if (!user) {
       const url = new URL(c.req.url);
-      // Search terms and recipients are private. Keep them out of the sign-in URL.
-      let next = url.pathname === "/search" || url.pathname === "/requests" ? url.pathname : url.pathname + url.search;
+      // Keep private search terms, recipients and activity positions out of the sign-in URL.
+      let next = ["/search", "/requests", "/activity"].includes(url.pathname) ? url.pathname : url.pathname + url.search;
       // After signing back in, resume at the task. A download always takes a fresh button press.
       if (c.req.method === "POST" && url.pathname.endsWith("/archive")) next = url.pathname.slice(0, -"/archive".length);
       return redirect(`/login?next=${encodeURIComponent(next)}`);
@@ -285,6 +296,21 @@ export function registerWebsite(
   );
 
   app.get(
+    "/activity",
+    signedIn((c, user) => {
+      const query = activityQuery(new URL(c.req.url).searchParams, activityPosition);
+      const headers = { ...SITE_HEADERS, "cache-control": "private, no-store" };
+      if (!query) {
+        return new Response(messagePage("Invalid activity link", "Choose Recent activity on Projects to start again.", user), {
+          status: 400, headers,
+        });
+      }
+      const history = store.accountActivity(user.userId, query);
+      return new Response(accountActivityPage(user, history, query), { headers });
+    }),
+  );
+
+  app.get(
     "/projects/:token",
     signedIn((c, user) => {
       const { project, brains } = store.projectWithBrains(user.userId, c.req.param("token")!);
@@ -311,19 +337,13 @@ export function registerWebsite(
       const reference = referenceOf(c);
       const brain = store.describeBrain(user.userId, reference);
       if (brain.status !== "active") return html(closedBrainPage(user, brain));
-      const params = new URL(c.req.url).searchParams;
-      const type = params.get("type") ?? undefined;
-      const before = positiveInteger(params.getAll("before"));
-      const after = positiveInteger(params.getAll("after"));
+      const query = activityQuery(new URL(c.req.url).searchParams, positiveInteger);
       const headers = { ...SITE_HEADERS, "cache-control": "private, no-store" };
-      if (params.getAll("type").length > 1 ||
-          (type !== undefined && type !== "brain" && type !== "document" && type !== "image" && type !== "request") ||
-          (params.has("before") && !before) || (params.has("after") && !after) || (before && after)) {
+      if (!query) {
         return new Response(messagePage("Invalid activity link", "Open the task and choose View all activity to start again.", user), {
           status: 400, headers,
         });
       }
-      const query: ActivityQuery = { type, before, after };
       const history = store.activityHistory(user.userId, reference, query);
       return new Response(activityPage(user, brain, history, query), { headers });
     }),

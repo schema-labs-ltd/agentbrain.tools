@@ -1,4 +1,5 @@
 import { FAVICON_LINK } from "./assets.js";
+import type { AccountActivityQuery } from "./activity.js";
 import { clerkScripts, type ClerkPage } from "./clerkui.js";
 import { SEARCH_MAX_LENGTH, type SearchHit, type SearchResults } from "./search.js";
 import { escapeHtml as esc, imageReference, renderMarkdown, safeHref } from "./markdown.js";
@@ -8,7 +9,7 @@ import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
 import { NEWS_FEED } from "./rss.js";
 import { SCOPES, type ConnectionList } from "./oauth.js";
 import { ACTIVE_REQUEST_STATUSES, REQUEST_LIMITS, REQUEST_STATUSES, type AgentRequestList, type AgentRequestQuery, type RequestStatus } from "./store.js";
-import type { ActivityHistory, ActivityItem, ActivityQuery, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo } from "./store.js";
+import type { AccountActivity, ActivityHistory, ActivityItem, ActivityQuery, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo } from "./store.js";
 
 /** HTML for the read-only website. No JavaScript: everything is server-rendered. */
 
@@ -400,7 +401,7 @@ export function projectsPage(user: SiteUser, projects: ProjectOverview[]): strin
         .join("")}</ul>`
     : `<p class="empty">No projects yet. Ask an agent to create a brain and it will appear here.</p>`;
   return page("Projects", `<h1>Projects</h1><p class="lead">Signed in as ${esc(user.email)}. Only agents can change your tasks.</p>
-<nav class="account-links" aria-label="Account"><a href="/requests">Agent requests</a><a href="/connections">Connected agents</a></nav>
+<nav class="account-links" aria-label="Account"><a href="/activity">Recent activity</a><a href="/requests">Agent requests</a><a href="/connections">Connected agents</a></nav>
 ${searchForm("")}${items}`, user);
 }
 
@@ -639,6 +640,8 @@ const ACTIVITY_STYLE = FILTER_STYLE + `
 .timeline p { margin:4px 0 0; color:var(--muted); font-size:15px; }
 .timeline a { font-weight:600; text-underline-offset:3px; }
 .timeline .compare { display:inline-block; margin-top:6px; font-size:14px; }
+.timeline .trail { margin-bottom:6px; font-size:14px; color:var(--muted); }
+.timeline .trail a { color:inherit; }
 @media (max-width:480px) {
   .filters { display:grid; grid-template-columns:1fr 1fr; }
   .filters a:first-child { grid-column:1 / -1; }
@@ -647,21 +650,27 @@ const ACTIVITY_STYLE = FILTER_STYLE + `
 }
 `;
 
-export function activityPage(user: SiteUser, brain: BrainSummary, history: ActivityHistory, query: ActivityQuery): string {
-  const base = brainPath(brain.reference);
-  const path = base + "/activity";
-  const { items, older, newer, pruned, limit } = history;
+type TimelineItem = ActivityItem | AccountActivity["items"][number];
+
+function timeline(history: ActivityHistory | AccountActivity, query: ActivityQuery | AccountActivityQuery, task = ""): string {
+  const path = task + "/activity";
+  const { items, older, newer } = history;
+  const position = (e: TimelineItem) => "cursor" in e ? e.cursor : e.seq;
   const filters = { "": "All", brain: "Task details", document: "Documents", image: "Images", request: "Requests" };
   const tabs = Object.entries(filters).map(([key, label]) => {
     const href = key ? path + "?type=" + key : path;
     return `<a href="${esc(href)}"${key === (query.type ?? "") ? ' aria-current="page"' : ""}>${label}</a>`;
   }).join("");
-  const rows = items.map((e) => {
+  const rows = items.map((e: TimelineItem) => {
+    const base = "reference" in e ? brainPath(e.reference) : task;
+    const trail = "reference" in e
+      ? `<div class="trail"><a href="/projects/${esc(e.projectToken)}"><bdi>${esc(e.projectName)}</bdi></a> /
+<a href="${esc(base)}"><bdi>${esc(brainTitle({ title: e.brainTitle }))}</bdi></a></div>` : "";
     const compare = e.comparable && e.documentId && e.revision && e.documentTitle
       ? `<a class="compare" href="${esc(`${base}/documents/${e.documentId}/compare?from=${e.revision - 1}&to=${e.revision}`)}"
 aria-label="Compare revisions ${e.revision - 1} and ${e.revision} of ${esc(e.documentTitle)}">Compare revisions</a>` : "";
-    return `<li id="change-${e.seq}">
-<div class="meta"><bdi>${esc(e.clientName ?? "Unnamed client")}</bdi>${when(e.at)}<span>#${e.seq}</span></div>
+    return `<li id="change-${esc(String(position(e)))}">${trail}
+<div class="meta"><bdi>${esc(e.clientName ?? "Unnamed client")}</bdi>${when(e.at)}${task ? `<span>#${e.seq}</span>` : ""}</div>
 <div>${activityTitle(base, e)}</div>${e.summary ? `<p dir="auto">${esc(e.summary)}</p>` : ""}${compare}</li>`;
   }).join("");
   const link = (label: string, cursor?: string) => {
@@ -670,17 +679,35 @@ aria-label="Compare revisions ${e.revision - 1} and ${e.revision} of ${esc(e.doc
   };
   const pages = [
     (query.before || query.after) && link("Latest activity"),
-    newer && link("Newer changes", "after=" + items[0]!.seq),
-    older && link("Older changes", "before=" + items.at(-1)!.seq),
+    newer && link("Newer changes", "after=" + position(items[0]!)),
+    older && link("Older changes", "before=" + position(items.at(-1)!)),
   ].filter(Boolean).join("");
+  return `<nav class="filters" aria-label="Activity type">${tabs}</nav>
+${rows ? `<ol class="timeline" reversed>${rows}</ol>` : '<p class="empty">No matching changes on this page.</p>'}
+${pages ? `<nav class="pages" aria-label="Activity pages">${pages}</nav>` : ""}`;
+}
+
+export function accountActivityPage(user: SiteUser, history: AccountActivity, query: AccountActivityQuery): string {
+  return page(
+    "Recent activity",
+    `${crumbs([{ href: "/", label: "Projects" }, { label: "Recent activity" }])}
+<h1>Recent activity</h1>
+<p class="lead">Changes to your active tasks across all projects, newest first. Each task keeps a limited history.</p>
+${timeline(history, query)}`,
+    user,
+    { styles: ACTIVITY_STYLE },
+  );
+}
+
+export function activityPage(user: SiteUser, brain: BrainSummary, history: ActivityHistory, query: ActivityQuery): string {
+  const base = brainPath(brain.reference);
+  const { pruned, limit } = history;
   return page(
     `Task activity · ${brainTitle(brain)}`,
     `${crumbs([{ href: "/", label: "Projects" }, { href: `/projects/${brain.project.token}`, label: brain.project.name }, { href: base, label: brainTitle(brain) }, { label: "Activity" }])}
 <h1>Task activity</h1>
 <p class="lead">This task keeps up to ${limit.toLocaleString("en-GB")} ${limit === 1 ? "change" : "changes"}, newest first.${pruned ? " Older activity has been removed." : ""}</p>
-<nav class="filters" aria-label="Activity type">${tabs}</nav>
-${rows ? `<ol class="timeline" reversed>${rows}</ol>` : '<p class="empty">No matching changes on this page.</p>'}
-${pages ? `<nav class="pages" aria-label="Activity pages">${pages}</nav>` : ""}`,
+${timeline(history, query, base)}`,
     user,
     { styles: ACTIVITY_STYLE },
   );

@@ -467,6 +467,50 @@ test.describe("release notes without JavaScript", () => {
   });
 });
 
+test.describe("Recent activity without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+  test("checks changes across projects and follows a saved comparison after restart", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const a = (await call("create_brain", { project: "Orchard survey", title: "Review the harvest" })).body;
+    const b = (await call("create_brain", { project: "Workshop", title: "Order supplies" })).body;
+    const created = await call("create_document", { reference: a.reference, title: "Field notes", markdown: "First visit" });
+    const id = created.body.document.id;
+    await call("replace_document", {
+      reference: a.reference, document_id: id, base_revision: 1, markdown: "Last visit", change_summary: "Confirm the date",
+    });
+    await call("create_request", { reference: b.reference, title: "Check the inventory", to: "Jo" });
+    await page.goto(base + "/login");
+    await signIn(page);
+    await page.getByRole("link", { name: "Recent activity" }).press("Enter");
+    await expect(page).toHaveURL(base + "/activity");
+    const rows = page.locator(".timeline li");
+    await expect(rows).toHaveCount(5);
+    await expect(rows.first().getByRole("link", { name: "Workshop" })).toHaveAttribute("href", "/projects/" + b.project.token);
+    await expect(rows.first()).toContainText("Check the inventory");
+    await expect(rows.nth(1)).toContainText("Review the harvest");
+    await expect(rows.nth(1)).toContainText("Confirm the date");
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("recent-activity.png"), fullPage: true });
+    const filters = page.getByRole("navigation", { name: "Activity type" });
+    await filters.getByRole("link", { name: "Documents" }).press("Enter");
+    await expect(rows).toHaveCount(2);
+    await site.restart();
+    await page.reload();
+    await expect(filters.locator("[aria-current]")).toHaveText("Documents");
+    await expect(rows).toHaveCount(2);
+    await checkPage(page);
+    await page.getByRole("link", { name: "Compare revisions 1 and 2 of Field notes" }).press("Enter");
+    await expect(page).toHaveURL(base + "/brains/" + a.project.token + "/" + a.reference.split(".")[1] +
+      "/documents/" + id + "/compare?from=1&to=2");
+    await expect(page.locator(".diff .added")).toContainText("Last visit");
+    await page.goBack();
+    await filters.getByRole("link", { name: "Requests" }).press("Enter");
+    await expect(rows).toHaveCount(1);
+    await rows.getByRole("link", { name: "Order supplies" }).press("Enter");
+    await expect(page.locator("code.ref")).toHaveText(b.reference);
+  });
+});
+
 test("opens an earlier edit and a comparison from private task activity", async ({ page, site }, info) => {
   const { base, call } = site;
   const { reference, project } = (await call("create_brain", { project: "Orchard survey", title: "Review the harvest" })).body;
