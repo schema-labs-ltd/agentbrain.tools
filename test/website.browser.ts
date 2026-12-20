@@ -296,7 +296,7 @@ test("reviews and disconnects an agent sign-in from the keyboard", async ({ page
     await expect(page).toHaveURL(target.base + "/connections");
     await checkPage(page);
     const row = page.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Lab notebook" }) });
-    await expect(row).toContainText("Close brains, deleting their content");
+    await expect(row).toContainText("Close tasks and permanently delete their content");
     await expect(row.getByRole("button", { name: "Disconnect this sign-in" })).toBeHidden();
     await row.locator("summary").press("Enter");
     await expect(row).toContainText("fresh consent");

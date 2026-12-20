@@ -14,6 +14,10 @@ Without Clerk settings, an instance has a single owner who signs in with `OWNER_
 
 ## OAuth sessions
 
+When an agent asks for several permissions, the sign-in page offers **All requested permissions** by default. Choose **Read only** for a reviewer, or **Read and write without closing tasks** for an editor. An editor can still change or delete individual documents and images. The choices always come from the permissions the agent requested. For example, a request for read access gives you a simple choice between allowing it and denying it.
+
+The choice applies across projects to this sign-in. The token response reports the granted permissions in `scope`. A refresh can reduce those permissions further. To add permissions, sign in again. For access limited to specific projects, use an [API key](api-keys.md) with a client that supports it.
+
 You can review permissions and end a single sign-in from [Connected agents](website.md#connected-agents) on the website. Disconnecting ends that grant and its renewals, even if a client refreshed since you opened the page. A newer, independent sign-in stays connected.
 
 Each consent form accepts one decision. If you press **Allow** twice, only one response can return a code to the agent. If you deny access while sign-in is being checked, the pending check cannot grant access afterwards. The **Request expired** page also appears if the form was already answered. Check whether your agent connected before starting a new sign-in.

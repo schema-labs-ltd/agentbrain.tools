@@ -4,12 +4,28 @@ import { decodeJwt, verifyJwsSignature, type Jwk } from "./jwt.js";
 import { one, type Sql } from "./sql.js";
 
 export const SCOPES = {
-  "brain:read": "Read projects, brain indexes, documents and changes",
-  "brain:write": "Create projects and brains, and change documents",
-  "brain:close": "Close brains, deleting their content",
+  "brain:read": "Read projects, tasks, documents, images, requests and history",
+  "brain:write": "Create projects and tasks, manage requests, and edit or delete documents and images",
+  "brain:close": "Close tasks and permanently delete their content, with an optional export",
 } as const;
 export type Scope = keyof typeof SCOPES;
 export const ALL_SCOPES = Object.keys(SCOPES) as Scope[];
+
+/** Consent can remove permissions, never add a scope the client didn't ask for. */
+export function consentChoices(scopes: Scope[]) {
+  const choices = [{ value: "requested", label: "All requested permissions", scopes }];
+  if (scopes.includes("brain:write") && scopes.includes("brain:close")) {
+    choices.push({
+      value: "edit",
+      label: scopes.includes("brain:read") ? "Read and write without closing tasks" : "Write without closing tasks",
+      scopes: scopes.filter(s => s !== "brain:close"),
+    });
+  }
+  if (scopes.includes("brain:read") && scopes.length > 1) {
+    choices.push({ value: "read", label: "Read only", scopes: ["brain:read"] });
+  }
+  return choices;
+}
 
 const ACCESS_TOKEN_TTL_MS = 60 * 60 * 1000;
 const REFRESH_TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -145,7 +161,7 @@ export function validRedirectUri(uri: string): boolean {
 export function parseScopes(scope: string | null | undefined): Scope[] {
   if (!scope || !scope.trim()) return [...ALL_SCOPES];
   const requested = scope.trim().split(/\s+/);
-  const unknown = requested.filter((s) => !(s in SCOPES));
+  const unknown = requested.filter((s) => !Object.hasOwn(SCOPES, s));
   if (unknown.length) throw new OAuthError("invalid_scope", `Unknown scope: ${unknown.join(", ")}`);
   return [...new Set(requested)] as Scope[];
 }

@@ -75,6 +75,8 @@ Each entry shows the change number, the agent’s display name when supplied, an
 
 ## Connected agents
 
+When you connect an agent, check the permissions it requests. If it asks to read, write and close tasks, you can grant **Read only** or **Read and write without closing tasks** instead. An editor can still delete individual documents and images. Select **Allow** to confirm your choice or **Deny** to cancel. If a feature needs more access, start a new sign-in from the agent.
+
 Open **Connected agents** from **Projects** or **API keys** to review the agents you authorised in a browser. Each entry is one active sign-in. A client can appear more than once, for example when you sign in on two devices.
 
 Check the permissions and expiry before disconnecting. Agents supply their own names. The short sign-in identifier distinguishes entries with the same name. Some agents also have a public client metadata domain. An agent can renew a sign-in and extend its expiry. The list includes all permissions still available to the sign-in, including any that remain valid for a short time after a renewal with fewer permissions.
@@ -158,8 +160,10 @@ Long names wrap in lists and breadcrumbs. On small screens, wide tables and long
 
 With OpenSSL installed, run `npm ci`, `npx playwright install --with-deps chromium --only-shell` and `npm run test:browser`. To use an existing Chromium installation, set `CHROMIUM_PATH` to its executable and omit the download.
 
-The command builds the server. Each test starts `dist/node/main.js` on loopback with temporary SQLite storage and a synthetic owner account. Chromium connects through a local HTTPS proxy with a temporary certificate. The MCP client uses the private HTTP listener with the same public OAuth resource. The checks run without a public service or deployment credentials.
+The command builds the server. Owner tests start `dist/node/main.js` on loopback with temporary SQLite storage and a synthetic owner account. Chromium connects through a local HTTPS proxy with a temporary certificate. The MCP client uses the private HTTP listener with the same public OAuth resource. The checks run without a public service or deployment credentials.
 
-The test proxy checks every HTML response in each scenario, including error pages and direct browser requests. It checks the owner site's Content Security Policy, frame and content type protections, referrer policy and caching rules. It also checks for script tags as the response passes through. A failure reports the response number, HTTP status and failed check without copying the URL, headers or page into the error. The separate Clerk sign-in widget is outside this owner fixture.
+The test proxy checks every HTML response in each owner scenario, including error pages and direct browser requests. It checks the owner site's Content Security Policy, frame and content type protections, referrer policy and caching rules. It also checks for script tags as the response passes through. A failure reports the response number, HTTP status and failed check without copying the URL, headers or page into the error.
+
+The OAuth password form uses its own policy so it can redirect to the agent without sending a referrer. The keyboard test selects read-only access, retries after a password error, redeems the code and checks the grant in Connected agents. A separate browser fixture runs the Clerk consent page and the site's sign-in helper with a simulated local SDK and session. It checks a failed token request and a retry without contacting Clerk.
 
 The checks cover sign-in, search, navigation, What’s new, task activity, agent requests across projects, gallery and document images, connected agents, API key revocation, a keyboard-initiated ZIP download, document history, revision comparisons, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. The key test creates two identically named keys without displaying either one-time secret in the browser. It cancels and confirms from the keyboard, then checks access with each key. One test restarts Node on the same database, reloads a signed-in page and checks a new edit from the original MCP client. The process and database are removed after each test. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.

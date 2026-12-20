@@ -43,7 +43,7 @@ export async function registerClient({ base, fetch }: Target, name: string, redi
 export async function authorize(
   { base, fetch }: Target,
   clientId: string,
-  opts: { email: string; password: string; scope?: string; decision?: string; redirect?: string; clerkToken?: string; resource?: string },
+  opts: { email: string; password: string; scope?: string; decision?: string; grant?: string; redirect?: string; clerkToken?: string; resource?: string },
 ) {
   const verifier = newSecret();
   const challenge = await sha256Base64Url(verifier);
@@ -66,11 +66,12 @@ export async function authorize(
   const res = await fetch(`${base}/authorize`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(
-      opts.clerkToken !== undefined
-        ? { request_id: requestId, clerk_token: opts.clerkToken, decision: opts.decision ?? "allow" }
-        : { request_id: requestId, email: opts.email, password: opts.password, decision: opts.decision ?? "allow" },
-    ).toString(),
+    body: new URLSearchParams({
+      request_id: requestId,
+      decision: opts.decision ?? (opts.grant === undefined ? "allow" : "allow-selected"),
+      ...(opts.grant === undefined ? {} : { grant: opts.grant }),
+      ...(opts.clerkToken !== undefined ? { clerk_token: opts.clerkToken } : { email: opts.email, password: opts.password }),
+    }).toString(),
     redirect: "manual",
   });
   return { res, verifier, redirect, requestId };

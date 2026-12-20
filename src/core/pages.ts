@@ -1,6 +1,6 @@
 import { FAVICON_LINK } from "./assets.js";
 import { clerkCsp, clerkScripts, type ClerkPage } from "./clerkui.js";
-import { SCOPES, type Scope } from "./oauth.js";
+import { consentChoices, SCOPES, type Scope } from "./oauth.js";
 
 function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -11,7 +11,7 @@ const STYLE = `
 @media (prefers-color-scheme: dark) { :root { --bg:#161615; --fg:#ececea; --muted:#a3a39e; --card:#20201f; --line:#34342f; --accent:#7cc0aa; --err:#ef8a80; } }
 * { box-sizing: border-box; }
 body { margin:0; min-height:100vh; display:grid; place-items:center; padding:16px; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { width:100%; max-width:420px; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:28px; }
+main { width:100%; min-width:0; max-width:420px; overflow-wrap:anywhere; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:28px; }
 h1 { font-size:20px; margin:0 0 4px; }
 p { margin:0 0 16px; color:var(--muted); }
 ul { margin:0 0 20px; padding-left:20px; }
@@ -23,6 +23,13 @@ button { flex:1; padding:10px 12px; border-radius:8px; border:1px solid var(--li
 button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
 @media (prefers-color-scheme: dark) { button.primary { color:#10201b; } }
 .error { color:var(--err); margin-bottom:12px; }
+fieldset { min-inline-size:0; padding:4px 0 10px; margin:0; border:0; }
+legend { padding:0; font-weight:650; }
+.grant { display:flex; align-items:center; gap:10px; min-height:44px; padding:6px 10px; margin:6px 0 0; cursor:pointer; font-size:15px; font-weight:500; border:1px solid var(--line); border-radius:8px; }
+.grant:has(:checked) { border-color:var(--accent); }
+.grant input { flex:none; width:18px; height:18px; margin:0; accent-color:var(--accent); }
+.grant:focus-within { outline:2px solid var(--accent); outline-offset:2px; }
+.hint { margin:8px 0 0; font-size:14px; }
 .client { font-weight:600; color:var(--fg); }
 .clerk { display:flex; justify-content:center; margin:8px 0 16px; }
 .clerk:empty { min-height:120px; }
@@ -30,11 +37,13 @@ button.primary { background:var(--accent); border-color:var(--accent); color:#ff
 .who { color:var(--fg); }
 button.link { flex:none; padding:0; border:0; background:none; color:var(--accent); font-weight:400; text-decoration:underline; }
 button:disabled { opacity:.5; cursor:not-allowed; }
-main:has(.clerk) { max-width:480px; }
+main:has(.clerk, .grant) { max-width:500px; }
+@media (max-width:460px) { main { padding:18px; } }
 `;
 
 export const PAGE_HEADERS = {
   "content-type": "text/html; charset=utf-8",
+  "x-content-type-options": "nosniff",
   "cache-control": "no-store",
   "x-frame-options": "DENY",
   "referrer-policy": "no-referrer",
@@ -50,14 +59,24 @@ export function consentPage(opts: {
   clientName: string;
   redirectHost: string;
   scopes: Scope[];
+  selected?: string;
   error?: string;
   email?: string;
   clerk?: ClerkPage;
 }): string {
   const scopes = opts.scopes.map((s) => `<li>${esc(SCOPES[s])}</li>`).join("");
+  const choices = consentChoices(opts.scopes);
+  const pick = choices.length > 1;
+  const permissions = pick ? `<fieldset aria-describedby="access-hint"><legend>Access to grant</legend>
+${choices.map(choice => `<label class="grant"><input type="radio" name="grant" value="${choice.value}"${choice.value === (opts.selected ?? "requested") ? " checked" : ""} required><span>${esc(choice.label)}</span></label>`).join("")}
+<p class="hint" id="access-hint">This applies to this sign-in across all your projects. Some agent features may need more access.</p></fieldset>` : "";
+  const actions = `<div class="row">
+<button type="submit" name="decision" value="deny" formnovalidate>Deny</button>
+<button type="submit" name="decision" value="${pick ? "allow-selected" : "allow"}" class="primary"${opts.clerk ? " disabled" : ""}>Allow</button>
+</div>`;
   const intro = `<h1>Sign in to Agent Brain</h1>
 <p><span class="client">${esc(opts.clientName)}</span> wants to connect to your Agent Brain and will return to ${esc(opts.redirectHost)}.</p>
-<p>It will be able to:</p>
+<p>Requested permissions</p>
 <ul>${scopes}</ul>
 ${opts.error ? `<div class="error" role="alert">${esc(opts.error)}</div>` : ""}`;
   if (opts.clerk) {
@@ -70,10 +89,8 @@ ${opts.error ? `<div class="error" role="alert">${esc(opts.error)}</div>` : ""}`
 <input type="hidden" name="request_id" value="${esc(opts.requestId)}">
 <input type="hidden" name="clerk_token" value="">
 <p class="who" hidden>Signed in as <span class="client" id="clerk-who"></span>. <button type="button" class="link" id="clerk-other">Use another account</button></p>
-<div class="row">
-<button type="submit" name="decision" value="deny" formnovalidate>Deny</button>
-<button type="submit" name="decision" value="allow" class="primary" disabled>Allow</button>
-</div>
+${permissions}
+${actions}
 </form>
 ${clerkScripts(opts.clerk, { mode: "consent", form: "consent" })}`,
     );
@@ -83,14 +100,12 @@ ${clerkScripts(opts.clerk, { mode: "consent", form: "consent" })}`,
     `${intro}
 <form method="post" action="/authorize">
 <input type="hidden" name="request_id" value="${esc(opts.requestId)}">
+${permissions}
 <label for="email">Email</label>
 <input id="email" name="email" type="email" autocomplete="username" required value="${esc(opts.email ?? "")}">
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" required>
-<div class="row">
-<button type="submit" name="decision" value="deny" formnovalidate>Deny</button>
-<button type="submit" name="decision" value="allow" class="primary">Allow</button>
-</div>
+${actions}
 </form>`,
   );
 }

@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "grant-less-access",
+    type: "new",
+    title: "Choose how much access to give an agent",
+    text: "When an agent asks to read, write and close tasks, you can give it read-only access or let it edit without closing tasks. Check the permissions for each sign-in under Connected agents.",
+  },
+  {
+    date: "2026-12-20",
     id: "visible-request-notifications",
     type: "fixed",
     title: "Receive the next request in your agent’s projects",
