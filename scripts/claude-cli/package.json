@@ -1,0 +1,9 @@
+{
+  "name": "agentbrain-plugin-validation",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Claude Code validator for the Linux x64 CI runner only.",
+  "dependencies": {
+    "@anthropic-ai/claude-code-linux-x64": "2.1.353"
+  }
+}

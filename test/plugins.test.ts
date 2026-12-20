@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { readFileSync, realpathSync, statSync } from "node:fs";
+import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const root = join(__dirname, "..");
@@ -22,6 +22,18 @@ describe("agentbrain plugin", () => {
     expect(claudeEntry.source).toBe(`./${plugin}`);
     const openaiEntry = openaiMarket.plugins.find((p: { name: string }) => p.name === claude.name);
     expect(openaiEntry.source.path).toBe(`./${plugin}`);
+    expect(openaiEntry.version).toBe(claude.version);
+    expect(claude.version).toBeTypeOf("string");
+  });
+
+  it.each(["composerIcon", "logo"])("ships the portable %s inside the plugin", (field) => {
+    const directory = realpathSync(join(root, plugin));
+    const path = portable.extensions["com.openai"].interface[field];
+    expect(path).toMatch(/^\.\//);
+    const icon = realpathSync(join(directory, path));
+    expect(icon.startsWith(directory + sep)).toBe(true);
+    expect(statSync(icon).isFile()).toBe(true);
+    expect(statSync(icon).size).toBeGreaterThan(0);
   });
 
   it("points both MCP configs at the same server", () => {

@@ -35,6 +35,7 @@ CI runs these checks on every PR:
 
 - **changes:** selects additional checks using the PR base or the previous push to main.
 - **test:** typecheck, test and build.
+- **plugin:** for plugin, guide, MCP or shared build changes, compares the release with the base commit and validates both the marketplace and the plugin using the Claude Code CLI. See [checking a release](docs/plugins.md#checking-a-release).
 - **website-browser:** for server, browser or shared build changes, checks the website over local HTTPS in Chromium on desktop and phone layouts.
 - **docker:** builds the image and checks its size, Compose configuration, `HEALTHCHECK`, `/healthz`, anonymous endpoints, smoke test, storage, restart and graceful shutdown. Server, container, build and workflow changes also run the [upgrade check](docs/self-hosting.md#testing-an-upgrade).
   - **channel-stdio:** checks the built Claude Code bridge over stdio against this image for channel, server, container or shared build changes.

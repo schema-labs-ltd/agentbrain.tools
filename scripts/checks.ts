@@ -11,6 +11,10 @@ export function selectChecks(paths: string[]) {
   const docker = paths.some((p) => ["Dockerfile", ".dockerignore", ".env.example", "compose.yaml", "scripts/compose.ts"].includes(p));
   const client = paths.includes("scripts/test-client.ts");
   return {
+    plugin: all || paths.some((p) =>
+      p.startsWith("plugins/") || p.startsWith(".claude-plugin/") || p.startsWith(".agents/plugins/") || p.startsWith("scripts/claude-cli/") ||
+      ["src/core/guide.ts", "src/core/mcp.ts", "scripts/sync-guide.ts", "scripts/plugin-version.ts", "test/plugin-version.test.ts", "test/plugins.test.ts"].includes(p),
+    ),
     upgrade: all || server || docker || client || paths.includes("scripts/upgrade.ts") || paths.includes("test/upgrade.test.ts"),
     channel: all || server || docker || client || paths.some((p) => p.startsWith("src/channel/") || p === "scripts/channel-stdio.ts"),
     events: all || server || docker || client || paths.some((p) =>
@@ -38,6 +42,7 @@ export function verify(needs: Record<string, Job>) {
   selected("browser", needs["website-browser"]?.result, "website-browser");
   selected("channel", needs.docker?.outputs?.channel, "channel-stdio");
   selected("events", needs.docker?.outputs?.events, "docker-events");
+  selected("plugin", needs.plugin?.result);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
