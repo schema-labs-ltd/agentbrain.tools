@@ -33,6 +33,20 @@ Delivery starts in the background after each MCP request, retries use a timer, a
 
 If you run a receiver, verify the raw request body and headers before echoing a challenge or processing an event. Parsing and reformatting JSON can change the signed bytes. Use `eventId` to recognise retries. The [receiver tests](../test/events.test.ts) use the independent `standardwebhooks` package and show how to verify a delivery during a secret change.
 
+### Checking Docker delivery
+
+With Docker Compose installed and port 8787 free, run these commands from the repository root.
+
+```sh
+npm ci
+docker build -t agentbrain:ci .
+npm run test:events
+```
+
+The `docker-events` check runs the compiled server with a temporary receiver in the same container. It verifies signed HTTP requests, event order, idle retries, recovery after restart, `410 Gone` and the closing event. It observes deliveries on the disposable volume so it can check that the server wakes up by itself.
+
+The receiver runs only in this test command. It maps one reserved HTTPS test address to a fixed loopback listener and refuses other destinations. The runner supplies `NODE_ENV=test`, a loopback HTTP `PUBLIC_URL` and `EVENTS_ALLOW_INSECURE_CALLBACKS=1` together. Leave the last setting unset when hosting Agent Brain. The ordinary server refuses to start with it enabled, even on localhost. The test deletes its container and volume when it finishes.
+
 ## Polling (`events/poll`)
 
 Clients that implement the [MCP events extension](https://modelcontextprotocol.io/extensions/events/overview)'s poll mode call `events/poll` with `{ "name", "arguments", "cursor" }` and optionally `maxEvents` (up to 50) and `maxAgeMs`. A `null` cursor starts from now and returns no events. The result is `{ "resultType": "complete", "events": [{ "eventId", "name", "timestamp", "data" }], "cursor", "truncated", "hasMore", "nextPollMs": 10000 }`. Nothing is stored on the server between polls. `truncated: true` means some events were skipped: the cursor was older than the brain's retained history, or events were older than `maxAgeMs`. Push delivery (`events/stream`) is not offered.

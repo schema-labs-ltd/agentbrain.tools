@@ -20,7 +20,7 @@ export function docker(args: string[]) {
   return execFileSync("docker", args, { encoding: "utf8", timeout: 120_000 }).trim();
 }
 
-export function project() {
+export function project(fixture?: { command: string[]; environment: Record<string, string> }) {
   const name = "agentbrain-ci-" + randomUUID();
   // Never use a developer's .env, credentials, existing containers or data volume.
   const args = ["compose", "--project-name", name, "--env-file", "/dev/null", "-f", "compose.yaml", "-f", "-"];
@@ -32,11 +32,16 @@ export function project() {
   env.LIMIT_DOCUMENT_BYTES = "1000";
 
   function compose(command: string[], overrides: NodeJS.ProcessEnv = {}) {
-    const input = `services:
+    let input = `services:
   agentbrain:
     image: ${JSON.stringify(image)}
     ports: !override ["127.0.0.1:8787:8787"]
 `;
+    if (fixture) {
+      // Pass the receiver as an argument to Node. No shell, host bind mounts or changes to the image.
+      input += "    command: " + JSON.stringify(fixture.command).replaceAll("$", () => "$$") + "\n";
+      input += "    environment: " + JSON.stringify(fixture.environment) + "\n";
+    }
     return execFileSync("docker", [...args, ...command], {
       input, env: { ...env, ...overrides }, encoding: "utf8", timeout: 120_000, stdio: "pipe",
     }).trim();

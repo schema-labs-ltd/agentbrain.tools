@@ -18,6 +18,7 @@ jobs:
       upgrade: ${{ steps.select.outputs.upgrade }}
       browser: ${{ steps.select.outputs.browser }}
       channel: ${{ steps.select.outputs.channel }}
+      events: ${{ steps.select.outputs.events }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -84,6 +85,7 @@ jobs:
     outputs:
       upgrade: ${{ steps.upgrade.outcome }}
       channel: ${{ steps.channel.outcome }}
+      events: ${{ steps.events.outcome }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -110,6 +112,10 @@ jobs:
         run: |
           npm run build
           npm run test:channel
+      - id: events
+        name: docker-events (webhook retries and restart)
+        if: needs.changes.outputs.events == 'true'
+        run: npm run test:events
       # Use the candidate image already loaded above. The base checkout stays
       # out of the candidate build context and gets no persisted credentials.
       - name: Check out the previous server

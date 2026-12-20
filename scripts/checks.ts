@@ -13,6 +13,9 @@ export function selectChecks(paths: string[]) {
   return {
     upgrade: all || server || docker || client || paths.includes("scripts/upgrade.ts") || paths.includes("test/upgrade.test.ts"),
     channel: all || server || docker || client || paths.some((p) => p.startsWith("src/channel/") || p === "scripts/channel-stdio.ts"),
+    events: all || server || docker || client || paths.some((p) =>
+      ["scripts/docker-events.ts", "scripts/events-receiver.mjs", "scripts/docker-check.ts", "test/node-events.test.ts", "test/events.test.ts"].includes(p),
+    ),
     browser: all || server || client || paths.some((p) =>
       ["playwright.config.ts", "test/helpers.ts", "test/browser-fixture.ts"].includes(p) || p.endsWith(".browser.ts"),
     ),
@@ -34,6 +37,7 @@ export function verify(needs: Record<string, Job>) {
   selected("upgrade", needs.docker?.outputs?.upgrade);
   selected("browser", needs["website-browser"]?.result, "website-browser");
   selected("channel", needs.docker?.outputs?.channel, "channel-stdio");
+  selected("events", needs.docker?.outputs?.events, "docker-events");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

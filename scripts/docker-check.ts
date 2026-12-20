@@ -26,19 +26,24 @@ function checkConfig() {
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, report + "\n");
   assert(size > 0 && size <= 350 * 1024 ** 2, "Image exceeds its size budget.");
 
+  expectStartupFailure(["OWNER_EMAIL=" + owner.email, "OWNER_PASSWORD=short"], /OWNER_PASSWORD must be at least 12 characters/);
+  expectStartupFailure(["PUBLIC_URL=https://server.example.test", "EVENTS_ALLOW_INSECURE_CALLBACKS=1"], /EVENTS_ALLOW_INSECURE_CALLBACKS/);
+  console.log("Required settings, Compose overrides and startup checks passed.");
+}
+
+function expectStartupFailure(settings: string[], reason: RegExp) {
   // Keep container creation and volume removal outside the startup timeout.
-  const invalid = docker(["create", "-e", "OWNER_EMAIL=" + owner.email, "-e", "OWNER_PASSWORD=short", image]);
+  const invalid = docker(["create", "--network=none", ...settings.flatMap((value) => ["-e", value]), image]);
   try {
     const result = spawnSync("docker", ["start", "--attach", invalid], { encoding: "utf8", timeout: 30_000 });
     if (result.error) throw result.error;
-    assert.equal(docker(["inspect", "--format", "{{.State.ExitCode}}", invalid]), "1", "Short owner password must stop startup.");
+    assert.equal(docker(["inspect", "--format", "{{.State.ExitCode}}", invalid]), "1", "Invalid configuration must stop startup.");
     const logs = result.stdout + result.stderr;
-    assert.match(logs, /OWNER_PASSWORD must be at least 12 characters/);
+    assert.match(logs, reason);
     assert.doesNotMatch(logs, /"msg":"listening"/);
   } finally {
     docker(["container", "remove", "--force", "--volumes", invalid]);
   }
-  console.log("Required settings, Compose overrides and startup checks passed.");
 }
 
 async function checkPersistence(first: string) {
