@@ -9,6 +9,7 @@ const directives = [
   "frame-ancestors 'none'",
   "base-uri 'none'",
 ];
+const localImageDirectives = directives.map(d => d.startsWith("img-src ") ? "img-src 'self'" : d);
 // Consent can redirect to the registering client, so it omits form-action and
 // sends no referrer. The password form still forbids all scripts.
 const consentDirectives = ["default-src 'none'", "style-src 'unsafe-inline'", "frame-ancestors 'none'", "base-uri 'none'"];
@@ -18,13 +19,13 @@ export class WebsiteResponses {
   private readonly failures: string[] = [];
 
   /** Inspect the original byte stream without holding the page, cookies or URL for reporting. */
-  inspect(method: string | undefined, status: number, headers: IncomingHttpHeaders, consent = false) {
+  inspect(method: string | undefined, status: number, headers: IncomingHttpHeaders, consent = false, localImages = false) {
     if (headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "text/html") return;
     const label = `HTML response ${++this.count} (HTTP ${status})`;
     const fail = (name: string) => this.failures.push(`${label} failed the ${name} check`);
     const value = headers["content-security-policy"];
     const csp = typeof value === "string" ? value.split(";").map((d) => d.trim()).filter(Boolean) : [];
-    const expected = consent ? consentDirectives : directives;
+    const expected = consent ? consentDirectives : localImages ? localImageDirectives : directives;
     if (csp.length !== expected.length || !expected.every((d) => csp.includes(d))) fail("content-security-policy");
     if (headers["x-content-type-options"] !== "nosniff") fail("x-content-type-options");
     if (headers["x-frame-options"] !== "DENY") fail("x-frame-options");

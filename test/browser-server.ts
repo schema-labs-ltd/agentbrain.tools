@@ -80,8 +80,10 @@ export async function withBrowserServer(
         headers: { ...incoming.headers, "x-real-ip": incoming.socket.remoteAddress, "x-forwarded-proto": "https" },
       }, (res) => {
         const status = res.statusCode ?? 502;
-        const consent = incoming.url?.split("?", 1)[0] === "/authorize";
-        const inspect = responses.inspect(incoming.method, status, res.headers, consent);
+        const path = incoming.url?.split("?", 1)[0] ?? "";
+        const reading = /^\/brains\/[^/]+\/[^/]+(?:\/(documents|requests)\/[^/]+)?$/.test(path);
+        const localImages = status === 200 && reading && incoming.headers.cookie?.split(";").some(c => c.trim() === "__Host-agentbrain_images=block");
+        const inspect = responses.inspect(incoming.method, status, res.headers, path === "/authorize", localImages);
         if (inspect) res.on("data", inspect);
         outgoing.writeHead(status, res.headers);
         res.pipe(outgoing);

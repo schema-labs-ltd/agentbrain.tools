@@ -67,10 +67,12 @@ export interface RenderOptions {
   documentBase?: string;
   /** Site path of the current task's private request pages. */
   requestBase?: string;
+  /** Hide HTTPS embeds in this browser. Task images still use the private image base. */
+  blockExternalImages?: boolean;
 }
 
-export function taskMarkdown(base: string): RenderOptions {
-  return { imageBase: base + "/images", documentBase: base + "/documents", requestBase: base + "/requests" };
+export function taskMarkdown(base: string, blockExternalImages = false): RenderOptions {
+  return { blockExternalImages, imageBase: base + "/images", documentBase: base + "/documents", requestBase: base + "/requests" };
 }
 
 /** The title is literal text, including any Markdown punctuation it contains. */
@@ -150,6 +152,8 @@ export function escapeSectionLabel(label: string): string {
 }
 
 function parseMarkdown(markdown: string, opts: RenderOptions, document: boolean, starts?: number[]) {
+  // A reading preference must not change the target of a saved section link.
+  let collectingHeadings = document;
   // IDs are local to this rendering. A generated suffix can also be a literal heading.
   const nextSuffix = new Map<string, number>();
   const headings = new Map<Tokens.Heading, DocumentSection>();
@@ -234,6 +238,10 @@ function parseMarkdown(markdown: string, opts: RenderOptions, document: boolean,
         }
         const safe = safeHref(href, { images: true });
         if (!safe) return escapeHtml(text ? `[image: ${text}]` : "[image]");
+        if (opts.blockExternalImages && !collectingHeadings) {
+          const label = text ? ` · <bdi>${escapeHtml(text)}</bdi>` : "";
+          return `<span class="blocked-image">External image blocked${label}</span>`;
+        }
         const t = title ? ` title="${escapeHtml(title)}"` : "";
         return `<img src="${escapeHtml(safe)}" alt="${escapeHtml(text)}"${t} loading="lazy" referrerpolicy="no-referrer">`;
       },
@@ -279,6 +287,7 @@ function parseMarkdown(markdown: string, opts: RenderOptions, document: boolean,
       if (group.length > 1) group.forEach((section, i) => { section.occurrence = `${i + 1} of ${group.length}`; });
     }
   }
+  collectingHeadings = false;
   return { parser, tokens, headings };
 }
 

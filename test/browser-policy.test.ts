@@ -69,6 +69,17 @@ describe("website responses at the test HTTPS proxy", () => {
     expect(() => checks.verify()).toThrow(/response 4 .*content-security-policy/);
   });
 
+  it("requires exactly local pictures when external loading is blocked, and the usual policy otherwise", () => {
+    const checks = new WebsiteResponses();
+    const local = { ...headers, "content-security-policy": policy.replace(" https: data:", "") };
+    checks.inspect("GET", 200, local, false, true);
+    expect(() => checks.verify()).not.toThrow();
+    checks.inspect("GET", 200, headers, false, true);
+    checks.inspect("GET", 200, local);
+    expect(() => checks.verify()).toThrow(/response 2 .*content-security-policy/);
+    expect(() => checks.verify()).toThrow(/response 3 .*content-security-policy/);
+  });
+
   it("reports duplicate policy headers safely", () => {
     const checks = new WebsiteResponses();
     checks.inspect("GET", 200, { ...headers, "content-security-policy": [policy, "private"] });

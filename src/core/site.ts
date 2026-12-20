@@ -16,6 +16,10 @@ import type { AccountActivity, ActivityHistory, ActivityItem, ActivityQuery, Bra
 
 /** HTML for the read-only website. No JavaScript: everything is server-rendered. */
 
+function contentPolicy(images: string) {
+  return `default-src 'none'; style-src 'unsafe-inline'; img-src ${images}; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`;
+}
+
 export const SITE_HEADERS = {
   "content-type": "text/html; charset=utf-8",
   // Only the visitor's own browser may keep a page, and it must check with us before reusing it
@@ -25,9 +29,12 @@ export const SITE_HEADERS = {
   "x-content-type-options": "nosniff",
   // same-origin, not no-referrer: with no-referrer browsers send "Origin: null" on form posts, which the CSRF check rejects.
   "referrer-policy": "same-origin",
-  "content-security-policy":
-    "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' https: data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+  "content-security-policy": contentPolicy("'self' https: data:"),
 };
+
+export function readingHeaders(user: SiteUser) {
+  return user.blockExternalImages ? { ...SITE_HEADERS, "content-security-policy": contentPolicy("'self'") } : SITE_HEADERS;
+}
 
 const STYLE = `
 :root { color-scheme: light dark;
@@ -152,6 +159,7 @@ pre.example { white-space:pre-wrap; word-break:break-all; font-size:12.5px; marg
 .md input[type=checkbox] { margin:0 .4em 0 0; vertical-align:-1px; }
 .md blockquote { padding:.2em 1em; border-left:4px solid var(--line); color:var(--muted); }
 .md hr { border:0; border-top:1px solid var(--line); margin:1.6em 0; }
+.md .blocked-image { font:normal 14px/1.6 system-ui,sans-serif; color:var(--muted); background:var(--soft); border-radius:5px; padding:3px 6px; overflow-wrap:anywhere; }
 .md img { max-width:100%; height:auto; border-radius:6px; }
 .md code { font:.875em/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; background:var(--soft); border-radius:5px; padding:.1em .35em; }
 .md .code { position:relative; }
@@ -193,6 +201,7 @@ pre { background:var(--soft); border:1px solid var(--line); border-radius:10px; 
 
 export interface SiteUser {
   email: string;
+  blockExternalImages?: boolean;
 }
 
 function page(title: string, body: string, user?: SiteUser, { styles = "", news = false } = {}): string {
@@ -448,7 +457,7 @@ export function projectsPage(user: SiteUser, projects: ProjectOverview[], total:
         .join("")}</ul>`
     : `<p class="empty">${empty}</p>`;
   return page("Projects", `<h1>Projects</h1><p class="lead">Signed in as ${esc(user.email)}. Only agents can change your tasks.</p>
-<nav class="account-links" aria-label="Account"><a href="/activity">Recent activity</a><a href="/requests">Agent requests</a><a href="/connections">Connected agents</a><a href="/sessions">Browser sessions</a></nav>
+<nav class="account-links" aria-label="Account"><a href="/activity">Recent activity</a><a href="/requests">Agent requests</a><a href="/connections">Connected agents</a><a href="/sessions">Browser sessions</a><a href="/image-settings">External images</a></nav>
 ${searchForm("")}${tabs}${pages}${items}${pages}`, user, { styles: LIST_STYLE });
 }
 
@@ -707,9 +716,9 @@ function requestMeta(r: RequestDetail | WebsiteRequest): string {
   }</div>${r.deliverTo ? `<div class="desc">Deliver to: ${maybeLink(r.deliverTo)}</div>` : ""}`;
 }
 
-function requestsSection(requests: WebsiteRequest[], base: string): string {
+function requestsSection(requests: WebsiteRequest[], base: string, user: SiteUser): string {
   if (!requests.length) return "";
-  const options = taskMarkdown(base);
+  const options = taskMarkdown(base, user.blockExternalImages);
   const items = requests.map((r) => {
     const label = r.details === null && r.hasResult ? "Open request and result" : "Open request";
     const link = `<a class="open-request" href="${esc(base + "/requests/" + r.id)}" aria-label="${label} · ${esc(r.title)}">${label}</a>`;
@@ -764,7 +773,7 @@ const LINK_STYLE = `
 
 export function requestPage(user: SiteUser, brain: BrainSummary, r: RequestDetail): string {
   const base = brainPath(brain.reference);
-  const options = taskMarkdown(base);
+  const options = taskMarkdown(base, user.blockExternalImages);
   const card = base + "#request-" + r.id;
   return page(
     r.title,
@@ -975,7 +984,7 @@ ${brain.description ? `<p class="lead">${esc(brain.description)}</p>` : ""}
 <button type="submit" class="btn" aria-describedby="archive-note">Download ZIP</button>
 <span id="archive-note">Save documents, images and requests. The task stays open.</span>
 </form>
-${requestsSection(requests, base)}
+${requestsSection(requests, base, user)}
 <div class="compare-link"><h2 class="section">Documents</h2><a class="btn" href="${esc(searchUrl("", { project: brain.project, task: brain }))}">Search this task</a></div>${docs}
 ${images ? `<h2 class="section">Images</h2>${images}` : ""}
 <div class="compare-link"><h2 class="section">Recent activity</h2><a class="btn" href="${esc(base)}/activity">View all activity</a></div>${events}`,
@@ -1275,6 +1284,29 @@ const SESSION_STYLE = CONFIRM_STYLE + `
 .panel .session-summary { color:var(--muted); font-size:15px; margin:4px 0 12px; }
 .disconnect summary:focus-visible, .disconnect button:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 `;
+
+export function imageSettingsPage(user: SiteUser): string {
+  const blocked = user.blockExternalImages;
+  return page(
+    "External images",
+    `${crumbs([{ href: "/", label: "Projects" }, { label: "External images" }])}
+<h1>External images</h1>
+<p class="lead">Opening a note with a picture from another site can tell that site your IP address and when you viewed the picture.</p>
+<div class="panel">
+<h2>${blocked ? "Blocked" : "Allowed"} in this browser</h2>
+<p>${blocked
+  ? "Documents and requests show a label in place of pictures linked from other sites."
+  : "Documents and requests can load pictures from other sites over HTTPS."} Pictures saved on the task stay visible either way.</p>
+<form method="post" action="/image-settings">
+<button class="btn primary" type="submit" name="images" value="${blocked ? "allow" : "block"}">${blocked ? "Allow" : "Block"} external images</button>
+</form>
+</div>
+<p>Blocking lasts for 180 days or until you clear this site’s cookies. It applies to everyone using this browser, including after signing out.</p>
+<p>Reload any open notes after a change. Your agents, downloads and other browsers keep working as before.</p>
+<p><a href="/">Back to projects</a></p>`,
+    user, { styles: ".panel .btn.primary { margin-top:0; }" },
+  );
+}
 
 export function browserSessionsPage(user: SiteUser, sessions: BrowserSessions, clerk: boolean, ended: boolean): string {
   const { started, expires, others } = sessions;

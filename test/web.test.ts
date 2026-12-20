@@ -418,6 +418,103 @@ describe("website", () => {
     expect(await (await view(reference)).text()).toContain("This task was closed");
   });
 
+  it("changes the external image preference in this browser only on an explicit same-origin choice", async () => {
+    const t = testInstance();
+    const cookie = await session(t);
+    const url = BASE + "/image-settings";
+    const read = (cookies: string) => t.fetch(url, { headers: { cookie: cookies } });
+    const save = (body: string, auth = cookie, origin = BASE) => t.fetch(url, {
+      method: "POST", headers: { cookie: auth, "content-type": "application/x-www-form-urlencoded", ...(origin ? { origin } : {}) }, body,
+    });
+    expect((await t.fetch(url)).headers.get("location")).toBe("/login?next=%2Fimage-settings");
+    const out = await save("images=block", "");
+    expect(out.headers.get("location")).toBe("/login?next=%2Fimage-settings");
+    expect(out.headers.has("set-cookie")).toBe(false);
+    for (const origin of ["", "null", "https://other.test"]) {
+      const res = await save("images=block", cookie, origin);
+      expect(res.status).toBe(403);
+      expect(res.headers.has("set-cookie")).toBe(false);
+    }
+    for (const body of ["", "images=both", "images=allow&images=block", "images=block&images=block"]) {
+      const res = await save(body);
+      expect(res.status).toBe(400);
+      expect(res.headers.has("set-cookie")).toBe(false);
+    }
+    const page = await read(cookie);
+    expect(page.headers.get("cache-control")).toBe("private, no-store");
+    expect(await page.text()).toContain("Block external images");
+    const saved = await save("images=block");
+    expect(saved.status).toBe(303);
+    expect(saved.headers.get("location")).toBe("/image-settings");
+    const preference = saved.headers.get("set-cookie")!;
+    expect(preference).toMatch(/^__Host-agentbrain_images=block;/);
+    for (const property of ["Max-Age=15552000", "Path=/", "HttpOnly", "Secure", "SameSite=Lax"]) expect(preference).toContain(property);
+    expect(preference).not.toMatch(/Domain=|session|@/);
+    const blocked = cookie + "; " + preference.split(";")[0];
+    expect(await (await read(blocked)).text()).toContain("Allow external images");
+    expect(await (await read(await session(t))).text()).toContain("Block external images");
+    const cleared = await save("images=allow", blocked);
+    expect(cleared.headers.get("set-cookie")).toMatch(/^__Host-agentbrain_images=;.*Max-Age=0/);
+    expect(cleared.headers.get("cache-control")).toContain("no-store");
+  });
+
+  it("blocks external images on reading pages while preserving headings, task pictures and source bytes", async () => {
+    const t = testInstance();
+    const { actor, brain: { reference }, docId } = await seed(t);
+    const photo = t.store.createImage(actor, reference, { title: "On task", data: testPicture().slice(0, 128) }).image;
+    const base = pathOf(reference);
+    const doc = base + "/documents/" + docId;
+    const url = "https://pictures.example.test/map.png";
+    const picture = "![Map <review> & tide](" + url + ")";
+    const local = "![On task](image:" + photo.id + ")";
+    const markdown = ["# Survey " + picture, "[Notes](#h-survey)", "[Visitor guide](https://guide.example.test/)", local,
+      "[![](" + url + ")](https://coast.example.test/)"].join("\n\n");
+    t.store.replaceDocument(actor, reference, { id: docId, baseRevision: 2, markdown });
+    t.store.replaceDocument(actor, reference, { id: docId, baseRevision: 3, markdown: markdown + "\n\nLatest" });
+    const r = t.store.createRequest(actor, reference, { title: "Check", details: picture + local, to: "Survey" }).request;
+    t.store.updateRequest(actor, reference, { id: r.id, baseRevision: 1, status: "done", result: picture + local });
+    const before = t.store.getIndex(actor.userId, reference);
+    const cookie = await session(t);
+    const block = cookie + "; __Host-agentbrain_images=block";
+    const read = (path: string, auth: string, tag?: string | null) =>
+      t.fetch(BASE + path, { headers: { cookie: auth, ...(tag ? { "if-none-match": tag } : {}) } });
+    for (const path of [base, base + "/requests/" + r.id, doc, doc + "?revision=3"]) {
+      const original = await read(path, cookie);
+      const previous = await original.text();
+      expect(previous).toContain('src="' + url + '"');
+      expect(original.headers.get("content-security-policy")).toContain("img-src 'self' https:");
+      const hidden = await read(path, block, original.headers.get("etag"));
+      expect(hidden.status).toBe(200);
+      expect(hidden.headers.get("content-security-policy")).toContain("img-src 'self';");
+      const html = await hidden.text();
+      expect(html).not.toContain('src="' + url + '"');
+      expect(html).toContain('src="' + base + "/images/" + photo.id + '/raw"');
+      expect(html).toContain("External image blocked");
+      expect(html).toContain("Map &lt;review&gt; &amp; tide");
+      expect(html).not.toContain("<review>");
+      if (path.startsWith(doc)) {
+        for (const body of [previous, html]) {
+          expect(body).toContain('id="h-survey"');
+          expect(body).toContain('href="#h-survey"');
+          expect(body).toContain('href="https://guide.example.test/"');
+          expect(body).toContain('href="https://coast.example.test/"');
+        }
+      }
+      if (!path.includes("/requests/")) {
+        expect(hidden.headers.get("vary")).toContain("Cookie");
+        const tag = hidden.headers.get("etag")!;
+        expect(tag).not.toBe(original.headers.get("etag"));
+        const unchanged = await read(path, block, tag);
+        expect(unchanged.status).toBe(304);
+        expect(unchanged.headers.get("content-security-policy")).toContain("img-src 'self';");
+        expect((await read(path, cookie, tag)).status).toBe(200);
+      }
+    }
+    const download = await t.fetch(BASE + doc + "/download?revision=3", { method: "POST", headers: { cookie: block, origin: BASE } });
+    expect(await download.text()).toBe(markdown);
+    expect(t.store.getIndex(actor.userId, reference)).toEqual(before);
+  });
+
   it("finds real links to an item in current Markdown without reading unrelated bodies", async () => {
     const t = testInstance();
     const { actor, brain: { reference }, docId } = await seed(t);
