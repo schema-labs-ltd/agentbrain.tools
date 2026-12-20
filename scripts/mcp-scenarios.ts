@@ -8,7 +8,7 @@ type Agent = Awaited<ReturnType<typeof connect>>;
 const tools = [
   "read_guide", "open_project", "list_projects", "list_brains", "search_brains", "create_brain", "read_index", "update_brain",
   "read_documents", "create_document", "replace_document", "patch_document", "patch_documents", "rename_document", "delete_document",
-  "document_history", "compare_document", "restore_document", "list_activity", "get_changes", "upload_image", "create_image_upload", "read_image", "update_image", "rotate_image_url", "delete_image",
+  "document_history", "document_outline", "compare_document", "restore_document", "list_activity", "get_changes", "upload_image", "create_image_upload", "read_image", "update_image", "rotate_image_url", "delete_image",
   "create_request", "list_requests", "read_requests", "update_request", "close_brain",
 ];
 
@@ -47,6 +47,11 @@ async function checkGuide({ client }: Agent) {
   assert.equal(history.annotations?.readOnlyHint, true);
   assert.deepEqual(history.inputSchema.required, ["reference", "document_id"]);
   assert(history.inputSchema.properties?.offset && history.inputSchema.properties?.max_bytes);
+  assert(history.inputSchema.properties.end_offset);
+  const outline = inventory.tools.find(t => t.name === "document_outline")!;
+  assert.equal(outline.annotations?.readOnlyHint, true);
+  assert.deepEqual(outline.inputSchema.required, ["reference", "document_id", "revision"]);
+  assert(outline.inputSchema.properties?.page);
   const compare = inventory.tools.find(t => t.name === "compare_document")!;
   assert.equal(compare.annotations?.readOnlyHint, true);
   assert.deepEqual(compare.inputSchema.required, ["reference", "document_id", "from_revision", "to_revision"]);
@@ -248,7 +253,7 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     assert.deepEqual(await required(b, "list_activity", { project: other.token }), { events: [], hasMore: false, nextCursor: null });
     assert.equal((await required(a, "read_index", { reference })).cursor, renamed.cursor);
 
-    const input = { reference, title: "Measurements", description: "Sizes", markdown: "x".repeat(800), idempotency_key: crypto.randomUUID() };
+    const input = { reference, title: "Measurements", description: "Sizes", markdown: ("x".repeat(700) + "\n\n# Size\n3 m\n# Weight\n").padEnd(800, "y"), idempotency_key: crypto.randomUUID() };
     const created = await required(a, "create_document", input);
     assert(created.warnings.some((warning: string) => warning.includes("800 of 1000")));
     assert.deepEqual(await required(a, "create_document", input), { ...created, replayed: true });
@@ -282,6 +287,14 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     assert.equal(end.hasMore, false);
     assert.equal(end.bytes, input.markdown.length);
     assert.equal(start.markdown + end.markdown, input.markdown);
+    const outline = await required(a, "document_outline", { ...doc, revision: 1 });
+    assert.equal(outline.hasMore, false);
+    assert.equal(outline.sections.length, 2);
+    const { target, offset, endOffset } = outline.sections[0];
+    assert.equal(target, `document:${document_id}?revision=1#h-size`);
+    const section = await required(b, "document_history", { ...doc, revision: 1, offset, end_offset: endOffset });
+    assert.equal(section.markdown, "# Size\n3 m\n");
+    assert.equal(section.hasMore, false);
     const restore = { ...doc, source_revision: 1, base_revision: 3, idempotency_key: crypto.randomUUID() };
     const restored = await required(b, "restore_document", restore);
     assert.equal(restored.document.revision, 4);

@@ -89,6 +89,8 @@ With Anthropic's MCP connector, set `authorization_token` on the server entry in
 }
 ```
 
+Read-only keys can [read one section](best-practices.md#reading-one-section) with `document_outline` and `document_history`. Each call checks access to the saved revision.
+
 Read-only keys can [refresh selected documents](best-practices.md#refreshing-copies-you-already-have) with `read_documents`. Supply `known_revisions` only for complete copies from this task. The key still needs access to the project on each read.
 
 Use [`list_projects`](best-practices.md#finding-a-project) with `query` or `limit` for a smaller result. Both the name search and each subsequent page use the key’s current project permissions.

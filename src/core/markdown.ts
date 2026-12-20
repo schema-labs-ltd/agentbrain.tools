@@ -126,7 +126,7 @@ export function escapeSectionLabel(label: string): string {
   return escapeHtml(label).replace(/&amp;([a-z][a-z0-9]{1,31};)/gi, "&$1");
 }
 
-function render(markdown: string, opts: RenderOptions, document: boolean) {
+function parseMarkdown(markdown: string, opts: RenderOptions, document: boolean, starts?: number[]) {
   // IDs are local to this rendering. A generated suffix can also be a literal heading.
   const nextSuffix = new Map<string, number>();
   const headings = new Map<Tokens.Heading, DocumentSection>();
@@ -216,6 +216,21 @@ function render(markdown: string, opts: RenderOptions, document: boolean) {
       },
     },
   });
+  if (starts) {
+    // Observe each top-level block before Marked consumes it. Raw token text
+    // can be merged or rewritten, and quotes and list items lex their own text.
+    let length = 0;
+    marked.use({ extensions: [{
+      name: "sourcePosition", level: "block",
+      tokenizer(source, tokens) {
+        if (tokens === this.lexer.tokens) {
+          length ||= source.length;
+          starts[tokens.length] = length - source.length;
+        }
+        return undefined;
+      },
+    }] });
+  }
   const tokens = marked.lexer(markdown);
   const parser = new Parser(marked.defaults);
   if (document) {
@@ -241,13 +256,47 @@ function render(markdown: string, opts: RenderOptions, document: boolean) {
       if (group.length > 1) group.forEach((section, i) => { section.occurrence = `${i + 1} of ${group.length}`; });
     }
   }
-  return { html: parser.parse(tokens), sections: [...headings.values()].filter(h => h.label) };
+  return { parser, tokens, headings };
 }
 
 export function renderDocument(markdown: string, opts: RenderOptions = {}) {
-  return render(markdown, opts, true);
+  const { parser, tokens, headings } = parseMarkdown(markdown, opts, true);
+  return { html: parser.parse(tokens), sections: [...headings.values()].filter(h => h.label) };
 }
 
 export function renderMarkdown(markdown: string, opts: RenderOptions = {}): string {
-  return render(markdown, opts, false).html;
+  const { parser, tokens } = parseMarkdown(markdown, opts, false);
+  return parser.parse(tokens);
+}
+
+/** Section spans include the heading and all of its subsections. */
+export function documentSections(markdown: string, opts: RenderOptions, bytes: number) {
+  const starts: number[] = [];
+  const { tokens, headings } = parseMarkdown(markdown, opts, true, starts);
+  type Span = DocumentSection & { offset: number; endOffset: number };
+  const sections: Span[] = [];
+  const parents: Span[] = [];
+
+  // Marked counts UTF-16 units after normalising CRLF and CR to LF. Walk the
+  // source once, restoring each lost CR before counting the original bytes.
+  const encoder = new TextEncoder();
+  let previous = 0, offset = 0, skipped = 0, crlf = markdown.indexOf("\r\n");
+  for (const [i, token] of tokens.entries()) {
+    if (token.type !== "heading") continue;
+    const heading = headings.get(token as Tokens.Heading)!;
+    const start = starts[i]!;
+    while (crlf !== -1 && crlf < start + skipped) {
+      skipped++;
+      crlf = markdown.indexOf("\r\n", crlf + 2);
+    }
+    offset += encoder.encode(markdown.slice(previous, start + skipped)).length;
+    previous = start + skipped;
+    while (parents.length && parents.at(-1)!.depth >= heading.depth) parents.pop()!.endOffset = offset;
+    if (heading.label) {
+      const span = { ...heading, offset, endOffset: bytes };
+      parents.push(span);
+      sections.push(span);
+    }
+  }
+  return sections;
 }

@@ -17,6 +17,8 @@ If you remember a phrase but have lost the reference, ask your agent to [find th
 
 An agent with complete copies of selected documents can [refresh those copies](docs/best-practices.md#refreshing-copies-you-already-have) in one call. `read_documents` can skip sending unchanged Markdown.
 
+An agent can [read one section](docs/best-practices.md#reading-one-section) of a long report and link to the exact heading in the saved draft.
+
 Ask an agent to [compare two saved versions](docs/best-practices.md#comparing-two-revisions) of a document. The read-only `compare_document` tool returns changed lines and a link to the same comparison on the website.
 
 Change events are delivered to ChatGPT through MCP events (signed webhooks, built into the server) and to Claude Code through channels (a small local bridge). Other clients poll the change feed.
