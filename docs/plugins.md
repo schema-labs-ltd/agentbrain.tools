@@ -60,4 +60,18 @@ plugins/agentbrain/
   assets/icon.svg
 ```
 
-Keep the two manifests' names, versions and server URLs in step; `test/plugins.test.ts` checks this. Bump the version in both manifests and both marketplace entries when the skill or server changes, and validate with `claude plugin validate .`.
+## Checking a release
+
+When you change the skill or the server's tools, increase the same semantic version in both manifests and both marketplace entries. Run `npm run sync-guide` after editing the skill. The plugin tests check all four version fields, both server URLs, the packaged icon files and guide parity.
+
+To check committed changes locally with Node.js, Git and the Claude Code CLI, run the following from the repository root. Replace `origin/main` if the base of the change is different.
+
+```sh
+npm ci
+npm test -- test/plugins.test.ts test/plugin-version.test.ts
+node --experimental-strip-types scripts/plugin-version.ts "$(git merge-base origin/main HEAD)"
+claude plugin validate .
+claude plugin validate ./plugins/agentbrain
+```
+
+The `plugin` CI job compares the candidate against the base commit. Changes under `plugins/` or to the generated guide require a newer release, including renames and deletions. Editing only the marketplace metadata can keep the current release. CI installs a pinned Linux CLI separately in `scripts/claude-cli`, runs both local validations and needs no Claude account. Publishing to the Claude plugin directory has [additional release decisions](../README.md), including the licence.

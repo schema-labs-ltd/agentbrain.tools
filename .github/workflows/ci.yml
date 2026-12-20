@@ -19,6 +19,7 @@ jobs:
       browser: ${{ steps.select.outputs.browser }}
       channel: ${{ steps.select.outputs.channel }}
       events: ${{ steps.select.outputs.events }}
+      plugin: ${{ steps.select.outputs.plugin }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -46,6 +47,42 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  plugin:
+    needs: changes
+    if: needs.changes.outputs.plugin == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            scripts/claude-cli/package-lock.json
+      - run: npm ci --ignore-scripts
+      - name: Check the release version against the base revision
+        env:
+          BASE_SHA: ${{ needs.changes.outputs.base }}
+        run: node --experimental-strip-types scripts/plugin-version.ts "$BASE_SHA"
+      - name: Install the pinned Claude Code validator
+        run: npm ci --prefix scripts/claude-cli --ignore-scripts --no-audit --no-fund
+      - name: Validate the marketplace and plugin without signing in
+        env:
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+          CLAUDE_CONFIG_DIR: ${{ runner.temp }}/claude-check
+          DISABLE_AUTOUPDATER: "1"
+        run: |
+          claude=scripts/claude-cli/node_modules/@anthropic-ai/claude-code-linux-x64/claude
+          "$claude" plugin validate .
+          "$claude" plugin validate ./plugins/agentbrain
 
   website-browser:
     needs: changes
@@ -191,7 +228,7 @@ jobs:
 
   verify:
     if: always()
-    needs: [changes, test, docker, terraform, website-browser]
+    needs: [changes, test, docker, terraform, website-browser, plugin]
     runs-on: ubuntu-latest
     permissions:
       contents: read

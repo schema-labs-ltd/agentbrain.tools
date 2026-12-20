@@ -46,11 +46,24 @@ describe("CI selection", () => {
   it("skips the Docker receiver for docs or unrelated tests", () => {
     expect(selectChecks(["docs/events.md", "test/website.browser.ts", "src/channel/main.ts"]).events).toBe(false);
   });
+
+  it.each(["plugins/agentbrain/skills/agent-brain/SKILL.md", "plugins/agentbrain/assets/icon.svg", "plugins/agentbrain/.mcp.json",
+    ".agents/plugins/marketplace.json", ".claude-plugin/marketplace.json", "src/core/guide.ts", "src/core/mcp.ts",
+    "scripts/sync-guide.ts", "scripts/plugin-version.ts", "scripts/claude-cli/package-lock.json", "test/plugins.test.ts", "test/plugin-version.test.ts",
+    ".github/workflows/ci.yml", "package-lock.json",
+  ])("validates the packaged plugin for %s", (path) => {
+    expect(selectChecks([path]).plugin).toBe(true);
+  });
+
+  it("skips CLI installation for unrelated changes", () => {
+    expect(selectChecks(["docs/events.md", "src/core/site.ts", "src/channel/main.ts"]).plugin).toBe(false);
+  });
 });
 
 describe("overall CI result", () => {
   const needs = {
-    changes: { result: "success", outputs: { upgrade: "true", browser: "true", channel: "true", events: "true" } },
+    changes: { result: "success", outputs: { upgrade: "true", browser: "true", channel: "true", events: "true", plugin: "true" } },
+    plugin: { result: "success" },
     docker: { result: "success", outputs: { upgrade: "success", channel: "success", events: "success" } },
     "website-browser": { result: "success" },
     test: { result: "success" },
@@ -60,7 +73,8 @@ describe("overall CI result", () => {
   it("accepts a complete run or an intentional skip", () => {
     expect(() => verify(needs)).not.toThrow();
     expect(() => verify({
-      ...needs, changes: { result: "success", outputs: { upgrade: "false", browser: "false", channel: "false", events: "false" } },
+      ...needs, changes: { result: "success", outputs: { upgrade: "false", browser: "false", channel: "false", events: "false", plugin: "false" } },
+      plugin: { result: "skipped" },
       docker: { result: "success", outputs: { upgrade: "skipped", channel: "skipped", events: "skipped" } },
       "website-browser": { result: "skipped" },
     })).not.toThrow();
@@ -70,6 +84,7 @@ describe("overall CI result", () => {
     expect(() => verify({ ...needs, docker: { result } })).toThrow("docker");
     expect(() => verify({ ...needs, terraform: { result } })).toThrow("terraform");
     expect(() => verify({ ...needs, "website-browser": { result } })).toThrow("website-browser");
+    expect(() => verify({ ...needs, plugin: { result } })).toThrow("plugin");
     expect(() => verify({ ...needs, docker: { result: "success", outputs: { upgrade: result } } })).toThrow("upgrade");
     expect(() => verify({ ...needs, docker: { result: "success", outputs: { upgrade: "success", channel: result } } })).toThrow("channel-stdio");
     expect(() => verify({ ...needs, docker: { result: "success", outputs: { ...needs.docker.outputs, events: result } } })).toThrow("docker-events");
@@ -77,6 +92,8 @@ describe("overall CI result", () => {
 
   it("fails closed on missing jobs, selectors or step results", () => {
     expect(() => verify({})).toThrow("changes");
+    expect(() => verify({ ...needs, plugin: { result: "" } })).toThrow("plugin");
+    expect(() => verify({ ...needs, changes: { result: "success", outputs: { upgrade: "true", browser: "true", channel: "true", events: "true" } } })).toThrow("plugin selection");
     expect(() => verify({ ...needs, changes: { result: "success" } })).toThrow("upgrade");
     expect(() => verify({ ...needs, docker: { result: "success" } })).toThrow("upgrade");
     expect(() => verify({ ...needs, docker: { result: "success", outputs: { upgrade: "success" } } })).toThrow("channel-stdio");
