@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "copy-image-markdown",
+    type: "fixed",
+    title: "Copy image references with punctuation in the title",
+    text: "Brackets, backslashes or line breaks in a title could turn a picture into plain text. Open the picture in the task gallery and copy the Markdown again. Use it in a document on the same task.",
+  },
+  {
+    date: "2026-12-20",
     id: "requests-across-projects",
     type: "new",
     title: "See outstanding agent requests across projects",

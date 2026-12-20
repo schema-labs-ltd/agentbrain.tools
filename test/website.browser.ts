@@ -110,6 +110,59 @@ test("sign in, browse revisions, read wide Markdown and sign out", async ({ page
   }
 });
 
+test.describe("Images without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+  test("copies the image reference into a document and follows the picture", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const { reference } = (await call("create_brain", { project: "Survey", title: "Test prints" })).body;
+    const task = base + "/brains/" + reference.slice("agentBrain:".length).replace(".", "/");
+    const title = 'Sample [2 & "A" <west> 🌱 \\';
+    const description = "Black and white print test";
+    // A 1200 × 240 one-bit PNG. Its natural width exceeds both page layouts.
+    const data_base64 = "iVBORw0KGgoAAAANSUhEUgAABLAAAADwAQAAAAA4TaAdAAAAtklEQVR42u3asQ0AMAgDsPz/NBVPIIrMlNEKa1J96duUgoWFhYWFhYWFhYWFhYWFhYWFhYWFhXWSpTIsLCwsLCwsLCwsLCwsLCwsLCwsLCysuaQoLCwsLCwsLCwsLCwsLCwsLCwsLCwsLHt5LCwsLCwsLCwsLCwsLCwsLCwsLCwsLHt5/8PCwsLCwsLCwsLCwsLCwsLCwsLCwsKyl8fCwsLCwsLCwsLCwsLCwsLCwsLCwsL6gvUAyJANyy6dsXQAAAAASUVORK5CYII=";
+    const { image } = (await call("upload_image", { reference, title, description, data_base64 })).body;
+    const detail = task + "/images/" + image.id;
+    const raw = detail + "/raw";
+    const anonymous = await page.request.get(raw, { maxRedirects: 0 });
+    expect(anonymous.status()).toBe(303);
+    expect(anonymous.headers()["location"]).toMatch(/^\/login\?/);
+    await page.goto(task);
+    await signIn(page);
+    const thumb = page.locator(".gallery").getByRole("img", { name: description });
+    await thumb.scrollIntoViewIfNeeded();
+    await expect(thumb).toHaveJSProperty("naturalWidth", 1200);
+    await checkPage(page);
+    await page.locator(".gallery").getByRole("link").press("Enter");
+    await expect(page).toHaveURL(detail);
+    const picture = page.getByRole("img", { name: description });
+    await expect(picture).toHaveJSProperty("naturalHeight", 240);
+    const example = page.getByRole("textbox", { name: "Markdown for a document on this task" });
+    await expect(example).not.toBeEditable();
+    await example.press("ControlOrMeta+a");
+    const markdown = await example.evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd));
+    expect(markdown).toBe(await example.inputValue());
+    expect(markdown).toContain(`](image:${image.id})`);
+    expect(markdown).not.toContain(image.url);
+    await expect(page.locator("code.ref")).toHaveText(image.url);
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("image-reference.png"), fullPage: true });
+
+    await call("create_document", { reference, title: "Print guide", markdown });
+    await page.getByRole("link", { name: "Test prints" }).press("Enter");
+    await page.getByRole("link", { name: /Print guide.*Revision 1/ }).press("Enter");
+    const article = page.getByRole("article");
+    const inline = article.getByRole("img");
+    await expect(inline).toHaveAttribute("alt", title);
+    await expect(inline).toHaveJSProperty("src", raw);
+    await expect(inline).toHaveJSProperty("naturalWidth", 1200);
+    await expect(article.locator("west")).toHaveCount(0);
+    await checkPage(page);
+    await article.getByRole("link").press("Enter");
+    await expect(page).toHaveURL(detail);
+    await expect(example).toHaveValue(markdown);
+  });
+});
+
 test.describe("API keys without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
   test("confirms revoking one API key from the keyboard", async ({ page, site }, info) => {

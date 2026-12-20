@@ -1,7 +1,7 @@
 import { FAVICON_LINK } from "./assets.js";
 import { clerkScripts, type ClerkPage } from "./clerkui.js";
 import { SEARCH_MAX_LENGTH, type SearchHit, type SearchResults } from "./search.js";
-import { escapeHtml as esc, renderMarkdown, safeHref } from "./markdown.js";
+import { escapeHtml as esc, imageReference, renderMarkdown, safeHref } from "./markdown.js";
 import type { ApiKeySummary } from "./apikeys.js";
 import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisions.js";
 import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
@@ -109,6 +109,7 @@ details.source pre { margin:0; border-radius:0 0 12px 12px; border:0; border-top
 .gallery .desc { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; font-size:14px; }
 .figure { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; margin:0 0 16px; text-align:center; }
 .figure img { max-width:100%; height:auto; border-radius:6px; background:var(--soft); }
+#image-markdown { width:100%; margin-top:6px; color:inherit; field-sizing:content; resize:vertical; }
 .md a.brain-image { display:inline-block; }
 .navlink { font-size:14px; font-weight:600; color:var(--muted); text-decoration:none; white-space:nowrap; }
 .navlink:hover, .navlink[aria-current] { color:var(--accent); text-decoration:underline; text-underline-offset:4px; }
@@ -917,7 +918,8 @@ export function imagePage(user: SiteUser, brain: BrainSummary, i: ImageSummary):
 ${i.description ? `<p class="lead">${esc(i.description)}</p>` : ""}
 <div class="meta"><span>${esc(imageType(i.mimeType))}</span>${dimensions(i) ? `<span>${dimensions(i)}</span>` : ""}<span>${size(i.bytes)}</span><span>Revision ${i.revision}</span><span>Updated ${when(i.updatedAt)}</span></div>
 <figure class="figure"><a href="${esc(raw)}"><img src="${esc(raw)}" alt="${esc(i.description || i.title)}"></a></figure>
-<p class="lead">Reference it from a document as <code>![${esc(i.title)}](image:${esc(i.id)})</code></p>
+<label for="image-markdown">Markdown for a document on this task</label>
+<textarea class="ref" readonly rows="3" id="image-markdown">${esc(imageReference(i.id, i.title))}</textarea>
 <p class="lead">Public link, for GitHub and other tools (anyone with it can view the image):</p>
 <code class="ref">${esc(i.url)}</code>`,
     user,

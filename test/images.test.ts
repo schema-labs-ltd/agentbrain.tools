@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { BrainError } from "../src/core/errors.js";
 import { base64ToBytes, bytesToBase64, detectImage } from "../src/core/images.js";
-import { renderMarkdown } from "../src/core/markdown.js";
+import { escapeHtml, imageReference, renderMarkdown } from "../src/core/markdown.js";
 import { migrate } from "../src/core/schema.js";
+import { imagePage } from "../src/core/site.js";
 import { BrainStore, DEFAULT_LIMITS, IMAGE_LINK_TTL_MS, type Actor } from "../src/core/store.js";
 import { openSqlite } from "../src/node/sqlite.js";
 import { BASE, connect, OWNER, signIn, testInstance } from "./helpers.js";
@@ -459,10 +460,38 @@ describe("public image links", () => {
 });
 
 describe("markdown image references", () => {
+  it("renders the copyable example as a single picture even when the title contains Markdown", () => {
+    const { store, a1, ref } = setup();
+    const imageBase = "/brains/p/b/images";
+    const names = [
+      "Draft [v2", "Field ] notes", "North \\", "View [evening]", "C:\\[Users]\\fern", "Lake\\\\camp",
+      "Line\n\r\nnotes", "Orchard `[East]` 🍏", "Map ](https://example.invalid/map.png) ![Trail", "Plain title",
+      'Text </textarea> "Map & track" <field>', "山 [trail] ’24", "Board\tand\u2028batten",
+      "\\".repeat(200), "]".repeat(200), "[".repeat(200),
+    ];
+    for (const title of names) {
+      const { image } = store.createImage(a1, ref, { title, data: PNG_1X1 });
+      const brain = store.getIndex(a1.userId, ref);
+      const picture = brain.images.find((item) => item.id === image.id)!;
+      expect(picture.title).toBe(title);
+      const page = imagePage(OWNER, brain, picture);
+      const code = imageReference(image.id, title);
+      expect(page).toContain(`id="image-markdown">${escapeHtml(code)}</textarea>`);
+      expect(code).not.toMatch(/[\r\n\t\u2028\u2029]/);
+      if (title === "Plain title") expect(code).toBe(`![Plain title](image:${image.id})`);
+      const html = renderMarkdown(code, { imageBase });
+      const url = `${imageBase}/${image.id}`;
+      const alt = escapeHtml(title.replace(/[\r\n\t\u2028\u2029]+/g, " "));
+      expect(html.trim(), title).toBe(`<p><a class="brain-image" href="${url}"><img src="${url}/raw" alt="${alt}" loading="lazy"></a></p>`);
+    }
+  });
+
   it("renders image:<id> from the brain and nothing without a base", () => {
     const html = renderMarkdown("![diagram](image:0123456789abcdef)", { imageBase: "/brains/p/b/images" });
     expect(html).toContain('<a class="brain-image" href="/brains/p/b/images/0123456789abcdef"><img src="/brains/p/b/images/0123456789abcdef/raw" alt="diagram"');
     expect(renderMarkdown("![diagram](image:0123456789abcdef)")).not.toContain("<img");
     expect(renderMarkdown("![x](image:../../etc)", { imageBase: "/b" })).not.toContain("<img");
+    const path = renderMarkdown('![C:\\prints\\A & B](image:0123456789ABCDEF "Print")', { imageBase: "/b" });
+    expect(path).toContain('src="/b/0123456789abcdef/raw" alt="C:\\prints\\A &amp; B" title="Print"');
   });
 });
