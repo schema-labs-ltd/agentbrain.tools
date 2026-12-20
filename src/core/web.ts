@@ -9,6 +9,7 @@ import { extensionFor, imageHeaders } from "./images.js";
 import { BrainError } from "./errors.js";
 import { renderMarkdown } from "./markdown.js";
 import { SERVER_VERSION } from "./mcp.js";
+import { SEARCH_MAX_LENGTH } from "./search.js";
 import {
   apiKeysPage,
   type ApiKeysView,
@@ -21,6 +22,7 @@ import {
   messagePage,
   projectPage,
   projectsPage,
+  searchPage,
   SITE_HEADERS,
   type SiteUser,
 } from "./site.js";
@@ -112,7 +114,9 @@ export function registerWebsite(
     const user = await currentUser(c);
     if (!user) {
       const url = new URL(c.req.url);
-      return redirect(`/login?next=${encodeURIComponent(url.pathname + url.search)}`);
+      // Search terms are private. Resume at the form without copying them into the sign-in URL.
+      const next = url.pathname === "/search" ? "/search" : url.pathname + url.search;
+      return redirect(`/login?next=${encodeURIComponent(next)}`);
     }
     try {
       return await handler(c, user);
@@ -204,6 +208,21 @@ export function registerWebsite(
   });
 
   // ---------------------------------------------------------------- browsing
+
+  app.get(
+    "/search",
+    signedIn((c, user) => {
+      const query = (c.req.query("q") ?? "").trim();
+      const n = Number(c.req.query("page"));
+      const page = Number.isSafeInteger(n) && n > 0 && n <= 1_000_000 ? n : 1;
+      const tooLong = query.length > SEARCH_MAX_LENGTH;
+      const results = query && !tooLong ? store.search(user.userId, query, page) : undefined;
+      return new Response(searchPage(user, query, page, results), {
+        status: tooLong ? 400 : 200,
+        headers: { ...SITE_HEADERS, "cache-control": "no-store" },
+      });
+    }),
+  );
 
   app.get(
     "/projects/:token",

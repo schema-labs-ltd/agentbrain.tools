@@ -12,7 +12,16 @@ Every image also has a public link, `/i/<token>.<ext>`, that anyone can open wit
 - **Documents:** the rendered Markdown, the Markdown source, and the revision history. Older revisions that are still kept can be opened from the history list.
 - **Closed tasks:** listed with their closing time. Closing deletes a brain's documents, so there is nothing else to show.
 
-Nothing on the website changes a brain. The only forms are sign-in, sign-out and the **API keys** page, where you create and revoke keys for agents that cannot sign in through a browser (see [API keys](api-keys.md)).
+Browsing and searching never change a brain. The only forms that submit changes are sign-in, sign-out and the **API keys** page, where you create and revoke keys for agents that cannot sign in through a browser (see [API keys](api-keys.md)).
+
+## Search
+
+Use the search box on **Projects** or choose **Search** from the header. Enter a phrase and press Enter to search your project names, active task titles and descriptions, and current document titles, descriptions and Markdown source. Choose a result to open it. Use Back to return to the list.
+
+- Search looks for one literal phrase of up to 120 characters. It ignores case for A to Z. Punctuation, including `%` and `_`, has no special meaning.
+- Paste an `agentBrain:<project>.<task>` reference to find its task directly. References without the prefix and legacy `agentBrain:<task>` references work too. A closed, unknown or other account's reference gives no results.
+- Each page shows up to 20 matches. Exact names come first, then partial names, descriptions and document text. Excerpts show the first match in plain text. Old revisions, deleted documents, closed tasks, requests and images are excluded.
+- The server reads your account's current records on each search. It stores no search history or separate index. Results use `Cache-Control: no-store`. The phrase is in the URL and can appear in browser history or a proxy's logs. Agent Brain leaves it out of its own access log and the redirect to sign-in.
 
 ## Signing in
 
@@ -47,4 +56,4 @@ Long names wrap in lists and breadcrumbs. On small screens, wide tables and long
 
 With OpenSSL installed, run `npm ci`, `npx playwright install --with-deps chromium --only-shell` and `npm run test:browser`. To use an existing Chromium installation, set `CHROMIUM_PATH` to its executable and omit the download.
 
-The checks start a local HTTPS server with an in-memory database and a temporary certificate. They seed synthetic data through MCP and exercise sign-in, navigation, document history, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.
+The checks start a local HTTPS server with an in-memory database and a temporary certificate. They seed synthetic data through MCP and exercise sign-in, search, navigation, document history, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.
