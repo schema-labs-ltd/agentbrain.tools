@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { authorize, BASE, connect, registerClient, signIn, testInstance } from "./helpers.js";
+import { authorize, BASE, connect, OWNER, registerClient, signIn, testInstance } from "./helpers.js";
 
 describe("OAuth", () => {
   it("publishes protected resource and authorization server metadata", async () => {
@@ -47,6 +47,48 @@ describe("OAuth", () => {
     const location = new URL(res.headers.get("location")!);
     expect(location.searchParams.get("error")).toBe("access_denied");
     expect(location.searchParams.get("state")).toBe("xyz");
+  });
+
+  it("accepts only one decision on overlapping submissions of the same consent form", async () => {
+    const { fetch, sql, oauth } = testInstance();
+    const { client_id } = await registerClient(fetch, "Double click");
+    const { requestId, verifier, redirect } = await authorize(fetch, client_id, { password: "mistyped" });
+    const submit = () => fetch(BASE + "/authorize", {
+      method: "POST", body: new URLSearchParams({ ...OWNER, request_id: requestId, decision: "allow" }), redirect: "manual",
+    });
+    const responses = await Promise.all([submit(), submit()]);
+    expect(responses.map((r) => r.status).sort()).toEqual([302, 400]);
+    expect(sql.all("SELECT client_id FROM oauth_codes")).toEqual([{ client_id }]);
+    const location = new URL(responses.find((r) => r.status === 302)!.headers.get("location")!);
+    expect(location.searchParams.get("state")).toBe("xyz");
+    const grant = await oauth.exchangeCode(client_id, location.searchParams.get("code")!, verifier, redirect, null);
+    await oauth.revoke(client_id, grant.access_token);
+    const expired = responses.find((r) => r.status === 400)!;
+    expect(expired.headers.has("location")).toBe(false);
+    expect(expired.headers.get("cache-control")).toContain("no-store");
+    const message = await expired.text();
+    expect(message).toContain("Start again from your agent");
+    for (const value of [requestId, OWNER.email, OWNER.password]) expect(message.includes(value)).toBe(false);
+    expect((await submit()).status).toBe(400);
+    expect(sql.all("SELECT client_id FROM oauth_codes")).toEqual([]);
+  });
+
+  it.each(["consume", "insert"])("keeps the consent form usable after an interrupted %s", async (step) => {
+    const { fetch, sql, oauth, store } = testInstance();
+    const { client_id } = await registerClient(fetch, "Interrupted save");
+    const { requestId } = await authorize(fetch, client_id, { password: "mistyped" });
+    const pending = oauth.getPendingRequest(requestId)!;
+    const user = store.findUserByEmail(OWNER.email)!.id;
+    const operation = step === "consume" ? "DELETE ON oauth_requests" : "INSERT ON oauth_codes";
+    sql.run(`CREATE TEMP TRIGGER interrupt_consent BEFORE ${operation}
+             BEGIN SELECT RAISE(ABORT, 'interrupted consent'); END`);
+    await expect(oauth.issueCode(pending, user)).rejects.toThrow("interrupted consent");
+    expect(sql.all("SELECT client_id FROM oauth_codes")).toEqual([]);
+    expect(oauth.getPendingRequest(requestId)).toEqual(pending);
+    sql.run("DROP TRIGGER interrupt_consent");
+    expect(await oauth.issueCode(pending, user)).toBeTruthy();
+    expect(oauth.getPendingRequest(requestId)).toBeUndefined();
+    expect(sql.all("SELECT client_id FROM oauth_codes")).toEqual([{ client_id }]);
   });
 
   it("rejects a reused authorization code and a wrong PKCE verifier", async () => {

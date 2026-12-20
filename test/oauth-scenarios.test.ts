@@ -8,6 +8,7 @@ describe("OAuth scenarios on a disposable instance", () => {
     await checkOAuthScenarios({ base: BASE, fetch }, OWNER);
     expect(sql.all("SELECT kind FROM oauth_tokens WHERE revoked = 0")).toEqual([]);
     expect(sql.all("SELECT id FROM oauth_requests")).toEqual([]);
+    expect(sql.all("SELECT client_id FROM oauth_codes")).toEqual([]);
     expect(sql.all("SELECT id FROM brains")).toEqual([]);
   });
 

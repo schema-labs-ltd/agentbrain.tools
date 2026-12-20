@@ -108,7 +108,7 @@ With Docker Compose 2.24.4 or newer and port 8787 free, run `npm ci`, `docker bu
 
 The Docker check and `npm test` share MCP scenarios for the tool list, packaged guide, project and task references, safe retries, document history and closure. Ten concurrent edits from the same document revision must produce one committed edit and nine conflicts. The tests read back the winning edit and a second agent's patch, compare the history and change feed, and check the export. They also test the inline image and HTTP size limits. These checks use disposable accounts and never run against the public service.
 
-Both targets also check OAuth registration, consent and denial, the five-attempt limit on one consent form, single-use codes, PKCE, read-only access and the token's intended resource. The checks rotate a refresh token and verify that reusing the old one ends that grant while an independent grant still works. They then revoke the independent grant and check that the next MCP request is refused. No third-party identity provider or live credential is involved.
+Both targets also check OAuth registration, consent and denial, the five-attempt limit on one consent form, single-use codes, PKCE, read-only access and the token's intended resource. Submitting one consent form twice at the same time must produce one usable code and one expired form. The checks rotate a refresh token and verify that reusing the old one ends that grant while an independent grant still works. They then revoke the independent grant and check that the next MCP request is refused. No third-party identity provider or live credential is involved.
 
 ### Testing OAuth client metadata
 
