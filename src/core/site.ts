@@ -7,6 +7,7 @@ import { KEY_LIFETIMES, type ApiKeySummary } from "./apikeys.js";
 import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisions.js";
 import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
 import { NEWS_FEED } from "./rss.js";
+import type { BrowserSessions } from "./websession.js";
 import { PROJECT_SCOPES, SCOPES, type ConnectionList } from "./oauth.js";
 import { ACTIVE_REQUEST_STATUSES, PROJECT_PAGE_SIZE, type ProjectListQuery, type ProjectQuery, REQUEST_LIMITS, REQUEST_STATUSES, type AgentRequestList, type AgentRequestQuery, type RequestStatus } from "./store.js";
 import type { AccountActivity, ActivityHistory, ActivityItem, ActivityQuery, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo, SearchLocation, WebsiteRequest } from "./store.js";
@@ -445,7 +446,7 @@ export function projectsPage(user: SiteUser, projects: ProjectOverview[], total:
         .join("")}</ul>`
     : `<p class="empty">${empty}</p>`;
   return page("Projects", `<h1>Projects</h1><p class="lead">Signed in as ${esc(user.email)}. Only agents can change your tasks.</p>
-<nav class="account-links" aria-label="Account"><a href="/activity">Recent activity</a><a href="/requests">Agent requests</a><a href="/connections">Connected agents</a></nav>
+<nav class="account-links" aria-label="Account"><a href="/activity">Recent activity</a><a href="/requests">Agent requests</a><a href="/connections">Connected agents</a><a href="/sessions">Browser sessions</a></nav>
 ${searchForm("")}${tabs}${pages}${items}${pages}`, user, { styles: LIST_STYLE });
 }
 
@@ -1164,6 +1165,40 @@ const CONFIRM_STYLE = `
 .disconnect p { margin:10px 0; font-size:15px; }
 .disconnect button { background:var(--err); border-color:var(--err); color:var(--card); }
 `;
+
+const SESSION_STYLE = CONFIRM_STYLE + `
+.session-times { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr)); gap:12px; margin:12px 0 0; }
+.session-times dt { color:var(--muted); font-size:14px; }
+.session-times dd { margin:2px 0 0; font-variant-numeric:tabular-nums; }
+.panel .session-summary { color:var(--muted); font-size:15px; margin:4px 0 12px; }
+.disconnect summary:focus-visible, .disconnect button:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+`;
+
+export function browserSessionsPage(user: SiteUser, sessions: BrowserSessions, clerk: boolean, ended: boolean): string {
+  const { started, expires, others } = sessions;
+  const confirm = `<p class="session-summary">Each sign-in counts as a session. One device can have several.</p>
+<details class="disconnect">
+<summary class="btn danger"><span class="start">Sign out other browsers…</span><span class="cancel">Cancel</span></summary>
+<form method="post" action="/sessions">
+<p id="impact">End all other Agent Brain website sessions for <bdi>${esc(user.email)}</bdi>? This browser stays signed in. Other browsers will need to sign in again on their next request. Pages already open can remain visible.</p>
+<button class="btn" type="submit" name="confirm" value="others" aria-describedby="impact">End other sessions</button>
+</form></details>`;
+  return page(
+    "Browser sessions",
+    `${crumbs([{ href: "/", label: "Projects" }, { label: "Browser sessions" }])}
+<h1>Browser sessions</h1>
+<p class="lead">Website sign-ins for <bdi>${esc(user.email)}</bdi></p>
+${ended && !others ? '<p class="notice" role="status">This browser is still signed in. It is your only active website session.</p>' : ""}
+<section class="panel"><h2>This browser</h2>
+<dl class="session-times"><div><dt>Signed in</dt><dd>${when(started, true)}</dd></div>
+<div><dt>Expires</dt><dd>${when(expires, true)}</dd></div></dl></section>
+<section class="panel"><h2>${others ? plural(others, "other active session") : "No other active sessions"}</h2>
+${others ? confirm : ""}</section>
+${clerk ? '<p>Ending Agent Brain sessions leaves Clerk signed in. A browser still signed in to Clerk can reconnect. Manage those sessions in Clerk.</p>' : ""}
+<p class="muted">This only affects the website. Manage <a href="/connections">connected agents</a> and <a href="/keys">API keys</a> separately.</p>`,
+    user, { styles: SESSION_STYLE },
+  );
+}
 
 const CONNECTION_STYLE = CONFIRM_STYLE + `
 .connection h2 { margin:0; font-size:18px; }

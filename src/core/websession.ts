@@ -7,6 +7,12 @@ export const WEB_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const WEB_LOGIN_MAX_FAILURES = 10;
 export const WEB_LOGIN_WINDOW_MS = 15 * 60 * 1000;
 
+export interface BrowserSessions {
+  started: string;
+  expires: string;
+  others: number;
+}
+
 /** Browser sessions for the read-only website, stored as hashes of random cookie values. */
 export class WebSessionService {
   constructor(
@@ -44,6 +50,36 @@ export class WebSessionService {
   async destroy(token: string | undefined): Promise<void> {
     if (!token) return;
     this.sql.run(`DELETE FROM web_sessions WHERE token_hash = ?`, await sha256Hex(token));
+  }
+
+  async describe(userId: string, token: string | undefined): Promise<BrowserSessions | undefined> {
+    if (!token) return undefined;
+    const hash = await sha256Hex(token);
+    const now = this.now();
+    // Count active sign-ins and subtract the current one in the same statement.
+    const row = one<{ created_at: number; expires_at: number; others: number }>(
+      this.sql,
+      `SELECT created_at, expires_at,
+         (SELECT COUNT(*) - 1 FROM web_sessions WHERE user_id = ? AND expires_at > ?) AS others
+       FROM web_sessions WHERE token_hash = ? AND user_id = ? AND expires_at > ?`,
+      userId, now, hash, userId, now,
+    );
+    if (!row) return undefined;
+    return { started: new Date(row.created_at).toISOString(), expires: new Date(row.expires_at).toISOString(), others: row.others };
+  }
+
+  async endOthers(userId: string, token: string | undefined): Promise<boolean> {
+    if (!token) return false;
+    const hash = await sha256Hex(token);
+    return this.sql.transaction(() => {
+      // The confirming browser may itself have been signed out while the form was being read.
+      const now = this.now();
+      const current = one(this.sql,
+        "SELECT 1 FROM web_sessions WHERE token_hash = ? AND user_id = ? AND expires_at > ?", hash, userId, now);
+      if (!current) return false;
+      this.sql.run("DELETE FROM web_sessions WHERE user_id = ? AND expires_at > ? AND token_hash <> ?", userId, now, hash);
+      return true;
+    });
   }
 
   /** True while the address may still try to sign in. */

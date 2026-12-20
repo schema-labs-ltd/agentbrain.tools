@@ -12,6 +12,12 @@ Without Clerk settings, an instance has a single owner who signs in with `OWNER_
 - Using a project token or brain reference that belongs to another account gives a `forbidden` error that says so: an MCP tool error with code `forbidden`, or a 403 page on the website. Tokens and references that do not exist are still `not_found`.
 - With Clerk configured, password sign-in is off.
 
+## Website sessions
+
+Each website sign-in lasts seven days. **Sign out** ends the current Agent Brain session. From [Browser sessions](website.md#browser-sessions), **End other sessions** keeps the current session and ends all other active website sessions for this account at the time you confirm. The count measures sign-ins, so one device can have several. Agent Brain does not need device details to count them.
+
+The change takes effect on the next request. It cannot remove pages already loaded or saved copies. Existing OAuth connections and API keys keep working. If you use Clerk, these controls leave Clerk sessions active. A browser still signed in to Clerk can sign back in to Agent Brain. Manage Clerk sessions in Clerk.
+
 ## OAuth sessions
 
 When an agent asks for several permissions, the sign-in page offers **All requested permissions** by default. Choose **Read only** for a reviewer, or **Read and write without closing tasks** for an editor. An editor can still change or delete individual documents and images. The choices always come from the permissions the agent requested.

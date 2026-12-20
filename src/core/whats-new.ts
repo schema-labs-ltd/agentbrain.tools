@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "browser-sessions",
+    type: "new",
+    title: "Sign out other browsers",
+    text: "Open Browser sessions from Projects to check when your sign-in expires and end your other Agent Brain website sessions. This browser, connected agents and API keys stay connected.",
+  },
+  {
+    date: "2026-12-20",
     id: "replace-image-url",
     type: "new",
     title: "Replace a public image link",

@@ -214,6 +214,24 @@ describe("website sign-in with Clerk", () => {
     expect((await webLogin(t, await clerk.token("user_a"))).status).toBe(303);
   });
 
+  it("ends only the other Agent Brain website sessions and explains that Clerk can reconnect", async () => {
+    const clerk = await fakeClerk();
+    const t = clerkInstance(clerk);
+    clerk.users.set("user_a", { id: "user_a", email: "a@example.com" });
+    const open = async () => cookieFor(t, await clerk.token("user_a"));
+    const here = await open();
+    const other = await open();
+    const get = (cookie: string) => t.fetch(BASE + "/sessions", { headers: { cookie }, redirect: "manual" });
+    expect(await (await get(here)).text()).toContain("leaves Clerk signed in");
+    const out = await t.fetch(BASE + "/sessions", {
+      method: "POST", body: new URLSearchParams({ confirm: "others" }), headers: { cookie: here, origin: BASE },
+    });
+    expect(out.headers.get("location")).toBe("/sessions?ended=1");
+    expect((await get(here)).status).toBe(200);
+    expect((await get(other)).status).toBe(303);
+    expect((await get(await open())).status).toBe(200);
+  });
+
   it("signs the browser out of Clerk after signing out", async () => {
     const clerk = await fakeClerk();
     const t = clerkInstance(clerk);
