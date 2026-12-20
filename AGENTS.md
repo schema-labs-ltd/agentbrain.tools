@@ -26,12 +26,14 @@ npm run smoke       # writes to AGENTBRAIN_URL; see docs/self-hosting.md
 docker build -t agentbrain:ci .
 npm run test:docker # Compose checks on 127.0.0.1:8787 with a disposable volume
 npm run test:upgrade # needs agentbrain:base and agentbrain:ci images
+npm run test:browser # requires OpenSSL and Playwright Chromium, see docs/website.md
 ```
 
 CI runs these checks on every PR:
 
 - **changes:** selects additional checks using the PR base or the previous push to main.
 - **test:** typecheck, test and build.
+- **website-browser:** for server, browser or shared build changes, checks the website over local HTTPS in Chromium on desktop and phone layouts.
 - **docker:** builds the image and checks its size, Compose configuration, `HEALTHCHECK`, `/healthz`, anonymous endpoints, smoke test, storage, restart and graceful shutdown. Server, container, build and workflow changes also run the [upgrade check](docs/self-hosting.md#testing-an-upgrade).
 - **terraform:** `fmt` and `validate`, then plans production and refuses deletes or replacements.
 - **verify:** always runs and checks every required job and selected step. Keep the path rules and tests in `scripts/checks.ts` and `test/checks.test.ts` in step with the workflow.

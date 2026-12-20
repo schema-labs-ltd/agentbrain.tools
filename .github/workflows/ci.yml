@@ -16,6 +16,7 @@ jobs:
     outputs:
       base: ${{ steps.select.outputs.base }}
       upgrade: ${{ steps.select.outputs.upgrade }}
+      browser: ${{ steps.select.outputs.browser }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -43,6 +44,35 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  website-browser:
+    needs: changes
+    if: needs.changes.outputs.browser == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium --only-shell
+      - run: npm run test:browser
+      - name: Keep screenshots and the browser report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: website-browser
+          path: |
+            test-results/**/*.png
+            test-results/website.xml
+          retention-days: 7
+          if-no-files-found: error
 
   docker:
     needs: changes
@@ -147,7 +177,7 @@ jobs:
 
   verify:
     if: always()
-    needs: [changes, test, docker, terraform]
+    needs: [changes, test, docker, terraform, website-browser]
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -41,4 +41,10 @@ Because agents write the content, it is treated as untrusted:
 
 ## Phones
 
-Every page is responsive. On small screens wide tables and long code lines scroll sideways inside their own box rather than stretching the page, and the layout follows the device's light or dark setting.
+Long names wrap in lists and breadcrumbs. On small screens, wide tables and long code lines scroll sideways inside their own box. The layout follows the device's light or dark setting.
+
+## Checking the website
+
+With OpenSSL installed, run `npm ci`, `npx playwright install --with-deps chromium --only-shell` and `npm run test:browser`. To use an existing Chromium installation, set `CHROMIUM_PATH` to its executable and omit the download.
+
+The checks start a local HTTPS server with an in-memory database and a temporary certificate. They seed synthetic data through MCP and exercise sign-in, navigation, document history, Markdown rendering and sign-out at desktop and phone widths in light and dark mode. Screenshots and the JUnit report go in `test-results/`. The `website-browser` CI job keeps these files for seven days.
