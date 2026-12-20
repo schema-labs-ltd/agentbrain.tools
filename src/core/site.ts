@@ -1,5 +1,6 @@
 import { FAVICON_LINK } from "./assets.js";
 import { clerkScripts, type ClerkPage } from "./clerkui.js";
+import { SEARCH_MAX_LENGTH, type SearchHit, type SearchResults } from "./search.js";
 import { escapeHtml as esc, renderMarkdown, safeHref } from "./markdown.js";
 import type { ApiKeySummary } from "./apikeys.js";
 import type { ActivityItem, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail } from "./store.js";
@@ -37,6 +38,10 @@ a { color:var(--accent); }
 .top form { margin:0; }
 .btn { display:inline-block; padding:8px 14px; min-height:40px; border-radius:8px; border:1px solid var(--line); background:transparent; color:var(--fg); font:inherit; font-size:14px; font-weight:600; cursor:pointer; text-decoration:none; }
 .btn.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-fg); }
+.search { display:flex; gap:8px; margin:16px 0 20px; }
+.search input { flex:1; min-width:0; padding:9px 12px; border:1px solid var(--line); border-radius:8px; background:var(--card); color:inherit; font:inherit; }
+.pages { display:flex; flex-wrap:wrap; align-items:center; gap:18px; margin:20px 0; }
+mark { background:var(--warn-bg); color:var(--fg); box-shadow:inset 0 -2px var(--warn-line); }
 .wrap { max-width:920px; margin:0 auto; padding:20px 16px 64px; }
 .crumbs { font-size:14px; color:var(--muted); margin:0 0 12px; display:flex; flex-wrap:wrap; gap:4px 6px; }
 .crumbs a { color:var(--muted); }
@@ -151,7 +156,8 @@ pre { background:var(--soft); border:1px solid var(--line); border-radius:10px; 
   body { font-size:16px; }
   h1 { font-size:22px; }
   .wrap { padding:14px 12px 48px; }
-  .top-in { padding:8px 12px; }
+  .top-in { padding:8px 12px; gap:10px; flex-wrap:wrap; }
+  .top .btn { padding:8px; }
   .md { padding:14px; border-radius:10px; }
   .md .anchor { display:none; }
   pre { font-size:12.5px; padding:12px; }
@@ -166,7 +172,7 @@ export interface SiteUser {
 
 function page(title: string, body: string, user?: SiteUser): string {
   const header = `<header class="top"><div class="top-in"><a class="brand" href="/">Agent Brain</a>${
-    user ? `<a class="navlink" href="/keys">API keys</a><form method="post" action="/logout"><button class="btn" type="submit">Sign out</button></form>` : ""
+    user ? `<a class="navlink" href="/search">Search</a><a class="navlink" href="/keys">API keys</a><form method="post" action="/logout"><button class="btn" type="submit">Sign out</button></form>` : ""
   }</div></header>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, nofollow"><meta name="referrer" content="same-origin">${FAVICON_LINK}<title>${esc(title)} · Agent Brain</title><style>${STYLE}</style></head><body>${header}<main class="wrap">${body}</main></body></html>`;
 }
@@ -257,7 +263,55 @@ export function projectsPage(user: SiteUser, projects: ProjectOverview[]): strin
         )
         .join("")}</ul>`
     : `<p class="empty">No projects yet. Ask an agent to create a brain and it will appear here.</p>`;
-  return page("Projects", `<h1>Projects</h1><p class="lead">Signed in as ${esc(user.email)}. Brains are read-only here: agents make every change.</p>${items}`, user);
+  return page("Projects", `<h1>Projects</h1><p class="lead">Signed in as ${esc(user.email)}. Brains are read-only here: agents make every change.</p>${searchForm("")}${items}`, user);
+}
+
+function searchForm(query: string): string {
+  return `<form class="search" role="search" method="get" action="/search">
+<input type="search" name="q" aria-label="Search projects, tasks and documents" placeholder="Search your work" value="${esc(query)}" maxlength="${SEARCH_MAX_LENGTH}" required>
+<button class="btn primary" type="submit">Search</button></form>`;
+}
+
+/** Match SQLite's ASCII case folding. Escape each part before adding highlighting. */
+function highlight(text: string, query: string): string {
+  const fold = (s: string) => s.replace(/[A-Z]/g, (c) => c.toLowerCase());
+  const start = fold(text).indexOf(fold(query));
+  if (start === -1) return esc(text);
+  const end = start + query.length;
+  return `${esc(text.slice(0, start))}<mark>${esc(text.slice(start, end))}</mark>${esc(text.slice(end))}`;
+}
+
+function searchItem(hit: SearchHit, query: string): string {
+  const { projectId, projectName, brainId, documentId, documentTitle, excerpt } = hit;
+  const task = brainTitle({ title: hit.brainTitle });
+  const kind = documentId ? "Document" : brainId ? "Task" : "Project";
+  const title = documentTitle ?? (brainId ? task : projectName);
+  const path = brainId ? `/brains/${projectId}/${brainId}` : `/projects/${projectId}`;
+  const href = documentId ? `${path}/documents/${documentId}` : path;
+  const location = documentId ? `${projectName} / ${task}` : brainId ? projectName : "";
+  return `<li class="item"><a href="${esc(href)}">
+<div class="name">${highlight(title, query)} <span class="pill">${kind}</span></div>
+${excerpt ? `<div class="desc">${highlight(excerpt, query)}</div>` : ""}
+${location ? `<div class="meta">${esc(location)}</div>` : ""}
+</a></li>`;
+}
+
+export function searchPage(user: SiteUser, query: string, number: number, results?: SearchResults): string {
+  const long = query.length > SEARCH_MAX_LENGTH;
+  let body = `${crumbs([{ href: "/", label: "Projects" }, { label: "Search" }])}<h1>Search</h1>
+<p class="lead">Find a project, active task or document. Enter a phrase or paste a brain reference.</p>
+${searchForm(long ? "" : query)}`;
+  if (long) body += `<p class="notice" role="alert">Use up to ${SEARCH_MAX_LENGTH} characters.</p>`;
+  if (results) {
+    body += results.hits.length
+      ? `<ul class="list">${results.hits.map((hit) => searchItem(hit, query)).join("")}</ul>`
+      : `<p class="empty">No matches${number > 1 ? " on this page" : ""}. Try a shorter phrase or check the reference.</p>`;
+    if (number > 1 || results.hasMore) {
+      const link = (n: number, label: string) => `<a href="/search?q=${encodeURIComponent(query)}&amp;page=${n}">${label}</a>`;
+      body += `<nav class="pages" aria-label="Search results">${number > 1 ? link(number - 1, "Previous") : ""}<span>Page ${number}</span>${results.hasMore ? link(number + 1, "Next") : ""}</nav>`;
+    }
+  }
+  return page("Search", body, user);
 }
 
 export function projectPage(user: SiteUser, project: ProjectOverview, brains: BrainListing[]): string {

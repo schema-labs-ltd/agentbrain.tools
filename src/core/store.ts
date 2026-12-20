@@ -1,6 +1,7 @@
 import { BrainError } from "./errors.js";
 import { formatReference, newDocumentId, newOpaqueId, parseReference, type ParsedReference } from "./ids.js";
 import { detectImage, extensionFor, IMAGE_TYPES } from "./images.js";
+import { searchWebsite, type SearchResults } from "./search.js";
 import { one, toBytes, type Sql, type SqlValue } from "./sql.js";
 
 /** Errors for references and project tokens that exist but belong to another account. */
@@ -1077,6 +1078,10 @@ export class BrainStore {
   }
 
   // ---------------------------------------------------------------- website (read-only)
+
+  search(userId: string, query: string, page: number): SearchResults {
+    return searchWebsite(this.sql, userId, query, page);
+  }
 
   /** Every project with brain counts and last activity, newest activity first. */
   projectsOverview(userId: string): ProjectOverview[] {

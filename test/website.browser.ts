@@ -115,6 +115,41 @@ test("keeps unbroken project, task and document names inside the page", async ({
   await checkPage(page);
 });
 
+test("search by phrase and reference from the keyboard", async ({ page, site }, info) => {
+  const { reference } = (await site.call("create_brain", {
+    project: "Coastal survey", title: "Spring tides", description: "Check the tidal range before the next survey.",
+  })).body;
+  const markdown = "The tide was turning as we left the harbour. We found a small colony just above the high water mark.";
+  await site.call("create_document", { reference, title: "Logbook", markdown });
+  await site.call("create_document", { reference, title: "Tide tables", markdown: "See the logbook for observations." });
+  await page.goto(site.base + "/login");
+  await signIn(page);
+  const field = page.getByRole("searchbox", { name: "Search projects, tasks and documents" });
+  await field.fill("tide");
+  await field.press("Enter");
+  await expect(page.getByRole("heading", { name: "Search" })).toBeVisible();
+  await expect(page.getByRole("listitem")).toHaveCount(3);
+  await expect(page.locator("mark")).toHaveCount(3);
+  await checkPage(page);
+  await page.screenshot({ path: info.outputPath("search.png"), fullPage: true });
+  await page.getByRole("link", { name: /Logbook Document/ }).click();
+  await expect(page.getByRole("article")).toHaveText(markdown);
+  await page.goBack();
+  await expect(field).toHaveValue("tide");
+  await field.fill(reference);
+  await field.press("Enter");
+  await expect(page.getByRole("listitem")).toHaveCount(1);
+  await checkPage(page);
+  await page.getByRole("link", { name: /Spring tides/ }).click();
+  await expect(page.locator("code.ref")).toHaveText(reference);
+  await page.getByRole("link", { name: "Search", exact: true }).click();
+  await expect(field).toHaveValue("");
+  await field.fill("M".repeat(120));
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByText(/No matches/)).toBeVisible();
+  await checkPage(page);
+});
+
 test("refuses external return paths, cross-site posts and further attempts after ten failed sign-ins", async ({ page, site }) => {
   const { base } = site;
   const plain = await page.request.get(base + "/", { headers: { accept: "text/plain" } });

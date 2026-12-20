@@ -7,7 +7,7 @@ The first version should make shared context reliable without becoming a task ma
 
 Phase 1 is implemented: an OAuth-protected MCP server with projects, brains, revision-checked Markdown documents, a change feed, and close with or without export. It runs as one Docker image; the public instance runs it on AWS, defined in Terraform ([infra/](infra/README.md)).
 
-A read-only website lets the owner browse every project, task and document from a desktop or phone, with sanitised Markdown rendering. Sign in at the server's address (for example https://agentbrain.tools). With Clerk configured, several people can each have their own account, added by invitation; see [docs/accounts.md](docs/accounts.md).
+A read-only website lets you browse your projects, tasks and documents from a desktop or phone. [Search](docs/website.md#search) for a phrase in your work or paste a brain reference to find its task. Sign in at the server's address (for example https://agentbrain.tools). With Clerk configured, several people can each have their own account by invitation. See [docs/accounts.md](docs/accounts.md).
 
 Brains can also hold images (PNG, JPEG, GIF, WebP) so agents can pass on screenshots, mock-ups and diagrams. Agents upload them with a one-time upload link, an https URL or inline base64, see them in the index, fetch them as image content with `read_image`, and refer to them from documents as `![alt](image:<id>)`. Each image also gets a public, unguessable URL that can be pasted into GitHub or other tools. See [Images](docs/best-practices.md#12-images).
 
