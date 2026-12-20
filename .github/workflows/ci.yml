@@ -20,6 +20,7 @@ jobs:
       channel: ${{ steps.select.outputs.channel }}
       events: ${{ steps.select.outputs.events }}
       plugin: ${{ steps.select.outputs.plugin }}
+      docs: ${{ steps.select.outputs.docs }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -47,6 +48,24 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+
+  docs:
+    needs: changes
+    if: needs.changes.outputs.docs == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run check:docs
 
   plugin:
     needs: changes
@@ -228,7 +247,7 @@ jobs:
 
   verify:
     if: always()
-    needs: [changes, test, docker, terraform, website-browser, plugin]
+    needs: [changes, test, docker, terraform, website-browser, plugin, docs]
     runs-on: ubuntu-latest
     permissions:
       contents: read
