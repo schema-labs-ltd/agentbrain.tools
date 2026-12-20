@@ -52,6 +52,8 @@ The supplied Compose file fixes the container port and data volume. When running
 | `PORT` | `8787` | HTTP listener port. Without `PUBLIC_URL`, local development uses `http://localhost` on this port. |
 | `DATA_DIR` | `./data` locally, `/data` in Docker | Directory containing `agentbrain.db`. |
 
+The Node server keeps up to 128 recently used prepared statements per SQLite connection. Only parameterised reads and writes with at most 4,096 UTF-16 code units of SQL qualify. Every call runs with fresh arguments and reads the current database. The cache holds no results. It needs no configuration and starts empty after a restart.
+
 ### Test settings
 
 Leave these settings alone on a hosted server. The [channel bridge](events.md#claude-code-channels) has its own configuration.
