@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "quicker-connections",
+    type: "improved",
+    title: "Review and renew sign-ins faster",
+    text: "On busy servers, opening Connected agents and renewing an agent’s sign-in now take less work. Existing sign-ins keep their permissions and expiry dates.",
+  },
+  {
+    date: "2026-12-20",
     id: "one-project-sign-ins",
     type: "new",
     title: "Connect an agent to one project",
