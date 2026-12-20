@@ -44,8 +44,9 @@ export async function checkOAuthScenarios(server: Target, owner: Owner) {
   const { client_id } = await registerClient(server, "OAuth checks");
   await checkConsent(server, client_id, owner);
   await withCleanup(async (defer) => {
-    async function codeRequest(resource = base + "/mcp") {
-      const { res, verifier, redirect } = await authorize(server, client_id, { ...owner, scope: "brain:read", resource });
+    async function codeRequest(resource = base + "/mcp", grant?: string) {
+      const scope = grant ? "brain:read brain:write brain:close" : "brain:read";
+      const { res, verifier, redirect } = await authorize(server, client_id, { ...owner, scope, resource, grant });
       const location = res.headers.get("location");
       assert(location && location.startsWith(redirect + "?"), "Expected a redirect to the registered client.");
       const params = new URL(location).searchParams;
@@ -102,7 +103,9 @@ export async function checkOAuthScenarios(server: Target, owner: Owner) {
     const foreign = await exchange(await codeRequest("https://other.invalid/mcp"));
     await checkAccess(server, foreign.access_token, 401, "Token issued to another resource");
 
-    const read = await codeRequest();
+    // The client requested all permissions. Approval grants only read access,
+    // including on the next refresh and throughout the MCP calls below.
+    const read = await codeRequest(base + "/mcp", "read");
     const original = await exchange(read);
     await exchange(read, "invalid_grant");
     const reader = await connect(server, original.access_token);

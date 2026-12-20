@@ -275,6 +275,30 @@ describe("MCP OAuth with Clerk", () => {
     expect(t.oauth.getPendingRequest(independent.id)).toEqual(independent);
   });
 
+  it("keeps a read-only choice through a Clerk session retry and the code exchange", async () => {
+    const clerk = await fakeClerk();
+    const t = clerkInstance(clerk);
+    clerk.users.set("user_a", { id: "user_a", email: "a@example.com" });
+    const { client_id } = await registerClient(t.fetch, "Reviewer");
+    const { res, requestId, verifier, redirect } = await authorize(t.fetch, client_id, { clerkToken: "", grant: "read" });
+    expect(res.status).toBe(401);
+    const retry = await res.text();
+    expect(retry).toContain('name="grant" value="read" checked');
+    expect(retry).not.toContain('name="grant" value="requested" checked');
+    const accepted = await t.fetch(BASE + "/authorize", {
+      method: "POST", redirect: "manual",
+      body: new URLSearchParams({
+        request_id: requestId, decision: "allow-selected", grant: "read", clerk_token: await clerk.token("user_a"),
+      }),
+    });
+    expect(accepted.status).toBe(302);
+    const code = new URL(accepted.headers.get("location")!).searchParams.get("code")!;
+    const pair = await t.oauth.exchangeCode(client_id, code, verifier, redirect, null);
+    expect(pair.scope).toBe("brain:read");
+    const { call } = await connect(t.fetch, pair.access_token);
+    expect((await call("create_brain", { project: "Restricted" })).body.error.code).toBe("insufficient_scope");
+  });
+
   it("signs in on the consent page with Clerk and keeps every agent to its own account", async () => {
     const clerk = await fakeClerk();
     const t = clerkInstance(clerk);

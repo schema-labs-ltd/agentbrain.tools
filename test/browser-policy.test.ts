@@ -53,6 +53,22 @@ describe("website responses at the test HTTPS proxy", () => {
     expect(() => checks.verify()).toThrow(name);
   });
 
+  it("requires a separate no-referrer, no-store policy only on the consent form", () => {
+    const consent = {
+      ...headers, "cache-control": "no-store", "referrer-policy": "no-referrer",
+      "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
+    };
+    const checks = new WebsiteResponses();
+    checks.inspect("GET", 200, consent, true);
+    checks.inspect("POST", 401, consent, true);
+    expect(() => checks.verify()).not.toThrow();
+    checks.inspect("GET", 200, headers, true);
+    checks.inspect("GET", 200, consent);
+    expect(() => checks.verify()).toThrow(/response 3 .*cache-control/);
+    expect(() => checks.verify()).toThrow(/response 3 .*referrer-policy/);
+    expect(() => checks.verify()).toThrow(/response 4 .*content-security-policy/);
+  });
+
   it("reports duplicate policy headers safely", () => {
     const checks = new WebsiteResponses();
     checks.inspect("GET", 200, { ...headers, "content-security-policy": [policy, "private"] });

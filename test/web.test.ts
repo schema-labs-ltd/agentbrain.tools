@@ -232,8 +232,9 @@ describe("website", () => {
     expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
     const html = await res.text();
     expect(html).toContain("Reader &lt;script&gt;");
-    expect(html).toContain("Read projects, brain indexes, documents and changes");
-    expect(html).toContain("Close brains, deleting their content");
+    expect(html).toContain("Read projects, tasks, documents, images, requests and history");
+    expect(html).toContain("edit or delete documents and images");
+    expect(html).toContain("Close tasks and permanently delete their content");
     expect(html).toContain('action="/connections"');
     expect(html).toContain(`name="connection" value="${first.id}"`);
     expect(html).not.toContain("<script>");

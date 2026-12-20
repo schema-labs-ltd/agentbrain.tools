@@ -56,12 +56,13 @@ export const CLERK_SIGNIN_JS = `(() => {
   const mount = document.getElementById("clerk-mount");
   const status = document.getElementById("clerk-status");
   const who = document.getElementById("clerk-who");
-  const allow = form.querySelector('button[value="allow"]');
+  const allow = form.querySelector('button.primary[name="decision"]');
   const other = document.getElementById("clerk-other");
   const tokenInput = form.querySelector('input[name="clerk_token"]');
   const script = document.getElementById("clerk-script");
   const uiScript = document.getElementById("clerk-ui-script");
   let busy = false;
+  let denied = false;
   const show = (msg) => { status.textContent = msg; status.hidden = false; };
   const waitFor = (el, get) => new Promise((resolve, reject) => {
     if (get()) return resolve(get());
@@ -73,14 +74,31 @@ export const CLERK_SIGNIN_JS = `(() => {
     waitFor(uiScript, () => window.__internal_ClerkUICtor),
   ]);
   const submit = async (clerk) => {
-    if (busy) return;
+    if (busy || denied) return;
     busy = true;
+    const choices = form.querySelectorAll('input[name="grant"]:not(:checked)');
+    for (const choice of choices) choice.disabled = true;
+    if (allow) allow.disabled = true;
+    if (other) other.disabled = true;
     try {
-      tokenInput.value = await clerk.session.getToken();
+      const token = await clerk.session.getToken();
+      if (denied) return;
+      if (!token) throw new Error("missing session");
+      tokenInput.value = token;
+      if (allow) {
+        // form.submit() omits the submitter. Copy the actual button value only
+        // once the session is ready, so a retry cannot add a second decision.
+        const hidden = document.createElement("input");
+        hidden.type = "hidden"; hidden.name = "decision"; hidden.value = allow.value;
+        form.appendChild(hidden);
+      }
       form.submit();
     } catch (e) {
       busy = false;
-      show("Could not finish signing in. Reload the page and try again.");
+      for (const choice of choices) choice.disabled = false;
+      if (allow) allow.disabled = false;
+      if (other) other.disabled = false;
+      show(allow ? "Could not finish signing in. Try again." : "Could not finish signing in. Reload the page and try again.");
     }
   };
   const signedIn = (clerk) => {
@@ -94,12 +112,10 @@ export const CLERK_SIGNIN_JS = `(() => {
   };
   form.addEventListener("submit", (e) => {
     const decision = e.submitter && e.submitter.value;
-    if (decision === "deny") return;
+    if (decision === "deny") { denied = true; return; }
     e.preventDefault();
+    if (cfg.dataset.mode === "consent" && (!allow || e.submitter !== allow)) return;
     if (!window.Clerk || !window.Clerk.session) return show("Sign in first.");
-    const hidden = document.createElement("input");
-    hidden.type = "hidden"; hidden.name = "decision"; hidden.value = "allow";
-    form.appendChild(hidden);
     submit(window.Clerk);
   });
   if (other) other.addEventListener("click", async () => {

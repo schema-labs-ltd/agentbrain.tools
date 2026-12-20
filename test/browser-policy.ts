@@ -9,25 +9,29 @@ const directives = [
   "frame-ancestors 'none'",
   "base-uri 'none'",
 ];
+// Consent can redirect to the registering client, so it omits form-action and
+// sends no referrer. The password form still forbids all scripts.
+const consentDirectives = ["default-src 'none'", "style-src 'unsafe-inline'", "frame-ancestors 'none'", "base-uri 'none'"];
 
 export class WebsiteResponses {
   private count = 0;
   private readonly failures: string[] = [];
 
   /** Inspect the original byte stream without holding the page, cookies or URL for reporting. */
-  inspect(method: string | undefined, status: number, headers: IncomingHttpHeaders) {
+  inspect(method: string | undefined, status: number, headers: IncomingHttpHeaders, consent = false) {
     if (headers["content-type"]?.split(";")[0]?.trim().toLowerCase() !== "text/html") return;
     const label = `HTML response ${++this.count} (HTTP ${status})`;
     const fail = (name: string) => this.failures.push(`${label} failed the ${name} check`);
     const value = headers["content-security-policy"];
     const csp = typeof value === "string" ? value.split(";").map((d) => d.trim()).filter(Boolean) : [];
-    if (csp.length !== directives.length || !directives.every((d) => csp.includes(d))) fail("content-security-policy");
+    const expected = consent ? consentDirectives : directives;
+    if (csp.length !== expected.length || !expected.every((d) => csp.includes(d))) fail("content-security-policy");
     if (headers["x-content-type-options"] !== "nosniff") fail("x-content-type-options");
     if (headers["x-frame-options"] !== "DENY") fail("x-frame-options");
-    if (headers["referrer-policy"] !== "same-origin") fail("referrer-policy");
+    if (headers["referrer-policy"] !== (consent ? "no-referrer" : "same-origin")) fail("referrer-policy");
 
     const cache = headers["cache-control"];
-    if (method === "GET" && cache === "private, no-cache") {
+    if (!consent && method === "GET" && cache === "private, no-cache") {
       if (!headers.etag) fail("etag");
       if (!headers.vary?.toLowerCase().split(",").some((v) => v.trim() === "cookie")) fail("vary");
     } else if (cache !== "no-store" && cache !== "private, no-store") {

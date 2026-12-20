@@ -11,7 +11,7 @@ import { SUPPORTED_SIGNING_ALGS } from "./jwt.js";
 import type { EventService } from "./events.js";
 import { log, logError, redactPath, securityTag, truncate } from "./log.js";
 import { createMcpServer, readLimited, SERVER_VERSION } from "./mcp.js";
-import { ALL_SCOPES, OAuthError, type FetchFn, type OAuthService, type Scope, type TokenInfo } from "./oauth.js";
+import { ALL_SCOPES, consentChoices, OAuthError, type FetchFn, type OAuthService, type Scope, type TokenInfo } from "./oauth.js";
 import { clerkPageHeaders, consentPage, errorPage, PAGE_HEADERS } from "./pages.js";
 import type { BrainStore } from "./store.js";
 import { registerWebsite } from "./web.js";
@@ -205,15 +205,23 @@ export function createApp(opts: AppOptions): Hono {
   });
 
   app.post("/authorize", async (c) => {
-    const form = await c.req.parseBody();
-    const requestId = String(form.request_id ?? "");
+    const form = await c.req.parseBody({ all: true });
+    const requestId = typeof form.request_id === "string" ? form.request_id : "";
     const request = oauth.getPendingRequest(requestId);
     const expired = () => html(errorPage("Request expired", "This sign-in request has expired or was already answered. Start again from your agent."), 400);
     if (!request) return expired();
-    if (form.decision !== "allow") {
+    if (form.decision === "deny") {
       if (!oauth.consumeRequest(request.id)) return expired();
       return redirectWith(request.redirect_uri, { error: "access_denied", error_description: "The user denied access.", state: request.state, iss: base });
     }
+    // Older forms sent only "allow". A reviewed form must supply exactly one
+    // server-offered choice, even if the password or Clerk session needs a retry.
+    const scopes = request.scopes.split(" ") as Scope[];
+    const choices = consentChoices(scopes);
+    const selection = form.decision === "allow" && form.grant === undefined ? "requested"
+      : form.decision === "allow-selected" && choices.length > 1 ? form.grant : undefined;
+    const grant = choices.find(choice => choice.value === selection);
+    if (!grant) return html(errorPage("Invalid access choice", "Start again from your agent and choose which permissions to grant."), 400);
     const retry = (status: number, error: string, email?: string) => {
       const result = oauth.recordFailedAttempt(request.id);
       if (result === "expired") return expired();
@@ -226,7 +234,8 @@ export function createApp(opts: AppOptions): Hono {
           requestId: request.id,
           clientName: client?.client_name ?? "An unnamed client",
           redirectHost: new URL(request.redirect_uri).host || request.redirect_uri,
-          scopes: request.scopes.split(" ") as Scope[],
+          scopes,
+          selected: grant.value,
           error,
           email,
           clerk: clerkUi,
@@ -235,7 +244,7 @@ export function createApp(opts: AppOptions): Hono {
       );
     };
     const approve = async (userId: string) => {
-      const code = await oauth.issueCode(request, userId);
+      const code = await oauth.issueCode({ ...request, scopes: grant.scopes.join(" ") }, userId);
       if (!code) return expired();
       return redirectWith(request.redirect_uri, { code, state: request.state, iss: base });
     };

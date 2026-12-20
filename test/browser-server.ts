@@ -78,7 +78,8 @@ export async function withBrowserServer(owner: Owner, use: (target: Target, rest
         headers: { ...incoming.headers, "x-real-ip": incoming.socket.remoteAddress, "x-forwarded-proto": "https" },
       }, (res) => {
         const status = res.statusCode ?? 502;
-        const inspect = responses.inspect(incoming.method, status, res.headers);
+        const consent = incoming.url?.split("?", 1)[0] === "/authorize";
+        const inspect = responses.inspect(incoming.method, status, res.headers, consent);
         if (inspect) res.on("data", inspect);
         outgoing.writeHead(status, res.headers);
         res.pipe(outgoing);
