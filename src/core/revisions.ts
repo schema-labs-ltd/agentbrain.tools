@@ -39,6 +39,10 @@ export function compareLines(before: string, after: string): RevisionLine[] | un
   const b = lines(after);
   if (a.length > COMPARISON_LINES || b.length > COMPARISON_LINES) return undefined;
 
+  return compareParts(a, b);
+}
+
+function compareParts(a: string[], b: string[]): RevisionLine[] {
   // Exclude the shared ends so a small edit to a long document stays cheap.
   const result: RevisionLine[] = [];
   let start = 0;
@@ -81,6 +85,61 @@ export function compareLines(before: string, after: string): RevisionLine[] | un
     }
   }
   for (; i < a.length; i++, j++) result.push({ before: i + 1, after: j + 1, text: a[i]! });
+  return result;
+}
+
+export interface WordPart {
+  text: string;
+  changed: boolean;
+}
+
+const words = new Intl.Segmenter("en", { granularity: "word" });
+
+/** Optional emphasis for the website. Keep the original rows and line numbers intact. */
+export function wordChanges(lines: RevisionLine[]): Map<RevisionLine, WordPart[]> {
+  const result = new Map<RevisionLine, WordPart[]>();
+  // Bound both segmentation and matching, even on pages full of tiny edits.
+  let characters = 32_768;
+  let cellsLeft = 1_048_576; // At most 2 MiB of additional 16-bit edit tables.
+  for (let i = 0; i < lines.length && characters > 0 && cellsLeft > 0;) {
+    if (lines[i]!.before && lines[i]!.after) { i++; continue; }
+    // Only pair an isolated replacement. Adjacent edits could be unrelated lines.
+    const start = i;
+    while (i < lines.length && !(lines[i]!.before && lines[i]!.after)) i++;
+    const left = lines[start]!, right = lines[start + 1];
+    if (i - start !== 2 || !left.before || !right?.after) continue;
+    const a = left.text.trimEnd(), b = right.text.trimEnd();
+    if (!a || !b || a === b || a.length > 8192 || b.length > 8192) continue;
+
+    if (a.length + b.length > characters) break;
+    characters -= a.length + b.length;
+    const before = Array.from(words.segment(a), s => s.segment);
+    const after = Array.from(words.segment(b), s => s.segment);
+    const cells = (before.length + 1) * (after.length + 1);
+    if (cells > 262_144) continue;
+    if (cells > cellsLeft) break;
+    cellsLeft -= cells;
+    const edits = compareParts(before, after);
+    // Require at least half the words or numbers on the two sides to match.
+    let common = 0, different = 0;
+    for (const part of edits) {
+      if (!/[\p{L}\p{N}]/u.test(part.text)) continue;
+      if (part.before && part.after) common++;
+      else different++;
+    }
+    if (common === 0 || different > common * 2) continue;
+    for (const [side, line] of [["before", left], ["after", right]] as const) {
+      const parts: WordPart[] = [];
+      for (const edit of edits) {
+        if (!edit[side]) continue;
+        const changed = !edit.before || !edit.after;
+        const previous = parts.at(-1);
+        if (previous?.changed === changed) previous.text += edit.text;
+        else parts.push({ text: edit.text, changed });
+      }
+      result.set(line, parts);
+    }
+  }
   return result;
 }
 

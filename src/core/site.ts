@@ -4,7 +4,7 @@ import { clerkScripts, type ClerkPage } from "./clerkui.js";
 import { SEARCH_MAX_LENGTH, SEARCH_TYPES, type SearchHit, type SearchResults, type SearchType } from "./search.js";
 import { escapeHtml as esc, documentReference, requestReference, escapeSectionLabel, imageReference, renderMarkdown, safeHref, taskMarkdown, type DocumentSection } from "./markdown.js";
 import { KEY_LIFETIMES, MAX_KEY_NAME_LENGTH, type ApiKeySummary } from "./apikeys.js";
-import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisions.js";
+import { COMPARISON_BYTES, COMPARISON_LINES, wordChanges, type RevisionLine, type WordPart } from "./revisions.js";
 import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
 import { NEWS_FEED } from "./rss.js";
 import type { BrowserSessions } from "./websession.js";
@@ -1080,6 +1080,9 @@ const COMPARISON_STYLE = `
 .row code { color:var(--fg); font:inherit; white-space:break-spaces; tab-size:2; unicode-bidi:plaintext; }
 .diff .added { background:color-mix(in srgb, var(--accent) 10%, transparent); }
 .diff .removed { background:color-mix(in srgb, var(--err) 9%, transparent); }
+.diff .added .edit { --ink:var(--accent); }
+.diff .removed .edit { --ink:var(--err); }
+.diff .edit { background:color-mix(in srgb, var(--ink) 19%, transparent); box-shadow:none; font-weight:700; text-decoration:underline 2px var(--ink); text-underline-offset:3px; }
 .diff .columns, .diff summary { font-weight:600; color:var(--muted); background:var(--soft); padding-block:6px; }
 .diff summary { cursor:pointer; padding-inline:14px; font-size:14px; }
 .diff summary:focus-visible { outline-offset:-3px; }
@@ -1095,13 +1098,15 @@ export interface ComparisonView {
   result: "invalid" | "missing" | "large" | { lines: RevisionLine[]; fromDescription: string; toDescription: string };
 }
 
-function revisionRow(line: RevisionLine): string {
+function revisionRow(line: RevisionLine, parts?: WordPart[]): string {
   const { before, after, text } = line;
   const [kind, symbol, label] = !before ? ["added", "+", `Added line ${after}`]
     : !after ? ["removed", "−", `Removed line ${before}`] : ["", "", `Line ${after}`];
   // Markdown uses trailing spaces for hard breaks. HTML parsers discard an unmarked NUL.
   const trimmed = text.trimEnd();
-  const body = esc(trimmed).replaceAll("\0", "<mark>␀</mark>");
+  const source = (s: string) => esc(s).replaceAll("\0", "<mark>␀</mark>");
+  const body = parts ? parts.map(part => part.changed
+    ? `<mark class="edit">${source(part.text)}</mark>` : source(part.text)).join("") : source(trimmed);
   const trailing = text.length > trimmed.length ? `<mark>${esc(text.slice(trimmed.length))}</mark>` : "";
   return `<div class="row ${kind}"><span aria-hidden="true">${before ?? ""}</span><span aria-hidden="true">${after ?? ""}</span><b aria-hidden="true">${symbol}</b><code><span class="sr">${label} </span>${body}${trailing}</code></div>`;
 }
@@ -1111,6 +1116,8 @@ function lineChanges(lines: RevisionLine[]): string {
   const removed = lines.filter((line) => !line.after).length;
   if (!added && !removed) return '<p class="empty">No changes to the Markdown source.</p>';
 
+  const edits = wordChanges(lines);
+  const row = (line: RevisionLine) => revisionRow(line, edits.get(line));
   // Keep three lines next to each change. Native details keeps all other lines available without scripts.
   const rows: string[] = [];
   for (let i = 0; i < lines.length;) {
@@ -1119,13 +1126,13 @@ function lineChanges(lines: RevisionLine[]): string {
     const first = start === 0 ? start : start + 3;
     const last = i === lines.length ? i : i - 3;
     if (last - first >= 3) {
-      rows.push(...lines.slice(start, first).map(revisionRow));
-      rows.push(`<details><summary>${last - first} unchanged lines</summary>${lines.slice(first, last).map(revisionRow).join("")}</details>`);
-      rows.push(...lines.slice(last, i).map(revisionRow));
+      rows.push(...lines.slice(start, first).map(row));
+      rows.push(`<details><summary>${last - first} unchanged lines</summary>${lines.slice(first, last).map(row).join("")}</details>`);
+      rows.push(...lines.slice(last, i).map(row));
     } else {
-      rows.push(...lines.slice(start, i).map(revisionRow));
+      rows.push(...lines.slice(start, i).map(row));
     }
-    if (i < lines.length) rows.push(revisionRow(lines[i++]!));
+    if (i < lines.length) rows.push(row(lines[i++]!));
   }
   return `<div class="counts"><span class="added">+ ${plural(added, "line")} added</span><span class="removed">− ${plural(removed, "line")} removed</span></div>
 <div class="diff"><div class="row columns" aria-hidden="true"><span>Old</span><span>New</span><b></b>Source</div>${rows.join("")}</div>`;

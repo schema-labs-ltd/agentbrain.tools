@@ -150,6 +150,7 @@ Pick the earlier version in **From revision** and the later one in **To revision
 
 - The page shows the client, time and any change summary for each version. Changes to the title and description appear separately from the Markdown.
 - A minus sign marks a line that was removed. A plus sign marks a line that was added. **Old** and **New** show line numbers in the two versions. Expand a group of unchanged lines to see more context.
+- When a single line replaces a similar one, bold underlining picks out the changed words, numbers or punctuation. Large edits and groups of changed lines keep the whole-line view. The line numbers and totals work the same way in both cases.
 - The comparison treats CR, LF and CRLF as equivalent line breaks. It preserves spaces, tabs and a final blank line. It highlights trailing whitespace and shows an embedded zero as a highlighted `␀`. Markdown links and images appear as source text.
 
 The address identifies the exact pair, even after another edit. Only the signed-in owner can open it. A revision that has dropped out of history is unavailable, as are the contents of a deleted document or closed task. Comparing revisions makes no changes and saves no extra copies.

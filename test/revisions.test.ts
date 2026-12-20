@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compareLines } from "../src/core/revisions.js";
+import { compareLines, wordChanges } from "../src/core/revisions.js";
 
 describe("document comparison", () => {
   it("retains line numbers and orders a replacement with deletions first", () => {
@@ -51,5 +51,52 @@ describe("document comparison", () => {
     expect(compareLines(limit, limit.replaceAll("old", "new"))).toHaveLength(4_000);
     expect(compareLines(limit + "\n", "x")).toBeUndefined();
     expect(compareLines("", "\n".repeat(2_000))).toBeUndefined();
+  });
+});
+
+describe("word changes within a line", () => {
+  it("can reconstruct both sides of isolated edits without splitting words or characters", () => {
+    for (const [before, after, old, next] of [
+      ["Due Tuesday at 10.", "Due Thursday at 11.", ["Tuesday", "10"], ["Thursday", "11"]],
+      ["Take the bus", "Take the red bus", [], ["red"]],
+      ["Go left left now", "Go left now", ["left"], []],
+      ["Ready? Yes!", "Ready. Yes!", ["?"], ["."]],
+      ["First 👩‍💻 at Cafe\u0301", "First 👩‍🔬 at Café", ["👩‍💻", "Cafe\u0301"], ["👩‍🔬", "Café"]],
+      ["Day 3 • 海岸", "Day 4 • 海岸", ["3"], ["4"]],
+      ["Time\t3 pm", "Time 3 pm", ["\t"], [" "]],
+    ] as const) {
+      const lines = compareLines(before, after)!;
+      const changes = wordChanges(lines);
+      expect(changes.size).toBe(2);
+      for (const [i, expected] of [old, next].entries()) {
+        const line = lines[i]!;
+        const parts = changes.get(line)!;
+        expect(parts.map(part => part.text).join("")).toBe(line.text);
+        const emphasis = parts.filter(part => part.changed).map(part => part.text.trim() || part.text);
+        expect(emphasis).toEqual(expected);
+      }
+      expect(lines).toEqual([{ before: 1, text: before }, { after: 1, text: after }]);
+    }
+  });
+
+  it("leaves adjacent blocks, trailing spaces, unrelated text and oversized comparisons as lines", () => {
+    for (const [from, to] of [
+      ["Tuesday 1", "Wednesday 2"], ["- apple", "- orange"], ["Weight", "Weight  "],
+      ["Old value\nMore data", "New value"], ["Old value", "New value\nMore data"],
+      ["Weight 1\nBatch B", "Weight 2\nBatch A"], ["Keep this", "Keep this\nAdded"],
+      ["Time " + "a".repeat(9000), "Time " + "b".repeat(9000)],
+      ["Keep " + "a ".repeat(400) + "end", "Keep " + "b ".repeat(400) + "end"],
+    ] as const) expect(wordChanges(compareLines(from, to)!).size).toBe(0);
+  });
+
+  it("bounds the combined cost while preserving all lines on both sides", () => {
+    const draft = (word: string) => Array.from({ length: 100 }, (_, i) =>
+      word + " notes".repeat(120) + " " + word + "\nSame " + i).join("\n");
+    const lines = compareLines(draft("old"), draft("new"))!;
+    const copy = structuredClone(lines);
+    const edits = wordChanges(lines);
+    expect(edits.size).toBeGreaterThan(0);
+    expect(edits.size).toBeLessThan(200);
+    expect(lines).toEqual(copy);
   });
 });

@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "spot-edited-words",
+    type: "improved",
+    title: "Spot a changed date or figure in a paragraph",
+    text: "Open Compare revisions beside a document’s history. When a single line changes, bold underlining picks out small edits such as a new date, name or amount.",
+  },
+  {
+    date: "2026-12-20",
     id: "short-task-index",
     type: "improved",
     title: "Start with a shorter task index",

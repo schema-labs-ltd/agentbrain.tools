@@ -1493,6 +1493,31 @@ describe("website", () => {
     }
   });
 
+  it("marks related words in literal source while retaining context and special characters", async () => {
+    const t = testInstance();
+    const { actor, brain: { reference }, docId: id } = await seed(t);
+    const cookie = await session(t);
+    const draft = (word: string, kg: number) => [
+      "Welcome", "Visit <" + word + "> & collect " + kg + " kg.  ", "Check", "Plan for " + word + "\0ok\t",
+      "See notes", "Two " + word, "More " + word,
+    ].join("\n");
+    t.store.replaceDocument(actor, reference, { id, baseRevision: 2, markdown: draft("early", 10) });
+    t.store.replaceDocument(actor, reference, { id, baseRevision: 3, markdown: draft("late", 12) });
+    const pair = `${BASE}${pathOf(reference)}/documents/${id}/compare?from=3&to=4`;
+    const res = await t.fetch(pair, { headers: { cookie } });
+    expect(res.headers.get("cache-control")).toContain("no-store");
+    const html = await res.text();
+    expect(html).toContain('Visit &lt;<mark class="edit">early</mark>&gt; &amp; collect <mark class="edit">10</mark> kg.<mark>  </mark>');
+    expect(html).toContain('Plan for <mark class="edit">late</mark><mark>␀</mark>ok<mark>\t</mark>');
+    expect(html).toContain("Removed line 2");
+    expect(html).toContain("Added line 2");
+    expect(html).toContain("4 lines added");
+    expect(html).toContain("4 lines removed");
+    expect(html).toContain("Two early");
+    expect(html).toContain("More late");
+    expect(html).not.toMatch(/<early>|<late>|\0/);
+  });
+
   it("shows trailing whitespace and embedded zeros in the compared source", async () => {
     const t = testInstance();
     const { actor, brain: { reference }, docId: id } = await seed(t);
