@@ -122,6 +122,18 @@ Choose **Disconnect…** on the entry and confirm **Disconnect this sign-in**. Y
 
 Your tasks, other sign-ins and website session stay intact. An operation already under way can finish. See [OAuth sessions](accounts.md#oauth-sessions) for details.
 
+## Webhook subscriptions
+
+From **Connected agents** or **API keys**, open **Webhook subscriptions** to see where Agent Brain sends [event notifications](events.md). The page lists up to 20 unexpired subscriptions at a time, newest first. It shows the destination host and any custom port, keeping the rest of the callback address and the signing secret private.
+
+Each entry shows which task changes or new requests the agent asked to receive. For a request watch, check the recipient and whether it covers one task or all active tasks. Follow the task link to review the work. The agent or key name and the last eight characters of the subscription ID help distinguish similar subscriptions. Start times, expiry and any pending retry are in UTC.
+
+1. Choose **Stop…** and check the event, task, destination and ID ending.
+2. Choose **Cancel** to leave it running or **Stop this subscription** to cancel queued notifications and retries for that entry.
+3. If the subscription changed, check the current list before deciding again. A renewal, expiry or replacement can invalidate a confirmation.
+
+A notification already in transit can still arrive. Other subscriptions, polling and channel notifications keep working. The agent stays connected and can subscribe again. To end its access, [disconnect the agent](#connected-agents) or [revoke its key](api-keys.md#revoking-a-key).
+
 ## Compare revisions
 
 Open a document and choose **Compare revisions** beside **History**. The link appears when at least two revisions remain. It compares the previous revision with the latest one. From an older revision it compares that version with the latest one.

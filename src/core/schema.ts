@@ -327,6 +327,20 @@ const MIGRATIONS: string[][] = [
     `CREATE INDEX event_subscriptions_expiry ON event_subscriptions (expires_at)`,
     `CREATE INDEX web_login_failures_window ON web_login_failures (window_start)`,
   ],
+  [
+    // A subscription keeps its protocol ID across renewals. Give each version
+    // its own confirmation value, even on same-millisecond renewal or rollback
+    // to a writer that predates the website controls. Delivery updates leave it alone.
+    `ALTER TABLE event_subscriptions ADD COLUMN review_id TEXT`,
+    `UPDATE event_subscriptions SET review_id = lower(hex(randomblob(16)))`,
+    `CREATE UNIQUE INDEX webhook_review ON event_subscriptions (review_id)`,
+    `CREATE TRIGGER webhook_review_insert AFTER INSERT ON event_subscriptions BEGIN
+       UPDATE event_subscriptions SET review_id = lower(hex(randomblob(16))) WHERE id = NEW.id;
+     END`,
+    `CREATE TRIGGER webhook_review_renew AFTER UPDATE OF secrets ON event_subscriptions BEGIN
+       UPDATE event_subscriptions SET review_id = lower(hex(randomblob(16))) WHERE id = NEW.id;
+     END`,
+  ],
 ];
 
 export function migrate(sql: Sql): void {

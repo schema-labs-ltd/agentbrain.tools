@@ -45,6 +45,8 @@ A public image URL remains usable until someone replaces the URL, deletes the im
 
 ## Receiving events
 
+To stop one webhook while leaving the key active, choose [Webhook subscriptions](website.md#webhook-subscriptions) on **API keys**. You can match the key name, destination host, event and subscription ID ending. An agent with continuing access can subscribe again.
+
 A headless agent with a read-only or read/write key can [subscribe to changes](events.md) and poll for events. For a project-limited key, include a brain reference from an allowed project when subscribing to `brain.changed` or `request.opened`. An unrestricted key can follow requests for one recipient across all the account's projects. Polling still filters requests to the key's permitted projects.
 
 Each subscription belongs to the key that created it. Revoking the key removes its subscriptions immediately and frees their slots. A setup that is still verifying its callback cannot finish. A request already sent may still reach the receiver. Create a new subscription after replacing a key, or if you subscribed before key-based delivery was supported. Supply your last processed cursor to replay missed events, then deduplicate by `eventId`.

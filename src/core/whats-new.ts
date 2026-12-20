@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "webhook-subscriptions",
+    type: "new",
+    title: "Review and stop webhook notifications",
+    text: "Open Webhook subscriptions from Connected agents or API keys to see which notifications go to each destination. Stop one subscription without disconnecting the agent or changing its other notifications.",
+  },
+  {
+    date: "2026-12-20",
     id: "save-original-image",
     type: "new",
     title: "Save one original picture",

@@ -405,6 +405,65 @@ export class EventService {
     return done(events, page.last, truncated, page.hasMore);
   }
 
+  /** Only display fields leave the service. Keep signing material out of this query
+   * and never send a callback's path, query or fragment to the website. */
+  listWebhooks(userId: string, page = 1) {
+    const size = 20;
+    const rows = this.sql.all<{
+      tag: string; review_id: string; url: string; name: string; recipient: string | null; client_id: string;
+      key_name: string | null; client_name: string | null; brain_id: string; title: string | null;
+      project_name: string | null; project_id: string | null; attempts: number; next_attempt_at: number;
+      expires_at: number; created_at: number;
+    }>(
+      `SELECT substr(s.id, -8) AS tag, s.review_id, s.url, s.name, json_extract(s.args, '$.to') AS recipient,
+              s.client_id, k.name AS key_name, json_extract(c.metadata, '$.client_name') AS client_name,
+              s.brain_id, b.title, p.name AS project_name, p.id AS project_id,
+              s.attempts, s.next_attempt_at, s.expires_at, s.created_at
+       FROM event_subscriptions s
+       LEFT JOIN brains b ON b.id = s.brain_id AND b.user_id = s.user_id AND b.status = 'active'
+       LEFT JOIN projects p ON p.id = b.project_id AND p.user_id = s.user_id
+       LEFT JOIN api_keys k ON k.id = substr(s.client_id, ?) AND k.user_id = s.user_id
+       LEFT JOIN oauth_clients c ON c.client_id = CASE WHEN s.client_id GLOB ? THEN
+         (SELECT t.client_id FROM oauth_tokens t WHERE t.family_id = substr(s.client_id, ?) AND t.user_id = s.user_id LIMIT 1)
+         ELSE s.client_id END
+       WHERE s.user_id = ? AND s.expires_at > ?
+       ORDER BY s.created_at DESC, s.id LIMIT ? OFFSET ?`,
+      API_KEY_CLIENT_PREFIX.length + 1, PROJECT_GRANT_PREFIX + "*", PROJECT_GRANT_PREFIX.length + 1,
+      userId, this.now(), size + 1, (page - 1) * size,
+    );
+    return {
+      hasMore: rows.length > size,
+      items: rows.slice(0, size).map(row => {
+        const key = row.client_id.startsWith(API_KEY_CLIENT_PREFIX);
+        const limited = row.client_id.startsWith(PROJECT_GRANT_PREFIX);
+        return {
+          tag: row.tag, reviewId: row.review_id, host: URL.parse(row.url)?.host ?? "Unavailable host",
+          source: key ? "API key" : limited ? "Sign-in for one project" : "Sign-in for all projects",
+          name: (key ? row.key_name : row.client_name)?.trim() || (key ? "Unnamed key" : "Unnamed client"),
+          recipient: row.name === REQUEST_OPENED ? row.recipient : null,
+          allTasks: !row.brain_id,
+          task: row.project_id ? {
+            reference: formatReference(row.project_id, row.brain_id),
+            project: row.project_name!, title: row.title || "Untitled task",
+          } : undefined,
+          createdAt: new Date(row.created_at).toISOString(),
+          expiresAt: new Date(row.expires_at).toISOString(),
+          retryAt: row.attempts > 0 ? new Date(row.next_attempt_at).toISOString() : null,
+        };
+      }),
+    };
+  }
+
+  /** Only the owner can stop the unexpired version they reviewed. */
+  stopWebhook(userId: string, reviewId: string): boolean {
+    const row = one<{ id: string }>(this.sql,
+      "DELETE FROM event_subscriptions WHERE user_id = ? AND review_id = ? AND expires_at > ? RETURNING id",
+      userId, reviewId, this.now());
+    if (!row) return false;
+    this.invalidateDelivery(row.id);
+    return true;
+  }
+
   /** Number of live subscriptions, for tests and health checks. */
   subscriptionCount(): number {
     return one<{ n: number }>(this.sql, `SELECT COUNT(*) AS n FROM event_subscriptions`)!.n;

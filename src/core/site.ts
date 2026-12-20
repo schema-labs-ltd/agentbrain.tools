@@ -8,6 +8,7 @@ import { COMPARISON_BYTES, COMPARISON_LINES, type RevisionLine } from "./revisio
 import { changeTypes, releaseNotes, type ReleaseNote } from "./whats-new.js";
 import { NEWS_FEED } from "./rss.js";
 import type { BrowserSessions } from "./websession.js";
+import type { EventService } from "./events.js";
 import { PROJECT_SCOPES, SCOPES, type ConnectionList } from "./oauth.js";
 import { ACTIVE_REQUEST_STATUSES, PROJECT_PAGE_SIZE, type ProjectListQuery, type ProjectQuery, REQUEST_LIMITS, REQUEST_STATUSES, type AgentRequestList, type AgentRequestQuery, type RequestStatus } from "./store.js";
 import type { AccountActivity, ActivityHistory, ActivityItem, ActivityQuery, BrainIndex, BrainListing, BrainSummary, DocumentSummary, ImageSummary, ProjectOverview, RequestDetail, RevisionInfo, SearchLocation, WebsiteRequest } from "./store.js";
@@ -1210,7 +1211,57 @@ const CONNECTION_STYLE = CONFIRM_STYLE + `
 .connection .permissions { margin:10px 0 14px; padding-left:20px; font-size:15px; }
 `;
 
-export function connectionsPage(user: SiteUser, list: ConnectionList, number: number, disconnected: boolean): string {
+const WEBHOOK_STYLE = CONNECTION_STYLE + `
+.webhook .scope { margin:4px 0 10px; }
+.webhook .disconnect { margin-top:14px; }
+.webhook :focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+.webhook .host { font-weight:600; }
+.webhook .retry { color:var(--err); }
+`;
+
+export function webhooksPage(
+  user: SiteUser, list: ReturnType<EventService["listWebhooks"]>, number: number, notice?: "stopped" | "changed",
+): string {
+  const rows = list.items.map((item, index) => {
+    const host = `<bdi class="host">${esc(item.host)}</bdi>`;
+    const tag = `<code>${esc(item.tag)}</code>`;
+    const event = item.recipient ? `New requests for <bdi>${esc(item.recipient)}</bdi>` : "Task changes";
+    const scope = item.task
+      ? `<bdi>${esc(item.task.project)}</bdi> / <a href="${esc(brainPath(item.task.reference))}"><bdi>${esc(item.task.title)}</bdi></a>`
+      : item.allTasks ? "All active tasks" : "Task no longer active";
+    return `<li class="item connection webhook"><div>
+<h2 id="event-${index}">${event}</h2>
+<p class="scope">${scope}</p>
+<div id="destination-${index}">To ${host} · ${esc(item.source)} · <bdi>${esc(item.name)}</bdi></div>
+<div class="meta"><span>Subscription ending ${tag}</span><span>Started ${when(item.createdAt, true)}</span>
+<span>Expires ${when(item.expiresAt, true)}</span>
+${item.retryAt ? `<span class="retry">Retry due ${when(item.retryAt, true)}</span>` : ""}</div>
+<details class="disconnect">
+<summary class="btn danger" aria-describedby="event-${index} destination-${index}"><span class="start">Stop…</span><span class="cancel">Cancel</span></summary>
+<form method="post" action="/webhooks">
+<p id="impact-${index}">Stop sending notifications to ${host} for the subscription ending ${tag}? This cancels queued notifications. A notification already on its way can still arrive. The agent stays connected and can subscribe again.</p>
+<input type="hidden" name="review" value="${esc(item.reviewId)}">
+<button class="btn" type="submit" name="confirm" value="stop" aria-describedby="impact-${index}">Stop this subscription</button>
+</form></details></div></li>`;
+  }).join("");
+  const pages = number > 1 || list.hasMore
+    ? `<nav class="pages" aria-label="Webhook pages">${number > 1 ? `<a href="/webhooks?page=${number - 1}">Previous page</a>` : ""}
+<span>Page ${number}</span>${list.hasMore ? `<a href="/webhooks?page=${number + 1}">Next page</a>` : ""}</nav>` : "";
+  const empty = number === 1 ? "No webhook subscriptions. When an agent subscribes to notifications, they will appear here." : "No subscriptions on this page.";
+  return page(
+    "Webhook subscriptions",
+    `${crumbs([{ href: "/", label: "Projects" }, { href: "/connections", label: "Connected agents" }, { label: "Webhook subscriptions" }])}
+<h1>Webhook subscriptions</h1>
+<p class="lead">See where your agents asked us to send notifications. Only the destination host is shown. Agents can also check for changes by polling or through a channel.</p>
+${notice === "stopped" ? '<p class="notice" role="status">Subscription stopped. The agent stays connected.</p>' : ""}
+${notice === "changed" ? '<p class="notice" role="alert">That subscription changed or is no longer available. Nothing was stopped. Review the current list.</p>' : ""}
+${rows ? `<ul class="list">${rows}</ul>` : `<p class="empty">${empty}</p>`}${pages}
+<p>To end access, manage <a href="/connections">connected agents</a> or <a href="/keys">API keys</a>.</p>`,
+    user, { styles: WEBHOOK_STYLE },
+  );
+}
+
+export function connectionsPage(user: SiteUser, list: ConnectionList, number: number, disconnected: boolean, webhooks = false): string {
   const rows = list.items.map((item) => {
     const tag = esc(item.id.slice(-8));
     const labels = item.project ? PROJECT_SCOPES : SCOPES;
@@ -1235,6 +1286,7 @@ ${item.project ? `<p>One project · <bdi>${esc(item.project.name)}</bdi></p>` : 
     `${crumbs([{ href: "/", label: "Projects" }, { label: "Connected agents" }])}
 <h1>Connected agents</h1>
 <p class="lead">Each sign-in lists the permissions you gave an agent through your browser. Agents supply their own names. Manage <a href="/keys">API keys separately</a>.</p>
+${webhooks ? '<p>To stop notifications without disconnecting an agent, open <a href="/webhooks">Webhook subscriptions</a>.</p>' : ""}
 ${disconnected ? '<p class="notice" role="status">This sign-in has been disconnected.</p>' : ""}
 ${rows ? `<ul class="list">${rows}</ul>` : `<p class="empty">${empty}</p>`}${pages}`,
     user, { styles: CONNECTION_STYLE },
@@ -1242,6 +1294,7 @@ ${rows ? `<ul class="list">${rows}</ul>` : `<p class="empty">${empty}</p>`}${pag
 }
 
 export interface ApiKeysView {
+  webhooks?: boolean;
   keys: ApiKeySummary[];
   projects: { token: string; name: string }[];
   mcpUrl: string;
@@ -1307,6 +1360,7 @@ export function apiKeysPage(user: SiteUser, v: ApiKeysView): string {
     "API keys",
     `<h1>API keys</h1><p class="lead">For agents that cannot sign in through a browser, such as a server calling the Claude API. A key acts as you on the MCP server, within the limits you set. Keys cannot close brains.</p>
 <p>To manage browser sign-ins, see <a href="/connections">Connected agents</a>.</p>
+${v.webhooks ? '<p>To stop notifications without revoking a key, open <a href="/webhooks">Webhook subscriptions</a>.</p>' : ""}
 ${v.notice ? `<div class="notice" role="status">${esc(v.notice)}</div>` : ""}
 ${created}
 <form class="panel" method="post" action="/keys">

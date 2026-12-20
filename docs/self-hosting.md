@@ -74,6 +74,8 @@ Existing API keys keep their original lifetime. The [temporary key](api-keys.md#
 
 On upgrade, SQLite builds indexes for token expiry and active sign-ins. The indexes speed up renewals, callback checks and [Connected agents](website.md#connected-agents). Migration 17 also indexes temporary image links, pending OAuth requests and codes, sign-in failure windows and webhook subscription expiry. Allow extra disk space and time on the first start, especially on busy servers. Existing records, deadlines and permissions stay the same.
 
+Migration 18 adds a confirmation value to each [webhook subscription](website.md#webhook-subscriptions). SQLite updates it on creation and renewal. Existing subscriptions, callback settings and retry positions carry over automatically.
+
 Compose passes the limits above and `ACCESS_LOG` from `.env` to the server. Set `ACCESS_LOG=off` to disable request logging. Blank limits keep their defaults. Run `docker compose up -d` after changing settings so Compose recreates the container with the new values. The server checks the owner password before listening and exits if it is too short.
 
 Remote agents need HTTPS. Put the container behind a reverse proxy that terminates TLS (Caddy, Traefik or nginx), have it set `X-Real-IP` to the client address, and set `PUBLIC_URL` to that address.

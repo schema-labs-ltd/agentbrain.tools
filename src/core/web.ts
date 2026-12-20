@@ -9,6 +9,7 @@ import { SPECULATION_RULES_URL } from "./assets.js";
 import { sha256Hex, verifyPassword } from "./crypto.js";
 import { imageFilename, imageHeaders } from "./images.js";
 import { BrainError } from "./errors.js";
+import type { EventService } from "./events.js";
 import { newOpaqueId, parseReference } from "./ids.js";
 import { renderDocument, taskMarkdown } from "./markdown.js";
 import { SERVER_VERSION } from "./mcp.js";
@@ -28,6 +29,7 @@ import {
   comparisonPage,
   type ComparisonView,
   connectionsPage,
+  webhooksPage,
   documentPage,
   imagePage,
   landingPage,
@@ -83,13 +85,16 @@ function activityQuery<T>(params: URLSearchParams, cursor: (values: string[]) =>
 /**
  * The read-only website: each person signs in (through Clerk, or with the owner
  * password when Clerk is not configured) and browses their own projects, brains and documents.
- * Nothing here changes a brain. POSTs handle sign-in, sign-out, downloads, connections and API keys.
+ * Nothing here changes a brain. POSTs handle sign-in, sign-out, downloads, connections, webhooks and API keys.
  */
 export function registerWebsite(
   app: Hono,
-  opts: { base: string; store: BrainStore; sessions: WebSessionService; accounts: AccountService; oauth: OAuthService; apiKeys?: ApiKeyService },
+  opts: {
+    base: string; store: BrainStore; sessions: WebSessionService; accounts: AccountService; oauth: OAuthService;
+    apiKeys?: ApiKeyService; events?: EventService;
+  },
 ): void {
-  const { base, store, sessions, accounts, oauth, apiKeys } = opts;
+  const { base, store, sessions, accounts, oauth, apiKeys, events } = opts;
   const clerkUi = accounts.clerk ? clerkPage(accounts.clerk) : undefined;
   // The sign-in page is never kept: it carries a one-off form and, with Clerk, a fresh sign-in widget.
   const loginHeaders = clerkUi
@@ -174,7 +179,8 @@ export function registerWebsite(
     if (!user) {
       const url = new URL(c.req.url);
       // Keep private search terms, recipients and activity positions out of the sign-in URL.
-      const privateQuery = ["/search", "/requests", "/activity", "/sessions"].includes(url.pathname) || /^\/projects\/[^/]+\/(?:activity|requests)$/.test(url.pathname);
+      const privateQuery = ["/search", "/requests", "/activity", "/sessions", "/webhooks"].includes(url.pathname) ||
+        /^\/projects\/[^/]+\/(?:activity|requests)$/.test(url.pathname);
       let next = privateQuery ? url.pathname : url.pathname + url.search;
       // Resume at the page the user was reading. A download always takes a fresh button press.
       if (c.req.method === "POST" && url.pathname.endsWith("/archive")) next = url.pathname.slice(0, -"/archive".length);
@@ -562,6 +568,32 @@ export function registerWebsite(
     }),
   );
 
+  // ---------------------------------------------------------------- webhook subscriptions
+
+  if (events) {
+    const headers = { ...SITE_HEADERS, "cache-control": "private, no-store" };
+    app.get("/webhooks", signedIn((c, user) => {
+      const requested = Number(c.req.query("page"));
+      const page = Number.isSafeInteger(requested) && requested > 0 && requested <= 1_000_000 ? requested : 1;
+      const list = events.listWebhooks(user.userId, page);
+      return new Response(webhooksPage(user, list, page, c.req.query("stopped") === "1" ? "stopped" : undefined), { headers });
+    }));
+
+    app.post("/webhooks", signedIn(async (c, user) => {
+      if (!sameOrigin(c, true)) {
+        return new Response(messagePage("Request blocked", "Open Webhook subscriptions to review your notifications.", user), { status: 403, headers });
+      }
+      const { review, confirm } = await c.req.parseBody({ all: true });
+      if (typeof review !== "string" || !/^[a-f0-9]{32}$/.test(review) || confirm !== "stop") {
+        return new Response(messagePage("Confirmation required", "Review one webhook subscription before stopping it.", user), { status: 400, headers });
+      }
+      if (!events.stopWebhook(user.userId, review)) {
+        return new Response(webhooksPage(user, events.listWebhooks(user.userId), 1, "changed"), { status: 409, headers });
+      }
+      return redirect("/webhooks?stopped=1");
+    }));
+  }
+
   // ---------------------------------------------------------------- agent sign-ins
 
   app.get(
@@ -570,7 +602,7 @@ export function registerWebsite(
       const requested = Number(c.req.query("page"));
       const page = Number.isSafeInteger(requested) && requested > 0 && requested <= 1_000_000 ? requested : 1;
       const list = oauth.listConnections(user.userId, page);
-      return new Response(connectionsPage(user, list, page, c.req.query("disconnected") === "1"), {
+      return new Response(connectionsPage(user, list, page, c.req.query("disconnected") === "1", !!events), {
         headers: { ...SITE_HEADERS, "cache-control": "private, no-store" },
       });
     }),
@@ -594,6 +626,7 @@ export function registerWebsite(
   if (!apiKeys) return;
   const keysView = (userId: string, extra: Partial<ApiKeysView> = {}): ApiKeysView => ({
     ...apiKeys.listWithProjects(userId),
+    webhooks: !!events,
     mcpUrl: `${base}/mcp`,
     ...extra,
   });

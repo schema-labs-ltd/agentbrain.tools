@@ -52,7 +52,9 @@ async function start(base: string, data: string, owner: Owner) {
   }
 }
 
-export async function withBrowserServer(owner: Owner, use: (target: Target, restart: () => Promise<void>) => Promise<void>) {
+export async function withBrowserServer(
+  owner: Owner, use: (target: Target, restart: () => Promise<void>, databaseFile: string) => Promise<void>,
+) {
   await withCleanup(async (defer) => {
     const data = mkdtempSync(join(tmpdir(), "agentbrain-browser-"));
     defer(async () => rmSync(data, { recursive: true, force: true }));
@@ -102,7 +104,7 @@ export async function withBrowserServer(owner: Owner, use: (target: Target, rest
     }, async () => {
       await app.stop();
       app = await start(base, data, owner);
-    });
+    }, join(data, "agentbrain.db"));
     responses.verify();
   });
 }
