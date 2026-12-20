@@ -145,6 +145,7 @@ describe("project choice during OAuth sign-in", () => {
     expect((await call("list_brains")).body.brains).toMatchObject([{ reference }]);
     expect((await call("open_project", { name: "archive" })).body.brains).toMatchObject([{ reference }]);
     expect((await call("list_requests")).body.requests).toMatchObject([{ reference }]);
+    expect((await call("list_requests", { project: project.token })).body.requests).toMatchObject([{ reference }]);
     for (const type of ["work", "images", "requests"]) {
       expect((await call("search_brains", { type, query: "Measured" })).body.hits).toMatchObject([{ reference }]);
     }
@@ -164,7 +165,7 @@ describe("project choice during OAuth sign-in", () => {
       ["create_image_upload", { ...outside, title: "Plan" }],
       ["create_document", { ...outside, title: "New", markdown: "Text" }],
       ["create_request", { ...outside, title: "Review", to: "Editor" }],
-      ["list_requests", outside], ["close_brain", { ...outside, export: true }],
+      ["list_requests", { project: other.project.token }], ["list_requests", outside], ["close_brain", { ...outside, export: true }],
     ] as const) await expect(call(name, args), name).rejects.toMatchObject({ code: 403 });
     expect(store.getIndex(userId, other.reference)).toEqual(hidden);
     expect(store.getIndex(userId, reference)).toEqual(allowed);

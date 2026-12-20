@@ -1092,27 +1092,54 @@ export class BrainStore {
     return { requests, missing };
   }
 
-  /**
-   * List requests in one brain, or across all the user's active brains when no reference is given.
-   * By default only requests that still need someone to act (open or accepted) are listed.
-   */
+  /** Share scope, assignment and status rules between the owner site and the agent tool. */
+  private requestSource(
+    userId: string, query: Pick<AgentRequestQuery, "status" | "to">, projectId?: string, brainId?: string,
+  ) {
+    // Small projects can read their own tasks directly. Probe at most 1,001
+    // request keys before preferring ordered ranges of the account feed.
+    const byTask = brainId || (projectId && !one(this.sql,
+      `SELECT 1 FROM brains b CROSS JOIN requests r ON r.brain_id = b.id
+       WHERE b.user_id = ? AND b.project_id = ? AND b.status = 'active' LIMIT 1 OFFSET 1000`,
+      userId, projectId,
+    ));
+    // Unary + keeps SQLite from scanning requests_feed once per task.
+    // Both paths check the owner of the task and the request.
+    const from = byTask
+      ? "FROM brains b CROSS JOIN requests r ON r.brain_id = b.id AND +r.user_id = b.user_id"
+      : "FROM requests r CROSS JOIN brains b ON b.id = r.brain_id AND b.user_id = r.user_id";
+    const statuses = requestStatuses(query.status);
+    const where = [byTask ? "b.user_id = ?" : "r.user_id = ?", "b.status = 'active'", `r.status IN (${statuses.map(() => "?").join(",")})`];
+    const params: SqlValue[] = [userId, ...statuses];
+    if (projectId) {
+      where.push("b.project_id = ?");
+      params.push(projectId);
+    }
+    if (brainId) {
+      where.push("b.id = ?");
+      params.push(brainId);
+    }
+    if (query.to) {
+      where.push("r.to_key = ?");
+      params.push(agentKey(query.to));
+    }
+    return { from, where, params };
+  }
+
+  /** List outstanding requests by default, across the allowed tasks or within one project or task. */
   listRequests(
     userId: string,
-    input: { reference?: string; to?: string; status?: RequestStatus | "all"; projects?: string[] | null; cursor?: string; limit?: number },
+    input: { reference?: string; project?: string; to?: string; status?: RequestStatus | "all"; projects?: string[] | null; cursor?: string; limit?: number },
   ): { requests: RequestSummary[]; hasMore: boolean; nextCursor: string | null } {
     const size = input.limit ?? 500;
     if (!Number.isInteger(size) || size < 1 || size > 500) throw new BrainError("invalid_request", "limit must be an integer from 1 to 500.");
-    const statuses = requestStatuses(input.status);
-    const where = ["r.user_id = ?", "b.status = 'active'", `r.status IN (${statuses.map(() => "?").join(",")})`];
-    const params: SqlValue[] = [userId, ...statuses];
-    if (input.reference) {
-      where.push("r.brain_id = ?");
-      params.push(this.loadActiveBrain(userId, input.reference).id);
+    if (input.project !== undefined && input.reference !== undefined) {
+      throw new BrainError("invalid_request", "Specify either project or reference, or leave both out.");
     }
-    if (input.to) {
-      where.push("r.to_key = ?");
-      params.push(agentKey(input.to));
-    }
+    const projectId = input.project !== undefined ? this.resolveProject(userId, input.project).id
+      : input.projects?.length === 1 ? input.projects[0] : undefined;
+    const brainId = input.reference !== undefined ? this.loadActiveBrain(userId, input.reference).id : undefined;
+    const { from, where, params } = this.requestSource(userId, input, projectId, brainId);
     if (input.projects) {
       where.push("b.project_id IN (SELECT value FROM json_each(?))");
       params.push(JSON.stringify(input.projects));
@@ -1126,8 +1153,7 @@ export class BrainStore {
     }
     const rows = this.sql.all<RequestListRow & { project_id: string; brain_title: string | null }>(
       `SELECT ${REQUEST_SUMMARY_COLUMNS}, r.brain_id, r.feed_seq, b.project_id, b.title AS brain_title
-       FROM requests r JOIN brains b ON b.id = r.brain_id
-       WHERE ${where.join(" AND ")}
+       ${from} WHERE ${where.join(" AND ")}
        ORDER BY r.feed_seq DESC LIMIT ?`,
       ...params, size + 1,
     );
@@ -1140,16 +1166,11 @@ export class BrainStore {
   }
 
   /** A private account overview. Keep instructions, results and delivery addresses on the task. */
-  agentRequests(userId: string, query: AgentRequestQuery): AgentRequestList {
+  agentRequests(userId: string, query: AgentRequestQuery, projectId?: string): AgentRequestList {
     const limit = 20;
-    const statuses = requestStatuses(query.status);
-    const params: SqlValue[] = [userId, ...statuses];
-    const source = `FROM requests r
-      JOIN brains b ON b.id = r.brain_id AND b.user_id = r.user_id
-      JOIN projects p ON p.id = b.project_id AND p.user_id = b.user_id
-      WHERE r.user_id = ? AND b.status = 'active' AND r.status IN (${statuses.map(() => "?").join(",")})
-        ${query.to ? "AND r.to_key = ?" : ""}`;
-    if (query.to) params.push(agentKey(query.to));
+    const { from, where, params } = this.requestSource(userId, query, projectId);
+    const source = `${from} JOIN projects p ON p.id = b.project_id AND p.user_id = b.user_id
+      WHERE ${where.join(" AND ")}`;
 
     // Feed positions are stable even if a request is renamed or its neighbours are closed.
     const cursor = query.before ?? query.after;

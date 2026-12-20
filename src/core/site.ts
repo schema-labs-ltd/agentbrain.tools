@@ -548,11 +548,13 @@ ${end < total ? `<a rel="next" href="${href(status, number + 1)}">Next</a>` : ""
     `${crumbs([{ href: "/", label: "Projects" }, { label: project.name }])}<h1>${esc(project.name)}</h1>
 <div class="meta"><span>${plural(project.activeBrains, "active task")}</span>${project.closedBrains ? `<span>${project.closedBrains} closed</span>` : ""}<span>Created ${when(project.createdAt)}</span></div>
 ${searchForm("", { project })}
-<div class="compare-link"><h2 class="section">Tasks</h2><a class="btn" href="${esc(path)}/activity">Project activity</a></div>
+<nav class="account-links" aria-label="Project"><a href="${esc(path)}/activity">Project activity</a><a href="${esc(path)}/requests">Project requests</a></nav>
+<h2 class="section">Tasks</h2>
 <nav class="filters" aria-label="Task status">${tabs}</nav>
 ${pages}${items}${pages}`,
     user,
     { styles: FILTER_STYLE + `
+.account-links a { display:inline-flex; align-items:center; min-height:40px; }
 .filters { margin-bottom:16px; }
 .pages { margin:10px 0; gap:6px 16px; }
 .pages span { margin-inline-end:auto; color:var(--muted); font-size:14px; }
@@ -598,7 +600,13 @@ const REQUEST_STYLE = `
 }
 `;
 
-export function agentRequestsPage(user: SiteUser, query: AgentRequestQuery, list?: AgentRequestList): string {
+export function agentRequestsPage(
+  user: SiteUser, query: AgentRequestQuery, list?: AgentRequestList, project?: BrainSummary["project"],
+): string {
+  const path = project ? "/projects/" + project.token : "";
+  const title = project ? "Project requests" : "Agent requests";
+  const trail = project ? [{ href: path, label: project.name }] : [];
+  const form = esc(path + "/requests");
   const { to, status, before, after } = query;
   const labels = REQUEST_STATUSES.map((key) => {
     const label = STATUS_LABELS[key]!;
@@ -606,37 +614,38 @@ export function agentRequestsPage(user: SiteUser, query: AgentRequestQuery, list
   });
   const options = [["", "Open or in progress"], ...labels, ["all", "All statuses"]]
     .map(([key, label]) => `<option value="${key}"${key === (status ?? "") ? " selected" : ""}>${label}</option>`).join("");
-  const link = (label: string, direction?: "after" | "before", cursor?: number) => {
+  const link = (base: string, label: string, direction?: "after" | "before", cursor?: number) => {
     const params = new URLSearchParams();
     if (status) params.set("status", status);
     if (to) params.set("to", to);
     if (direction && cursor) params.set(direction, String(cursor));
-    return `<a href="/requests${params.size ? "?" + esc(params.toString()) : ""}">${label}</a>`;
+    return `<a href="${base}${params.size ? "?" + esc(params.toString()) : ""}">${label}</a>`;
   };
   const rows = list?.items.map((r) => {
     const href = `/brains/${r.projectId}/${r.brainId}#request-${r.id}`;
     return `<li class="item"><a href="${esc(href)}">
 <div class="name"><bdi>${esc(r.title)}</bdi> ${requestStatus(r.status)}</div>
-<div class="desc"><bdi>${esc(r.projectName)}</bdi> · <bdi>${esc(r.brainTitle ?? "Untitled task")}</bdi></div>
+<div class="desc">${project ? "" : `<bdi>${esc(r.projectName)}</bdi> · `}<bdi>${esc(r.brainTitle ?? "Untitled task")}</bdi></div>
 <div class="meta"><span>For <strong><bdi>${esc(r.recipient)}</bdi></strong></span><span>Updated ${when(new Date(r.updatedAt).toISOString())}</span></div>
 </a></li>`;
   }).join("");
   const empty = before || after ? "No requests left on this page." : to || status ? "No matching requests." : "No outstanding requests.";
-  const results = !list ? `<p class="notice" role="alert">Check the status and page link. Agent names can be up to ${REQUEST_LIMITS.to} characters. <a href="/requests">Start again</a></p>`
+  const results = !list ? `<p class="notice" role="alert">Check the status and page link. Agent names can be up to ${REQUEST_LIMITS.to} characters. <a href="${form}">Start again</a></p>`
     : rows ? `<ul class="list request-list">${rows}</ul>` : `<p class="empty">${empty}</p>`;
   const links = [
-    (before || after) && link("Newest requests"),
-    list?.newer && link("Newer requests", "after", list.newer),
-    list?.older && link("Older requests", "before", list.older),
+    (before || after) && link(form, "Newest requests"),
+    list?.newer && link(form, "Newer requests", "after", list.newer),
+    list?.older && link(form, "Older requests", "before", list.older),
   ].filter(Boolean).join("");
-  return page("Agent requests", `${crumbs([{ href: "/", label: "Projects" }, { label: "Agent requests" }])}
-<h1>Agent requests</h1>
-<p class="lead">See what your agents have asked each other to do across your open tasks. Select a request to read the details and result.</p>
-<form class="request-filter" method="get" action="/requests">
+  return page(project ? title + " · " + project.name : title, `${crumbs([{ href: "/", label: "Projects" }, ...trail, { label: title }])}
+<h1>${title}</h1>
+<p class="lead">See what your agents have asked each other to do across ${project ? "open tasks in this project" : "your open tasks"}. Select a request to read the details and result.</p>
+${project ? `<nav class="account-links widen" aria-label="Widen requests">${link("/requests", "Requests across all projects")}</nav>` : ""}
+<form class="request-filter" method="get" action="${form}">
 <label>Status<select name="status">${options}</select></label>
 <label>Recipient<input type="text" name="to" placeholder="Exact agent name" maxlength="${REQUEST_LIMITS.to}" value="${esc(to ?? "")}"></label>
 <div class="actions"><button class="btn primary" type="submit">Apply filters</button>
-${to || status ? '<a href="/requests">Reset filters</a>' : ""}</div>
+${to || status ? `<a href="${form}">Reset filters</a>` : ""}</div>
 </form>
 ${rows ? '<p class="muted">Newest requests first. Editing a request keeps its place in the list.</p>' : ""}
 ${results}${links ? `<nav class="pages" aria-label="Request pages">${links}</nav>` : ""}`, user, { styles: REQUEST_STYLE });

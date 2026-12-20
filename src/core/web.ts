@@ -157,7 +157,7 @@ export function registerWebsite(
     if (!user) {
       const url = new URL(c.req.url);
       // Keep private search terms, recipients and activity positions out of the sign-in URL.
-      const privateQuery = ["/search", "/requests", "/activity"].includes(url.pathname) || /^\/projects\/[^/]+\/activity$/.test(url.pathname);
+      const privateQuery = ["/search", "/requests", "/activity"].includes(url.pathname) || /^\/projects\/[^/]+\/(?:activity|requests)$/.test(url.pathname);
       let next = privateQuery ? url.pathname : url.pathname + url.search;
       // Resume at the page the user was reading. A download always takes a fresh button press.
       if (c.req.method === "POST" && url.pathname.endsWith("/archive")) next = url.pathname.slice(0, -"/archive".length);
@@ -313,24 +313,25 @@ export function registerWebsite(
     }),
   );
 
-  app.get(
-    "/requests",
-    signedIn((c, user) => {
-      const params = new URL(c.req.url).searchParams;
-      const raw = params.get("status");
-      const status = raw === "all" ? "all" : REQUEST_STATUSES.find((s) => s === raw);
-      const to = params.get("to") ?? "";
-      const before = positiveInteger(params.getAll("before"));
-      const after = positiveInteger(params.getAll("after"));
-      const headers = { ...SITE_HEADERS, "cache-control": "private, no-store" };
-      if (params.getAll("status").length > 1 || (raw && !status) || params.getAll("to").length > 1 ||
-          to.length > REQUEST_LIMITS.to || (params.has("before") && !before) || (params.has("after") && !after) || (before && after)) {
-        return new Response(agentRequestsPage(user, {}), { status: 400, headers });
-      }
-      const query: AgentRequestQuery = { status, to: to.trim().replace(/\s+/g, " "), before, after };
-      return new Response(agentRequestsPage(user, query, store.agentRequests(user.userId, query)), { headers });
-    }),
-  );
+  const showRequests = signedIn((c, user) => {
+    const token = c.req.param("token");
+    const project = token === undefined ? undefined : store.describeProject(user.userId, token);
+    const params = new URL(c.req.url).searchParams;
+    const raw = params.get("status");
+    const status = raw === "all" ? "all" : REQUEST_STATUSES.find((s) => s === raw);
+    const to = params.get("to") ?? "";
+    const before = positiveInteger(params.getAll("before"));
+    const after = positiveInteger(params.getAll("after"));
+    const headers = { ...SITE_HEADERS, "cache-control": "private, no-store" };
+    if (params.getAll("status").length > 1 || (raw && !status) || params.getAll("to").length > 1 ||
+        to.length > REQUEST_LIMITS.to || (params.has("before") && !before) || (params.has("after") && !after) || (before && after)) {
+      return new Response(agentRequestsPage(user, {}, undefined, project), { status: 400, headers });
+    }
+    const query: AgentRequestQuery = { status, to: to.trim().replace(/\s+/g, " "), before, after };
+    return new Response(agentRequestsPage(user, query, store.agentRequests(user.userId, query, project?.token), project), { headers });
+  });
+  app.get("/requests", showRequests);
+  app.get("/projects/:token/requests", showRequests);
 
   const showActivity = signedIn((c, user) => {
     const token = c.req.param("token");

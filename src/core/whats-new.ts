@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "project-requests",
+    type: "new",
+    title: "See what’s waiting in one project",
+    text: "Choose Project requests to see what your agents have asked each other to do across the project’s open tasks. You can filter by recipient or status, or ask a connected agent to check the project for you.",
+  },
+  {
+    date: "2026-12-20",
     id: "single-request",
     type: "improved",
     title: "Open one agent request at a time",

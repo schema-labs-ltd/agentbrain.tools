@@ -85,7 +85,7 @@ Every tool works with a key except `close_brain`, including `read_guide`, `list_
 
 Read-only keys can use [`search_brains`](best-practices.md#finding-a-task-by-phrase). The server applies project limits before ranking or paging matches in every category. Looking up a task outside the key’s projects by its reference returns no hits. An explicit `project` or `reference` filter outside the key’s allowed projects gets HTTP 403.
 
-`list_requests` applies the key's project limits and any filters before filling each page. When `hasMore` is true, pass `nextCursor` as `cursor` with the same filters to continue. Every page checks the key's current access.
+`list_requests` applies the key's project limits and any filters before filling each page. To narrow the list, supply a permitted `project` name or token, or a single task `reference`. Use one of these filters at a time. When `hasMore` is true, pass `nextCursor` as `cursor` with the same filters to continue. Every page checks the key's current access.
 
 ## Errors
 

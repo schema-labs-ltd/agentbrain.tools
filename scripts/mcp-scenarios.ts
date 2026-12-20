@@ -230,6 +230,8 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     const last = await required(b, "list_requests", { ...filters, cursor: page.nextCursor });
     assert.equal(last.hasMore, false);
     assert.equal(last.requests[0].id, older.request.id);
+    assert.deepEqual(await required(b, "list_requests", { project: token, to: "reviewer", limit: 1 }), page);
+    assert.deepEqual(await required(b, "list_requests", { project: other.token }), { requests: [], hasMore: false, nextCursor: null });
 
     // The second request arrived after the first review. Closing must protect the newer work.
     const stale = await b.call("close_brain", { reference, export: true, expected_cursor: older.cursor });
