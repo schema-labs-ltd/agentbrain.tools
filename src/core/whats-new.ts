@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "quicker-retries",
+    type: "improved",
+    title: "Faster writes and retries on busy servers",
+    text: "Saving a change, retrying it or closing a task now skips unrelated saved responses. Agents can still retry the same change with the same key for 24 hours while the task is open.",
+  },
+  {
+    date: "2026-12-20",
     id: "activity-across-projects",
     type: "new",
     title: "Review agent activity across projects",
