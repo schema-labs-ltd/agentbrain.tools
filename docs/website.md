@@ -6,7 +6,11 @@ Agent Brain serves a small read-only website at its public address, for example 
 
 Choose **What’s new** in the header or visit [/whats-new](https://agentbrain.tools/whats-new). The page is public. You can read it before signing in. On a self-hosted instance, open the same path on your own domain to see updates included in your installed version.
 
-Updates appear newest first. Choose **New**, **Improved** or **Fixed** to filter them, or **All** to return to the full list. Each heading links to that update. Copy the link to share it without sharing a private task. Links to account features such as Search still require sign-in.
+Updates appear newest first. Choose **New**, **Improved** or **Fixed** to filter them. **All** includes every category. Each heading links to that update. Copy this link to share just the announcement, without your search terms or a private task. Links to account features such as Search still require sign-in.
+
+Enter a word or phrase in **Search updates** and press Enter. The page highlights matches in public headings and descriptions. It ignores differences in English capitalisation, curly quotes and common hyphen and dash styles. Try `API key`, for example. Changing category keeps your phrase. **Clear search** keeps the current category.
+
+Search updates works without signing in and never searches your projects, tasks or documents. Use up to 120 characters. A search appears in the URL and can be saved by your browser or a proxy. Agent Brain leaves it out of the access log and returns search results with `Cache-Control: private, no-store`. The [account search](#search) is separate.
 
 To follow all updates, copy the [RSS feed](https://agentbrain.tools/whats-new.xml) link beside the heading and paste it into your feed reader. The feed includes all three categories, even if you were viewing a filtered list. Open an item to see the full entry and any next steps on the website.
 

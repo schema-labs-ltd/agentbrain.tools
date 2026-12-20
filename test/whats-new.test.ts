@@ -6,6 +6,66 @@ import { changeTypes, releaseNotes } from "../src/core/whats-new.js";
 import { BASE, testInstance } from "./helpers.js";
 
 describe("What’s new", () => {
+  it("finds literal phrases in public headings and descriptions and keeps the entry links clean", async () => {
+    const { fetch } = testInstance();
+    const page = async (q: string, type = "") => {
+      const url = BASE + "/whats-new?" + new URLSearchParams(type ? { q, type } : { q });
+      const res = await fetch(url);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toContain("no-store");
+      expect(res.headers.has("etag")).toBe(false);
+      const body = await res.text();
+      expect(body).toContain('action="/whats-new"');
+      expect(body).toContain('href="/whats-new.xml"');
+      return body;
+    };
+    const ids = (s: string) => [...s.matchAll(/<article id="([^"]+)"/g)].map((m) => m[1]);
+    for (const term of ["revision", "api key", "task", "1", "++", "[a-z]", ".*", "%", "“"]) {
+      const expected = releaseNotes.filter((n) => [n.title, n.text].some((field) => field.toLowerCase().includes(term)));
+      const html = await page(term);
+      expect(ids(html)).toEqual(expected.map((note) => note.id));
+      for (const n of expected) expect(html).toContain('href="/whats-new#' + n.id + '"');
+    }
+    const fixed = await page("   SiGN‑IN  ", "fixed");
+    expect(fixed).toContain('<input type="hidden" name="type" value="fixed">');
+    expect(fixed).toContain("<mark>sign-in</mark>");
+    expect(fixed).toContain('href="/whats-new?type=new&amp;q=SiGN%E2%80%91IN"');
+    expect(fixed).toContain('href="/whats-new?q=SiGN%E2%80%91IN"');
+    expect(fixed).toContain('href="/whats-new?type=fixed">Clear search</a>');
+    expect(ids(fixed)).toContain("one-sign-in-decision");
+    expect(ids(fixed)).not.toContain("connected-agents");
+    expect(await page("can't save")).toContain("<mark>can’t save</mark>");
+    const none = await page("no-such-update-here", "new");
+    expect(none).toContain("No matching updates");
+    expect(none).toContain("Clear search");
+    expect(ids(none)).toEqual([]);
+    expect(ids(await page("  "))).toEqual(releaseNotes.map((n) => n.id));
+    const xml = await (await fetch(BASE + "/whats-new.xml?q=no-such-update-here&type=fixed")).text();
+    expect(xml).toBe(releaseFeed(BASE));
+  });
+
+  it("escapes search input, limits the phrase and rejects repeated terms without reflecting them", async () => {
+    const { fetch } = testInstance();
+    const read = (q: string) => fetch(BASE + "/whats-new?q=" + q);
+    const phrase = '\"><script> & <img src=x> ?+#%';
+    const body = await (await read(encodeURIComponent(phrase))).text();
+    expect(body).toContain('value="' + escapeHtml(phrase) + '"');
+    expect(body).toContain("type=fixed&amp;" + new URLSearchParams({ q: phrase }));
+    expect(body).not.toMatch(/<script|<img src=x>/i);
+    expect((await read("x".repeat(120))).status).toBe(200);
+    for (const invalid of ["x".repeat(121), "first&q=second", "abc&%71=def"]) {
+      const res = await read(invalid);
+      expect(res.status).toBe(400);
+      expect(res.headers.get("cache-control")).toContain("no-store");
+      const html = await res.text();
+      expect(html).toContain('role="alert"');
+      expect(html).toContain("120 characters");
+      expect(html).toContain('href="/whats-new">Clear search</a>');
+      expect(html).not.toContain("<article ");
+      expect(html).not.toMatch(/x{121}|value="first"|value="second"|value="def"|value="abc"/);
+    }
+  });
+
   it("keeps markup as plain text and preserves Unicode in XML 1.0", () => {
     const xml = releaseFeed(BASE, [{
       id: "test", type: "improved", date: "2026-12-01", title: 'One & two <three> "four" ☕',

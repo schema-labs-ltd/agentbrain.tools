@@ -226,7 +226,19 @@ export function registerWebsite(
 
   // ---------------------------------------------------------------- browsing
 
-  app.get("/whats-new", async (c) => html(whatsNewPage(await currentUser(c), c.req.query("type"))));
+  app.get("/whats-new", async (c) => {
+    const user = await currentUser(c);
+    const params = new URL(c.req.url).searchParams;
+    const type = params.get("type") ?? undefined;
+    const terms = params.getAll("q");
+    if (!terms.length) return html(whatsNewPage(user, type));
+    // Public release notes only. Never send these terms to account search or cache the results.
+    const invalid = terms.length > 1 || terms[0]!.length > SEARCH_MAX_LENGTH;
+    return new Response(whatsNewPage(user, type, { query: invalid ? "" : terms[0]!.trim(), invalid }), {
+      status: invalid ? 400 : 200,
+      headers: { ...SITE_HEADERS, "cache-control": "private, no-store" },
+    });
+  });
 
   const feed = releaseFeed(origin);
   const feedHash = sha256Hex(feed);

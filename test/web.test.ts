@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { strFromU8, unzipSync } from "fflate";
 import { testPicture } from "../scripts/test-client.js";
 import { checkArchiveSize } from "../src/core/store.js";
@@ -394,6 +394,27 @@ describe("website", () => {
       expect(new Set(types)).toEqual(new Set([type]));
     }
     for (const value of ["unknown", "constructor", "__proto__", "%3Cscript%3E"]) expect(await read("?type=" + value)).toBe(all);
+  });
+
+  it("searches only public release notes with and without an owner session", async () => {
+    const t = testInstance();
+    const { brain } = await seed(t);
+    const cookie = await session(t);
+    const accountSearch = vi.spyOn(t.store, "search");
+    for (const q of ["AFX Markets", "revision"]) {
+      const url = BASE + "/whats-new?q=" + encodeURIComponent(q);
+      const anon = await (await t.fetch(url)).text();
+      const signed = await (await t.fetch(url, { headers: { cookie } })).text();
+      expect(anon.split("<main")[1]).toEqual(signed.split("<main")[1]);
+      expect(signed).toContain('action="/logout"');
+      expect(anon).not.toContain('action="/logout"');
+      if (q === "AFX Markets") expect(signed).toContain("No matching updates");
+      else expect(signed).toContain('id="compare-revisions"');
+      for (const hidden of [OWNER.email, cookie, brain.reference, "Fix the export", "Why exports fail"]) {
+        expect(signed).not.toContain(hidden);
+      }
+    }
+    expect(accountSearch).not.toHaveBeenCalled();
   });
 
   it("serves the same public RSS feed to visitors and owners and revalidates without cookies", async () => {

@@ -35,6 +35,14 @@ describe("access log", () => {
     expect(line).not.toContain("topsecret");
   });
 
+  it("keeps release note searches out of request logs", async () => {
+    const { fetch } = testInstance({}, { accessLog: true });
+    const res = await fetch(BASE + "/whats-new?type=fixed&q=private-test-phrase");
+    expect(res.status).toBe(200);
+    expect(last().path).toBe("/whats-new");
+    expect(JSON.stringify(entries)).not.toContain("private-test-phrase");
+  });
+
   it("treats a 401 without credentials as the normal OAuth challenge, not an attack", async () => {
     const { fetch } = testInstance({}, { accessLog: true });
     const res = await fetch(`${BASE}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
