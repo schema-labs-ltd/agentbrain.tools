@@ -98,6 +98,12 @@ The Docker check and `npm test` share MCP scenarios for the tool list, packaged 
 
 Both targets also check OAuth registration, consent and denial, the five-attempt limit on one consent form, single-use codes, PKCE, read-only access and the token's intended resource. The checks rotate a refresh token and verify that reusing the old one ends that grant while an independent grant still works. They then revoke the independent grant and check that the next MCP request is refused. No third-party identity provider or live credential is involved.
 
+### Testing OAuth client metadata
+
+Build the image as above, make sure OpenSSL is available and run `npm run test:metadata`. The test starts a separate Compose project on port 8787. It gives that container a temporary HTTPS certificate to trust and maps `client.example.test` to its own loopback interface. The listener serves only a Client ID Metadata Document and a public key set. It has no published port. The host's trust store and production configuration are unchanged.
+
+The server fetches both documents over HTTPS using its normal certificate and hostname checks. A synthetic client signs in, authenticates with `private_key_jwt` using ES256 and RS256, reads through MCP, refreshes and revokes its grants. The test checks expired assertions and assertions for another server. Each run generates fresh keys and removes the container and volume. See the [release checklist](release-checklist.md) for the separate checks with real clients.
+
 ### Test reports
 
 GitHub Actions keeps three test artifacts for seven days. Download them from the workflow run.

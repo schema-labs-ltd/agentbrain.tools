@@ -146,7 +146,10 @@ export async function temporarySignIn(target: Target, name: string, owner: Owner
 }
 
 /** Also register rotated or directly exchanged grants before attempting further checks. */
-export function trackGrant(target: Target, name: string, grant: Awaited<ReturnType<typeof signIn>>, defer: Defer) {
+export function trackGrant(
+  target: Target, name: string, grant: Awaited<ReturnType<typeof signIn>>, defer: Defer,
+  assertion?: () => Promise<Record<string, string>>,
+) {
   defer(async () => {
     const probe = await target.fetch(target.base + "/mcp", {
       method: "POST",
@@ -159,7 +162,7 @@ export function trackGrant(target: Target, name: string, grant: Awaited<ReturnTy
     defer(async () => {
       const response = await target.fetch(target.base + "/revoke", {
         method: "POST",
-        body: new URLSearchParams({ client_id: grant.clientId, token }),
+        body: new URLSearchParams({ client_id: grant.clientId, token, ...await assertion?.() }),
       });
       if (!response.ok) throw new Error(`Revoking ${name} token failed with HTTP ${response.status}.`);
     });

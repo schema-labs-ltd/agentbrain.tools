@@ -20,7 +20,7 @@ export function docker(args: string[]) {
   return execFileSync("docker", args, { encoding: "utf8", timeout: 120_000 }).trim();
 }
 
-export function project(fixture?: { command: string[]; environment: Record<string, string> }) {
+export function project(fixture?: { command: string[]; environment: Record<string, string>; loopbackAlias?: string }) {
   const name = "agentbrain-ci-" + randomUUID();
   // Never use a developer's .env, credentials, existing containers or data volume.
   const args = ["compose", "--project-name", name, "--env-file", "/dev/null", "-f", "compose.yaml", "-f", "-"];
@@ -38,9 +38,10 @@ export function project(fixture?: { command: string[]; environment: Record<strin
     ports: !override ["127.0.0.1:8787:8787"]
 `;
     if (fixture) {
-      // Pass the receiver as an argument to Node. No shell, host bind mounts or changes to the image.
+      // Fixture settings apply to this disposable container only. No host mounts or image changes.
       input += "    command: " + JSON.stringify(fixture.command).replaceAll("$", () => "$$") + "\n";
       input += "    environment: " + JSON.stringify(fixture.environment) + "\n";
+      if (fixture.loopbackAlias) input += "    extra_hosts: " + JSON.stringify([fixture.loopbackAlias + "=127.0.0.1"]) + "\n";
     }
     return execFileSync("docker", [...args, ...command], {
       input, env: { ...env, ...overrides }, encoding: "utf8", timeout: 120_000, stdio: "pipe",

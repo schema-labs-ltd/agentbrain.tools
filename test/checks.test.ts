@@ -2,6 +2,17 @@ import { describe, expect, it } from "vitest";
 import { selectChecks, verify } from "../scripts/checks.js";
 
 describe("CI selection", () => {
+  it.each(["src/core/oauth.ts", "src/core/jwt.ts", "src/node/main.ts", "scripts/test-client.ts",
+    "scripts/oauth-metadata.ts", "scripts/docker-metadata.ts", "scripts/metadata-server.mjs", "test/oauth-metadata.test.ts",
+    "scripts/ci-reports.ts", "Dockerfile", "compose.yaml", "package-lock.json", ".github/workflows/ci.yml",
+  ])("checks metadata over HTTPS for %s", (path) => {
+    expect(selectChecks([path]).metadata).toBe(true);
+  });
+
+  it("skips the HTTPS fixture on a docs-only change", () => {
+    expect(selectChecks(["docs/events.md"]).metadata).toBe(false);
+  });
+
   it.each(["scripts/ci-reports.ts", "test/ci-reports.test.ts"])("exercises each Docker reporter for %s", (path) => {
     expect(selectChecks([path])).toMatchObject({ upgrade: true, channel: true, events: true });
   });
@@ -73,10 +84,10 @@ describe("CI selection", () => {
 
 describe("overall CI result", () => {
   const needs = {
-    changes: { result: "success", outputs: { upgrade: "true", browser: "true", channel: "true", events: "true", plugin: "true", docs: "true" } },
+    changes: { result: "success", outputs: { upgrade: "true", browser: "true", channel: "true", events: "true", plugin: "true", docs: "true", metadata: "true" } },
     docs: { result: "success" },
     plugin: { result: "success" },
-    docker: { result: "success", outputs: { upgrade: "success", channel: "success", events: "success" } },
+    docker: { result: "success", outputs: { upgrade: "success", channel: "success", events: "success", metadata: "success" } },
     "website-browser": { result: "success" },
     test: { result: "success" },
     terraform: { result: "success" },
@@ -85,10 +96,10 @@ describe("overall CI result", () => {
   it("accepts a complete run or an intentional skip", () => {
     expect(() => verify(needs)).not.toThrow();
     expect(() => verify({
-      ...needs, changes: { result: "success", outputs: { upgrade: "false", browser: "false", channel: "false", events: "false", plugin: "false", docs: "false" } },
+      ...needs, changes: { result: "success", outputs: { upgrade: "false", browser: "false", channel: "false", events: "false", plugin: "false", docs: "false", metadata: "false" } },
       docs: { result: "skipped" },
       plugin: { result: "skipped" },
-      docker: { result: "success", outputs: { upgrade: "skipped", channel: "skipped", events: "skipped" } },
+      docker: { result: "success", outputs: { upgrade: "skipped", channel: "skipped", events: "skipped", metadata: "skipped" } },
       "website-browser": { result: "skipped" },
     })).not.toThrow();
   });
@@ -102,9 +113,12 @@ describe("overall CI result", () => {
     expect(() => verify({ ...needs, docker: { result: "success", outputs: { upgrade: result } } })).toThrow("upgrade");
     expect(() => verify({ ...needs, docker: { result: "success", outputs: { upgrade: "success", channel: result } } })).toThrow("channel-stdio");
     expect(() => verify({ ...needs, docker: { result: "success", outputs: { ...needs.docker.outputs, events: result } } })).toThrow("docker-events");
+    expect(() => verify({ ...needs, docker: { result: "success", outputs: { ...needs.docker.outputs, metadata: result } } })).toThrow("docker-metadata");
   });
 
   it("fails closed on missing jobs, selectors or step results", () => {
+    expect(() => verify({ ...needs, changes: { result: "success", outputs: { ...needs.changes.outputs, metadata: "" } } })).toThrow("metadata selection");
+    expect(() => verify({ ...needs, docker: { result: "success", outputs: { ...needs.docker.outputs, metadata: "" } } })).toThrow("docker-metadata");
     expect(() => verify({})).toThrow("changes");
     expect(() => verify({ ...needs, docs: { result: "" } })).toThrow("docs");
     expect(() => verify({ ...needs, changes: { result: "success", outputs: { upgrade: "true", browser: "true", channel: "true", events: "true", plugin: "true" } } })).toThrow("docs selection");

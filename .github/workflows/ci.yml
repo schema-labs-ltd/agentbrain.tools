@@ -19,6 +19,7 @@ jobs:
       browser: ${{ steps.select.outputs.browser }}
       channel: ${{ steps.select.outputs.channel }}
       events: ${{ steps.select.outputs.events }}
+      metadata: ${{ steps.select.outputs.metadata }}
       plugin: ${{ steps.select.outputs.plugin }}
       docs: ${{ steps.select.outputs.docs }}
     steps:
@@ -155,6 +156,7 @@ jobs:
       upgrade: ${{ steps.upgrade.outcome }}
       channel: ${{ steps.channel.outcome }}
       events: ${{ steps.events.outcome }}
+      metadata: ${{ steps.metadata.outcome }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -186,6 +188,10 @@ jobs:
         name: docker-events (webhook retries and restart)
         if: needs.changes.outputs.events == 'true'
         run: npm run test:events
+      - id: metadata
+        name: docker-metadata (HTTPS client metadata and private_key_jwt)
+        if: needs.changes.outputs.metadata == 'true'
+        run: npm run test:metadata
       # Use the candidate image already loaded above. The base checkout stays
       # out of the candidate build context and gets no persisted credentials.
       - name: Check out the previous server
