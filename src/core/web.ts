@@ -376,14 +376,16 @@ export function registerWebsite(
     const raw = params.get("status");
     const status = raw === "all" ? "all" : REQUEST_STATUSES.find((s) => s === raw);
     const to = params.get("to") ?? "";
+    const order = params.get("order") ?? "newest";
     const before = positiveInteger(params.getAll("before"));
     const after = positiveInteger(params.getAll("after"));
     const headers = { ...SITE_HEADERS, "cache-control": "private, no-store" };
     if (params.getAll("status").length > 1 || (raw && !status) || params.getAll("to").length > 1 ||
+        params.getAll("order").length > 1 || (order !== "newest" && order !== "oldest") ||
         to.length > REQUEST_LIMITS.to || (params.has("before") && !before) || (params.has("after") && !after) || (before && after)) {
       return new Response(agentRequestsPage(user, {}, undefined, project), { status: 400, headers });
     }
-    const query: AgentRequestQuery = { status, to: to.trim().replace(/\s+/g, " "), before, after };
+    const query: AgentRequestQuery = { status, to: to.trim().replace(/\s+/g, " "), oldest: order === "oldest", before, after };
     return new Response(agentRequestsPage(user, query, store.agentRequests(user.userId, query, project?.token), project), { headers });
   });
   app.get("/requests", showRequests);

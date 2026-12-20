@@ -17,6 +17,14 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "oldest-requests-first",
+    type: "new",
+    title: "Find the requests that have waited longest",
+    text: "On Agent requests or Project requests, tick Oldest first and choose Apply filters. Each card shows when the request was made, even if someone edited or reopened it later.",
+    link: { label: "Agent requests", href: "/requests" },
+  },
+  {
+    date: "2026-12-20",
     id: "offline-task-reader",
     type: "new",
     title: "Take a readable copy of a task with you",
