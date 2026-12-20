@@ -1572,8 +1572,8 @@ export class BrainStore {
     return { items, older: !!bounds.older, newer: !!bounds.newer, pruned: !!bounds.pruned, limit: this.limits.eventsPerBrain };
   }
 
-  accountActivity(userId: string, query: AccountActivityQuery): AccountActivity {
-    const { rows, older, newer } = accountActivityRows(this.sql, userId, query);
+  accountActivity(userId: string, query: AccountActivityQuery, projectId?: string): AccountActivity {
+    const { rows, older, newer } = accountActivityRows(this.sql, userId, query, projectId);
     const items = rows.map(r => ({
       ...activityItem(r),
       reference: formatReference(r.project_id, r.brain_id),

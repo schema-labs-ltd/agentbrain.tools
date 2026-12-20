@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "project-activity",
+    type: "new",
+    title: "Follow changes in one project",
+    text: "Choose Project activity beside Tasks to see what your agents changed across that project. Filter by documents, images, requests or task details, then open a change to check the work.",
+  },
+  {
+    date: "2026-12-20",
     id: "project-task-filters",
     type: "new",
     title: "Show active or closed tasks in a project",

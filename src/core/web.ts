@@ -156,7 +156,8 @@ export function registerWebsite(
     if (!user) {
       const url = new URL(c.req.url);
       // Keep private search terms, recipients and activity positions out of the sign-in URL.
-      let next = ["/search", "/requests", "/activity"].includes(url.pathname) ? url.pathname : url.pathname + url.search;
+      const privateQuery = ["/search", "/requests", "/activity"].includes(url.pathname) || /^\/projects\/[^/]+\/activity$/.test(url.pathname);
+      let next = privateQuery ? url.pathname : url.pathname + url.search;
       // Resume at the page the user was reading. A download always takes a fresh button press.
       if (c.req.method === "POST" && url.pathname.endsWith("/archive")) next = url.pathname.slice(0, -"/archive".length);
       if (c.req.method === "POST" && url.pathname.endsWith("/download")) {
@@ -330,20 +331,20 @@ export function registerWebsite(
     }),
   );
 
-  app.get(
-    "/activity",
-    signedIn((c, user) => {
-      const query = activityQuery(new URL(c.req.url).searchParams, activityPosition);
-      const headers = { ...SITE_HEADERS, "cache-control": "private, no-store" };
-      if (!query) {
-        return new Response(messagePage("Invalid activity link", "Choose Recent activity on Projects to start again.", user), {
-          status: 400, headers,
-        });
-      }
-      const history = store.accountActivity(user.userId, query);
-      return new Response(accountActivityPage(user, history, query), { headers });
-    }),
-  );
+  const showActivity = signedIn((c, user) => {
+    const token = c.req.param("token");
+    const project = token === undefined ? undefined : store.describeProject(user.userId, token);
+    const query = activityQuery(new URL(c.req.url).searchParams, activityPosition);
+    const headers = { ...SITE_HEADERS, "cache-control": "private, no-store" };
+    if (!query) {
+      const hint = project ? "Open Project activity from the project to start again." : "Choose Recent activity on Projects to start again.";
+      return new Response(messagePage("Invalid activity link", hint, user), { status: 400, headers });
+    }
+    const history = store.accountActivity(user.userId, query, project?.token);
+    return new Response(accountActivityPage(user, history, query, project), { headers });
+  });
+  app.get("/activity", showActivity);
+  app.get("/projects/:token/activity", showActivity);
 
   app.get(
     "/projects/:token",

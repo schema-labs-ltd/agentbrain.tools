@@ -29,7 +29,104 @@ async function setup(limits: Record<string, string> = {}) {
 }
 
 const pathOf = (ref: string) => "/brains/" + ref.slice("agentBrain:".length).replace(".", "/");
-const entries = (html: string) => Array.from(html.matchAll(/<li id="change-([^"]+)"/g), m => m[1]);
+const entries = (html: string) => Array.from(html.matchAll(/<li id="change-([^"]+)"/g), m => m[1]!);
+
+describe("project activity", () => {
+  it("keeps one project and event type across ties, updates, both directions and a lost boundary", async () => {
+    const { actor, store, get, fetchPage, follow, tick } = await setup();
+    const name = "North & East";
+    const a = store.createBrain(actor, { project: name, title: "Coast" });
+    const b = store.createBrain(actor, { project: name, title: "Hills" });
+    const path = "/projects/" + a.project.token;
+    const other = store.createBrain(actor, { project: "Other", title: "Outside" });
+    for (const { reference, title } of [a, b, other]) {
+      for (let i = 0; i < 12; i++) store.createDocument(actor, reference, { title: `${title} ${i}`, markdown: "Unlisted body" });
+    }
+    expect(await (await fetchPage(path)).text()).toContain(`href="${path}/activity"`);
+    const url = path + "/activity?type=document";
+    const first = await get(url);
+    expect(entries(first)).toHaveLength(20);
+    expect(first).toContain("North &amp; East");
+    expect(first).toContain('href="/activity?type=document"');
+    expect(first).toContain('href="' + path + '/activity?type=document&amp;before=');
+    expect(first).toContain('href="' + path + '/activity?type=request"');
+    expect(first).not.toMatch(/Created the task|Outside|Unlisted body/);
+    const last = await follow(first, "Older changes");
+    expect(entries(last)).toHaveLength(4);
+    expect(last).not.toMatch(/Older changes|Outside/);
+    expect(new Set([...entries(first), ...entries(last)]).size).toBe(24);
+    const newer = await follow(last, "Newer changes");
+    expect(entries(newer)).toEqual(entries(first));
+    expect(newer).toContain(`href="${url}">Latest activity`);
+    expect(newer).not.toContain("Newer changes");
+    tick();
+    store.createDocument(actor, b.reference, { title: "New arrival", markdown: "Unlisted" });
+    expect(entries(await follow(first, "Older changes"))).toEqual(entries(last));
+    expect(await follow(last, "Latest activity")).toContain("New arrival");
+    expect(entries(await get(path + "/activity?type=brain"))).toHaveLength(2);
+    const removed = entries(first)[19]!.split(".")[1]!;
+    store.closeBrain(actor, [a, b].find(item => item.reference.endsWith(removed))!.reference, false);
+    expect(await follow(first, "Older changes")).not.toMatch(/Outside|Newer changes|Older changes/);
+    const remaining = entries(await get(url));
+    expect(remaining).toHaveLength(b.reference.endsWith(removed) ? 12 : 13);
+    expect(remaining.every(cursor => !cursor.includes(removed))).toBe(true);
+  });
+
+  it("uses the task index for small histories and the time index for busy ones, with the same results", async () => {
+    const { sql, actor, store, userId, tick } = await setup();
+    const { project, reference } = store.createBrain(actor, { project: "Maps" });
+    const id = reference.split(".")[1]!;
+    sql.run(`WITH RECURSIVE ns(n) AS (SELECT 2 UNION ALL SELECT n+1 FROM ns WHERE n < 1000)
+      INSERT INTO events (brain_id, seq, id, type, actor, created_at)
+      SELECT brain_id, n, 'item-' || n, 'brain.updated', actor, created_at FROM events, ns WHERE brain_id = ? AND seq = 1`, id);
+    tick();
+    store.createBrain(actor, { project: "Outside", title: "More recent" });
+    const page = (expected: RegExp) => {
+      const reads = vi.spyOn(sql, "all");
+      const result = store.accountActivity(userId, { type: "brain" }, project.token);
+      const statements = reads.mock.calls.slice();
+      const lengths = reads.mock.results.map(r => r.type === "return" ? r.value.length : -1);
+      reads.mockRestore();
+      expect(statements).toHaveLength(2);
+      expect(lengths[0]).toBeLessThanOrEqual(1);
+      const [probe, ...params] = statements[0]!;
+      const plan = (q: string, args: typeof params) =>
+        sql.all<{ detail: string }>("EXPLAIN QUERY PLAN " + q, ...args).map(r => r.detail).join("\n");
+      expect(plan(probe, params)).toMatch(/SEARCH e USING COVERING INDEX .*brain_id=/);
+      const [query, ...args] = statements[1]!;
+      expect(plan(query, args)).toMatch(expected);
+      expect(sql.all(query, ...args)).toHaveLength(21);
+      expect(result.older).toBe(true);
+      expect(result.items.every(item => item.reference === reference)).toBe(true);
+      expect(result.items.map(item => item.seq)).toEqual(Array.from({ length: 20 }, (_, i) => 1000 - i));
+      return result;
+    };
+    const small = page(/SEARCH e USING INDEX .*\(brain_id=/);
+    // One old event on a second task takes the project past the small-history threshold.
+    const second = store.createBrain(actor, { project: "Maps" });
+    sql.run("UPDATE events SET created_at = 1 WHERE brain_id = ?", second.reference.split(".")[1]!);
+    expect(page(/SEARCH e USING INDEX events_activity/)).toEqual(small);
+    expect(store.accountActivity(userId, {}, project.token).items).toEqual(small.items);
+  });
+
+  it("handles empty, invalid and other-owner links and strips activity positions on sign-in", async () => {
+    const { store, userId, fetch, fetchPage, get } = await setup();
+    const project = store.openProject(userId, "Empty", true);
+    const url = "/projects/" + project.token + "/activity";
+    expect(await get(url)).toContain("No matching changes");
+    const response = await fetch(BASE + url + "?before=private&type=image", { redirect: "manual" });
+    expect(response.status).toBe(303);
+    expect(response.headers.get("location")).toBe("/login?next=" + encodeURIComponent(url));
+    for (const query of ["?before=2.3.4", "?after=3", "?type=brain&type=image"]) {
+      expect((await fetchPage(url + query)).status).toBe(400);
+    }
+    const other = store.upsertUser("other@example.test", "unused");
+    const foreign = store.openProject(other, "Elsewhere", true);
+    expect((await fetchPage("/projects/" + foreign.token + "/activity")).status).toBe(403);
+    expect((await fetchPage("/projects/Empty/activity")).status).toBe(404);
+    expect((await fetchPage("/projects/unknown/activity")).status).toBe(404);
+  });
+});
 
 describe("account activity", () => {
   it("pages through tied timestamps in both directions, keeping filters stable as new events arrive", async () => {
