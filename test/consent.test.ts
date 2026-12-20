@@ -158,6 +158,9 @@ describe("project choice during OAuth sign-in", () => {
       ["open_project", { name: "Out of scope" }], ["create_brain", { project: "New project" }],
       ["create_brain", { project: other.project.token }], ["list_brains", { project: "Out of scope" }],
       ["compare_document", { ...outside, document_id: hidden.documents[0]!.id, from_revision: 1, to_revision: 2 }],
+      ["patch_documents", { ...outside, patches: ["one", "two"].map(document_id => ({
+        document_id, base_revision: 1, edits: [{ find: "a", replace: "b" }],
+      })) }],
       ["read_index", outside], ["read_index", { reference: legacy(other.reference) }],
       ["search_brains", { query: "Measured", project: other.project.token }],
       ["search_brains", { query: "Measured", type: "images", ...outside }],

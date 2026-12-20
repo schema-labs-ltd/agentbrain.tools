@@ -11,7 +11,7 @@ import { logError } from "./log.js";
 import { privateHost, type FetchFn, type Scope, type TokenInfo } from "./oauth.js";
 import { MAX_REVISION_PART_BYTES } from "./revisions.js";
 import { SEARCH_MAX_LENGTH, SEARCH_TYPES, type SearchType } from "./search.js";
-import type { Actor, BrainStore, ImageWriteResult, RequestStatus } from "./store.js";
+import { MAX_PATCH_DOCUMENTS, MAX_PATCH_EDITS, type Actor, type BrainStore, type ImageWriteResult, type RequestStatus } from "./store.js";
 
 export const SERVER_VERSION = "0.1.0";
 
@@ -28,6 +28,8 @@ Use restore_document only when the user explicitly asks to restore a whole docum
 Use list_projects to see which projects this sign-in or API key can access. If the project you need is unavailable, ask the user to connect to that project. Never create a duplicate elsewhere. For a large project, pass limit: 20 to list_brains. While hasMore is true, pass nextCursor as cursor with the same project and limit. To get just the project details, call open_project with include_brains: false.
 
 Create a brain only for work that must outlive one conversation or be shared with another agent, and check list_brains for an existing one for the same task first. Write what another agent could not cheaply rediscover: purpose, current state, decisions with reasons, findings with sources, dead ends, open questions and pointers to files, URLs, commits and issues. Never write secrets, raw logs or pasted files, copies of code or tickets, or task assignments and instructions to other agents in documents.
+
+Use patch_documents when related edits must succeed together. Read all affected documents in the task first. Send 2 to 10 distinct patches with document_id, base_revision, edits and change_summary, up to 50 edits in total. On conflict, nothing was saved. Review all affected documents again and preserve other agents' work before resubmitting the set.
 
 Before changing a task title or description, check update_brain supports expected_cursor and pass the cursor from the read_index you reviewed. Any change on that task can cause a conflict. Read the index again and review the new work before deciding whether to edit.
 
@@ -58,6 +60,15 @@ const idempotencyKey = z
 const changeSummary = z.string().max(500).optional().describe("A short description of what changed and why.");
 const baseRevision = z.number().int().positive().describe("The revision you read and based this change on.");
 const documentId = z.string().describe("The document's stable ID from the index.");
+const patchFields = {
+  document_id: documentId,
+  base_revision: baseRevision,
+  edits: z.array(z.object({ find: z.string().min(1), replace: z.string() })).min(1).max(MAX_PATCH_EDITS),
+  change_summary: changeSummary,
+};
+const patchSchema = z.object(patchFields);
+type Patch = z.infer<typeof patchSchema>;
+
 const imageId = z.string().describe("The image's stable ID from the index.");
 const imageTitle = z.string().min(1).max(200).describe('A short noun phrase naming what the image shows, for example "Checkout page mock-up".');
 const imageDescription = z
@@ -68,6 +79,10 @@ const imageDescription = z
 
 const SOURCE_TIMEOUT_MS = 10_000;
 const MAX_REDIRECTS = 3;
+
+function documentPatch(patch: Patch) {
+  return { id: patch.document_id, baseRevision: patch.base_revision, edits: patch.edits, summary: patch.change_summary };
+}
 
 /** Fetch an image from a public https URL, following a few redirects and stopping at maxBytes. */
 async function fetchImage(fetchFn: FetchFn, source: string, maxBytes: number): Promise<Uint8Array> {
@@ -441,19 +456,34 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
         'Apply exact text replacements to a document. Each "find" must occur exactly once in the current text; edits apply in order. Rejected with a conflict if the document changed since base_revision.',
       inputSchema: {
         reference,
-        document_id: documentId,
-        base_revision: baseRevision,
-        edits: z.array(z.object({ find: z.string().min(1), replace: z.string() })).min(1).max(50),
-        change_summary: changeSummary,
+        ...patchFields,
         idempotency_key: idempotencyKey,
       },
     },
     run(
       "brain:write",
-      (args: { reference: string; document_id: string; base_revision: number; edits: { find: string; replace: string }[]; change_summary?: string; idempotency_key?: string }) =>
-        once("patch_document", args, () =>
-          store.patchDocument(actor, args.reference, { id: args.document_id, baseRevision: args.base_revision, edits: args.edits, summary: args.change_summary }),
-        ),
+      (args: Patch & { reference: string; idempotency_key?: string }) =>
+        once("patch_document", args, () => store.patchDocument(actor, args.reference, documentPatch(args))),
+    ),
+  );
+
+  server.registerTool(
+    "patch_documents",
+    {
+      title: "Patch related documents together",
+      description:
+        "Apply related text edits to distinct documents in one task. All patches succeed together or the task stays unchanged. For each document give its reviewed revision and ordered edits, each find matching exactly once. Returns summaries in patch order and the final cursor. On conflict, review the affected documents again.",
+      inputSchema: {
+        reference,
+        patches: z.array(patchSchema).min(2).max(MAX_PATCH_DOCUMENTS)
+          .describe(`2–${MAX_PATCH_DOCUMENTS} documents and up to ${MAX_PATCH_EDITS} edits in total. For one document use patch_document.`),
+        idempotency_key: idempotencyKey,
+      },
+    },
+    run(
+      "brain:write",
+      (args: { reference: string; patches: Patch[]; idempotency_key?: string }) =>
+        once("patch_documents", args, () => store.patchDocuments(actor, args.reference, args.patches.map(documentPatch))),
     ),
   );
 

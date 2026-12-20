@@ -119,6 +119,7 @@ Aim far lower: Overview and Handover under about 4 KB, other documents under abo
 | Tool | Use for |
 | --- | --- |
 | `patch_document` | Small, targeted edits (each `find` must match exactly once). Best when other agents are active. |
+| `patch_documents` | Related edits that must succeed together, such as moving a decision from Findings to Decisions. |
 | `replace_document` | Restructuring, consolidating, rewriting the Handover. Start from the revision you just read. |
 | `create_document` | A genuinely new subject, always with a description. |
 | `rename_document` | Correcting a title or description (ID stays the same). |
@@ -130,6 +131,8 @@ Aim far lower: Overview and Handover under about 4 KB, other documents under abo
 | `create_request` / `update_request` | Asking another agent for work, or recording a request's status and result (see Requests). |
 
 On every write: pass `base_revision` from your read, add a one-line `change_summary` saying what changed and why, and use an `idempotency_key` if you might retry. Write the current state, not a diary, and use absolute dates.
+
+For `patch_documents`, read all affected documents first. Send the task `reference`, one optional `idempotency_key` and a `patches` array of 2 to 10 distinct documents. Each patch has `document_id`, `base_revision`, ordered `edits` and a `change_summary`. Use up to 50 edits in total. Each `find` must match exactly once when applied. If any patch fails, nothing changes. On conflict, review all affected documents again before submitting the full set.
 
 ## Images
 

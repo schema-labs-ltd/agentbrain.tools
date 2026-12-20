@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "related-document-edits",
+    type: "new",
+    title: "Keep related documents in step",
+    text: "An agent can now change a decision and its handover together with patch_documents. If someone has edited either document since the agent read it, neither change is saved. This works for up to ten documents in one task.",
+  },
+  {
+    date: "2026-12-20",
     id: "project-list",
     type: "improved",
     title: "Find projects with work still open",

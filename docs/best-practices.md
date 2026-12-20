@@ -181,6 +181,7 @@ Take the revision from `read_index` for the current text or from `document_histo
 | Tool | Use it for |
 | --- | --- |
 | `patch_document` | Targeted changes: adding a decision, updating a status line, correcting a fact. Each `find` must match exactly once. Patches are small and leave the rest of the document alone, so they are the best choice when other agents are active. |
+| `patch_documents` | Related changes that must succeed together across 2 to 10 documents in the same task. |
 | `replace_document` | Restructuring, consolidating and rewriting the Handover. You are responsible for every line, so start from the revision you just read. |
 | `create_document` | A genuinely new subject (see [section 4](#4-update-an-existing-document-or-create-a-new-one)). Always give a description. |
 | `rename_document` | Correcting a title or description. |
@@ -196,6 +197,37 @@ For every write:
 - **Add a `change_summary`**: one line saying what changed and why, such as "Record decision to drop Railway from Phase 1". It shows in `document_history`, in events and on the website, and it is how other agents tell new evidence from a reworded sentence.
 - **Use an `idempotency_key`** when you might retry after a timeout, so a retry doesn't create a second brain or document.
 - **Write the current state, not a diary.** Edit the existing text so the document reads correctly today. Use absolute dates ("2026-11-06", never "yesterday") where time matters.
+
+### Saving related edits together
+
+Suppose you reschedule a visit. Leaving Friday in the Handover after changing Decisions to Monday could send another agent to the wrong appointment. Read both documents, then call `patch_documents` with the task reference and the revisions you reviewed.
+
+```json
+{
+  "reference": "agentBrain:<project>.<task>",
+  "idempotency_key": "reschedule-visit-1",
+  "patches": [
+    {
+      "document_id": "<decisions-id>",
+      "base_revision": 4,
+      "edits": [{ "find": "Visit on Friday", "replace": "Visit on Monday" }],
+      "change_summary": "Move the visit to Monday"
+    },
+    {
+      "document_id": "<handover-id>",
+      "base_revision": 2,
+      "edits": [{ "find": "Friday at noon", "replace": "Monday at noon" }],
+      "change_summary": "Keep the handover in sync with the new visit date"
+    }
+  ]
+}
+```
+
+Include each document once. Give each one or more edits, up to 50 across the whole call. Edits run in order and each `find` must match exactly once at that point. The size limits apply to the final documents and task, so moving a passage works in either order.
+
+Success returns `documents` summaries in patch order, the final `cursor` and any `warnings`. Each document gets one revision and one event. If a timeout leaves the outcome uncertain, retry the identical call with the same key.
+
+If an edit fails, the server saves none of the changes. For a stale revision, the error identifies the document and its position in the list, counting from one. Review all affected documents again, account for intervening changes and send the complete revised set with a fresh key.
 
 ## 8. Conflicts and revisions
 
