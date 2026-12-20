@@ -69,7 +69,8 @@ export class ApiKeyService {
     const name = input.name.trim().replace(/\s+/g, " ");
     if (!name) throw new BrainError("invalid_request", "Give the key a name, for example the agent that will use it.");
     if (name.length > MAX_NAME_LENGTH) throw new BrainError("invalid_request", `Key names are limited to ${MAX_NAME_LENGTH} characters.`);
-    if (input.access !== "read" && input.access !== "write") throw new BrainError("invalid_request", "Choose read-only or read and write access.");
+    const { access } = input;
+    if (access !== "read" && access !== "write") throw new BrainError("invalid_request", "Choose read-only or read and write access.");
     const projects = input.projects?.length ? [...new Set(input.projects)] : null;
     if (projects) {
       for (const token of projects) {
@@ -78,21 +79,25 @@ export class ApiKeyService {
         }
       }
     }
-    const active = one<{ n: number }>(this.sql, `SELECT COUNT(*) AS n FROM api_keys WHERE user_id = ? AND revoked_at IS NULL`, userId)!.n;
-    if (active >= MAX_KEYS_PER_USER) throw new BrainError("limit_exceeded", `You can have up to ${MAX_KEYS_PER_USER} keys. Revoke one you no longer use first.`);
     const key = API_KEY_PREFIX + newSecret();
     const id = newOpaqueId();
-    this.sql.run(
-      `INSERT INTO api_keys (id, user_id, name, key_hash, hint, access, projects, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    // Check capacity in the insert itself. Other callers can take the last slot during hashing.
+    const inserted = this.sql.run(
+      `INSERT INTO api_keys (id, user_id, name, key_hash, hint, access, projects, created_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?
+       WHERE (SELECT COUNT(*) FROM api_keys WHERE user_id = ? AND revoked_at IS NULL) < ?`,
       id,
       userId,
       name,
       await sha256Hex(key),
       key.slice(0, API_KEY_PREFIX.length + 6),
-      input.access,
+      access,
       projects ? JSON.stringify(projects) : null,
       this.now(),
+      userId,
+      MAX_KEYS_PER_USER,
     );
+    if (!inserted) throw new BrainError("limit_exceeded", `You can have up to ${MAX_KEYS_PER_USER} keys. Revoke one you no longer use first.`);
     return { key, summary: this.list(userId).find((k) => k.id === id)! };
   }
 

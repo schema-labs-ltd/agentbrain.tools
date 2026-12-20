@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MAX_KEYS_PER_USER } from "../src/core/apikeys.js";
 import { BASE, connect, OWNER, signIn, testInstance } from "./helpers.js";
 
 type T = ReturnType<typeof testInstance>;
@@ -51,6 +52,35 @@ async function call(t: T, key: string, name: string, args: Record<string, unknow
 }
 
 describe("API keys", () => {
+  it("allows exactly one concurrent create per remaining slot, including after revocation", async () => {
+    const t = testInstance();
+    const cookie = await session(t);
+    const user = t.store.findUserByEmail(OWNER.email)!.id;
+    expect(MAX_KEYS_PER_USER).toBe(50);
+    for (let i = 1; i < MAX_KEYS_PER_USER; i++) {
+      await t.apiKeys.create(user, { name: "Existing " + i, access: "read" });
+    }
+    const claimLastSlot = async () => {
+      const results = await Promise.allSettled(["One", "Two", "Three", "Four"].map((name) =>
+        t.apiKeys.create(user, { name, access: "write" }),
+      ));
+      const failures = results.filter((r) => r.status === "rejected");
+      expect(failures.map((r) => r.reason.code)).toEqual(Array(3).fill("limit_exceeded"));
+      expect(t.apiKeys.list(user).length).toBe(MAX_KEYS_PER_USER);
+    };
+    await claimLastSlot();
+    const blocked = await createKey(t, cookie, { name: "Extra" });
+    expect(blocked.res.status).toBe(400);
+    expect(blocked.html).toContain("You can have up to 50 keys");
+    expect(blocked.key).toBeUndefined();
+    const other = t.store.upsertUser("other@example.test", "unused");
+    await t.apiKeys.create(other, { name: "Independent", access: "read" });
+    expect(t.apiKeys.revoke(user, t.apiKeys.list(user)[0]!.id)).toBe(true);
+    expect(t.apiKeys.list(user).length).toBe(MAX_KEYS_PER_USER - 1);
+    await claimLastSlot();
+    expect(t.apiKeys.list(other).length).toBe(1);
+  });
+
   it("lets a key created on the website create a brain and a document, and stops working once revoked", async () => {
     const t = testInstance();
     const cookie = await session(t);
