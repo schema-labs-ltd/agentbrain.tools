@@ -94,6 +94,33 @@ test("sign in, browse revisions, read wide Markdown and sign out", async ({ page
   }
 });
 
+test("keeps a browser session and an MCP edit across a server restart", async ({ page, site }) => {
+  const { call, base } = site;
+  const brain = (await call("create_brain", { project: "Survey", title: "Restart check" })).body;
+  const { reference } = brain;
+  const created = await call("create_document", { reference, title: "Site log", markdown: "Before restart" });
+  const document_id = created.body.document.id;
+  await page.goto(base + "/projects/" + brain.project.token);
+  await signIn(page);
+  await page.getByRole("link", { name: /Restart check/ }).click();
+  await page.getByRole("link", { name: /Site log.*Revision 1/ }).click();
+  const documentUrl = page.url();
+  const article = page.getByRole("article");
+  await expect(article).toHaveText("Before restart");
+
+  await site.restart();
+  await page.reload();
+  await expect(page).toHaveURL(documentUrl);
+  await expect(article).toHaveText("Before restart");
+  const edit = await call("replace_document", { reference, document_id, base_revision: 1, markdown: "After restart" });
+  expect(edit.body.document.revision).toBe(2);
+  await page.reload();
+  await expect(article).toHaveText("After restart");
+  await page.getByRole("link", { name: "Revision 1", exact: true }).click();
+  await expect(article).toHaveText("Before restart");
+  await checkPage(page);
+});
+
 test("keeps unbroken project, task and document names inside the page", async ({ page, site }, info) => {
   const suffix = "a".repeat(150);
   const project = "reports-" + suffix;
