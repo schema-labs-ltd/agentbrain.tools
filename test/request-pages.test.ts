@@ -128,6 +128,8 @@ describe("agent requests on the website", () => {
     expect(page).toContain("Review &lt;plot&gt;");
     expect(page).toContain("Orchard &amp; river");
     expect(page).toContain("Harvest &lt;north&gt;");
+    expect(page).toContain("Open request · Review &lt;plot&gt; · Crops / Harvest &lt;north&gt;");
+    expect(page).toContain("Open request · Review &lt;plot&gt; · Orchard &amp; river / Untitled task");
     expect(page).toContain("Untitled task");
     expect(page).toContain(`href="/brains/${first.reference.slice("agentBrain:".length).replace(".", "/")}#request-${a.id}"`);
     expect(page).not.toMatch(/Another account|Filed|Private |Confidential|private\.invalid|<plot>|<north>|<script/);
@@ -144,6 +146,37 @@ describe("agent requests on the website", () => {
     expect(cards(await get("/requests?status=all"))).toEqual([a.id]);
     t.store.closeBrain(t.actor, first.reference, false);
     expect(await get()).toContain("No outstanding requests");
+  });
+
+  it("offers one direct link per visible request alongside each task card in both inboxes", async () => {
+    const t = await setup();
+    const get = await website(t);
+    const first = t.brain("North");
+    const hidden = t.brain("South");
+    const rows = Array.from({ length: 21 }, (_, i) => t.request(first.reference, "Read <plot> & " + i));
+    const extra = t.request(hidden.reference, "Other", "Someone else");
+    const task = "/brains/" + first.reference.slice("agentBrain:".length).replace(".", "/");
+    const before = t.store.getIndex(t.actor.userId, first.reference);
+    const detail = vi.spyOn(t.store, "requestForWebsite");
+    try {
+      for (const base of ["/requests", "/projects/" + first.project.token + "/requests"]) {
+        const html = await get(base + "?to=Reader");
+        const ids = [...html.matchAll(/href="\/brains\/[^"]+\/requests\/([a-z0-9]+)"/g)].map(m => m[1]);
+        expect(ids).toHaveLength(20);
+        expect(ids).toEqual(cards(html));
+        expect(html).toContain(`href="${task}/requests/${rows[20]!.id}" aria-label="Open request · Read &lt;plot&gt; &amp; 20 · North / Untitled task"`);
+        expect(html).not.toMatch(/Private |<plot>/);
+        expect(html).not.toContain(extra.id);
+        const next = /href="([^"]+)">Older requests/.exec(html)![1]!.replaceAll("&amp;", "&");
+        const last = await get(next);
+        expect(last).toContain(`href="${task}/requests/${rows[0]!.id}"`);
+        expect(cards(last)).toEqual([rows[0]!.id]);
+      }
+      expect(detail).not.toHaveBeenCalled();
+    } finally {
+      detail.mockRestore();
+    }
+    expect(t.store.getIndex(t.actor.userId, first.reference)).toEqual(before);
   });
 
   it("preserves both filters and follows older and newer pages past 500 equal timestamps", async () => {

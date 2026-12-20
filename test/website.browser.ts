@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { strFromU8, unzipSync } from "fflate";
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { temporarySignIn, withCleanup } from "../scripts/test-client.js";
 import { changeTypes, releaseNotes } from "../src/core/whats-new.js";
 import { openDatabase } from "../src/node/sqlite.js";
@@ -1030,6 +1030,13 @@ test("opens an earlier edit and a comparison from private task activity", async 
 
 test.describe("Request activity without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
+
+  async function expectRequestLinks(list: Locator, count: number) {
+    await expect(list.getByRole("link")).toHaveCount(count * 2);
+    await expect(list.locator('a[href*="#request-"]')).toHaveCount(count);
+    await expect(list.getByRole("link", { name: /^Open request · / })).toHaveCount(count);
+  }
+
   test("checks outstanding requests in a project and widens the same filters", async ({ page, site }, info) => {
     const { base, call } = site;
     const a = (await call("create_brain", { project: "Coastal survey", title: "Harbour wall" })).body;
@@ -1048,20 +1055,25 @@ test.describe("Request activity without JavaScript", () => {
     await page.getByRole("link", { name: "Project requests" }).press("Enter");
     await expect(page).toHaveURL(project + "/requests");
     const list = page.locator(".request-list");
-    await expect(list.getByRole("link")).toHaveCount(3);
+    await expectRequestLinks(list, 3);
     await page.getByRole("combobox", { name: "Status" }).selectOption("open");
     await page.getByRole("textbox", { name: "Recipient" }).fill("Survey team");
     await page.getByRole("button", { name: "Apply filters" }).press("Enter");
     const query = "/requests?status=open&to=Survey+team";
     await expect(page).toHaveURL(project + query);
-    await expect(list.getByRole("link")).toHaveCount(2);
+    await expectRequestLinks(list, 2);
     await expect(list).not.toContainText("Print tide charts");
     await expect(list).not.toContainText("Check old logbooks");
     await checkPage(page);
     await page.screenshot({ path: info.outputPath("project-requests.png"), fullPage: true });
+    await list.getByRole("link", { name: "Open request · Photograph the north wall" }).press("Enter");
+    await expect(page.locator("h1")).toContainText("Photograph the north wall");
+    await expect(page.getByText("No details supplied.")).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(project + query);
     await page.getByRole("link", { name: "Requests across all projects" }).press("Enter");
     await expect(page).toHaveURL(base + query);
-    await expect(list.getByRole("link")).toHaveCount(3);
+    await expectRequestLinks(list, 3);
     await expect(list).toContainText("Check old logbooks");
     await expect(list).not.toContainText("Print tide charts");
     await checkPage(page);
@@ -1137,6 +1149,21 @@ test.describe("Request activity without JavaScript", () => {
     await expect(card).not.toContainText("north jetty");
     await expect(card).not.toContainText("High tide");
     await checkPage(page);
+    for (const [q, field, value] of [["north jetty", "details", "north jetty"], ["High tide", "result", "14:35"]] as const) {
+      const search = base + "/search?" + new URLSearchParams({ q, type: "requests", reference });
+      await page.goto(search);
+      await page.getByRole("link", { name: "Open " + field + " · " + title }).press("Enter");
+      await expect(page).toHaveURL(path + "/requests/" + request.id + "#" + field);
+      const target = page.locator("#" + field);
+      await expect(target).toBeFocused();
+      await expect(target).toBeInViewport({ ratio: 1 });
+      await expect(page.locator("#" + field + " + .md")).toContainText(value);
+      await checkPage(page);
+      await page.screenshot({ path: info.outputPath("open-" + field + ".png") });
+      await page.goBack();
+      await expect(page).toHaveURL(search);
+    }
+    await page.goto(path);
     await card.getByRole("link", { name: /Open request and result/ }).press("Enter");
     await expect(page).toHaveURL(path + "/requests/" + request.id);
     await expect(page.locator("h1")).toContainText(title);
@@ -1164,7 +1191,10 @@ test.describe("Request activity without JavaScript", () => {
     await page.getByRole("link", { name: "Agent requests", exact: true }).press("Enter");
     await expect(page).toHaveURL(base + "/requests");
     const requests = page.locator(".request-list");
-    await expect(requests.getByRole("link")).toHaveCount(2);
+    await expectRequestLinks(requests, 2);
+    for (const place of ["River survey / Water quality", "Orchard survey / Harvest records"]) {
+      await expect(requests.getByRole("link", { name: "Open request · " + title + " · " + place, exact: true })).toHaveCount(1);
+    }
     await expect(requests).not.toContainText("Water sample 34");
     await expect(requests).toContainText("in progress");
     await checkPage(page);
@@ -1174,12 +1204,18 @@ test.describe("Request activity without JavaScript", () => {
     const status = page.getByRole("combobox", { name: "Status" });
     await status.selectOption({ label: "In progress" });
     await page.getByRole("button", { name: "Apply filters" }).press("Enter");
-    await expect(requests.getByRole("link")).toHaveCount(1);
+    await expectRequestLinks(requests, 1);
     await expect(requests).toContainText("Orchard survey");
     await expect(recipient).toHaveValue("field TEAM");
     await expect(status).toHaveValue("accepted");
     await checkPage(page);
-    await requests.getByRole("link").press("Enter");
+    const filtered = page.url();
+    await requests.getByRole("link", { name: "Open request · " + title }).press("Enter");
+    await expect(page).toHaveURL(base + "/brains/" + one.reference.slice("agentBrain:".length).replace(".", "/") + "/requests/" + request_id);
+    await expect(page.locator(".md")).toHaveText("Plot 12.");
+    await page.goBack();
+    await expect(page).toHaveURL(filtered);
+    await requests.locator('a[href*="#request-"]').press("Enter");
     const card = page.locator("#request-" + request_id);
     await expect(card).toBeFocused();
     await card.locator("summary").press("Enter");
@@ -1190,7 +1226,7 @@ test.describe("Request activity without JavaScript", () => {
     });
     await page.goBack();
     await page.reload();
-    await expect(requests.getByRole("link")).toHaveCount(1);
+    await expectRequestLinks(requests, 1);
     await expect(requests).toContainText("River survey");
     await recipient.fill("No such agent");
     await recipient.press("Enter");
@@ -1200,7 +1236,7 @@ test.describe("Request activity without JavaScript", () => {
     await expect(requests).toContainText("River survey");
     await status.selectOption({ label: "All statuses" });
     await page.getByRole("button", { name: "Apply filters" }).press("Enter");
-    await expect(requests.getByRole("link")).toHaveCount(2);
+    await expectRequestLinks(requests, 2);
     await expect(requests).toContainText("done");
     await checkPage(page);
   });

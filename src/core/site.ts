@@ -490,6 +490,18 @@ function highlightAt(text: string, start: number, length: number): string {
   return `${esc(text.slice(0, start))}<mark>${esc(text.slice(start, end))}</mark>${esc(text.slice(end))}`;
 }
 
+const ITEM_ACTION_STYLE = `
+.item > .item-action { border-top:1px solid var(--line); padding:0 16px; font-size:14px; color:var(--muted); }
+.item-action a { display:inline-block; padding:10px 0; font-weight:600; }
+`;
+
+function directRequestLink(base: string, id: string, title: string, location: string, field?: SearchHit["match"]["field"]): string {
+  const section = field === "details" || field === "result" ? field : "";
+  const label = "Open " + (section || "request");
+  const url = base + "/requests/" + id + (section ? "#" + section : "");
+  return `<div class="item-action"><a href="${esc(url)}" aria-label="${label} · ${esc(title)} · ${esc(location)}">${label}</a></div>`;
+}
+
 function searchItem(hit: SearchHit, query: string): string {
   const { projectId, projectName, brainId, documentId, documentTitle, excerpt, item } = hit;
   const task = brainTitle({ title: hit.brainTitle });
@@ -500,15 +512,15 @@ function searchItem(hit: SearchHit, query: string): string {
     : item ? `${path}#request-${item.id}` : documentId ? `${path}/documents/${documentId}` : path;
   const location = item || documentId ? `${projectName} / ${task}` : brainId ? projectName : "";
   const { match } = hit;
-  const passage = match.field === "markdown"
-    ? `<div class="passage"><a href="${esc(href)}?revision=${match.revision}&amp;match=${match.offset}.${byteLength(query)}#source-match" aria-label="Open match in source for ${esc(title)}">Open match in source</a> · Revision ${match.revision}</div>`
-    : "";
+  const action = match.field === "markdown"
+    ? `<div class="item-action"><a href="${esc(href)}?revision=${match.revision}&amp;match=${match.offset}.${byteLength(query)}#source-match" aria-label="Open match in source for ${esc(title)}">Open match in source</a> · Revision ${match.revision}</div>`
+    : item?.kind === "request" ? directRequestLink(path, item.id, title, location, match.field) : "";
   return `<li class="item"><a href="${esc(href)}">
 <div class="name"><bdi>${highlight(title, query)}</bdi> <span class="pill">${kind}</span></div>
 ${item?.kind === "request" ? `<div class="meta"><span>For <bdi>${highlight(item.recipient, query)}</bdi></span>${requestStatus(item.status)}</div>` : ""}
 ${excerpt ? `<div class="desc">${highlight(excerpt, query)}</div>` : ""}
 ${location ? `<div class="meta">${esc(location)}</div>` : ""}
-</a>${passage}</li>`;
+</a>${action}</li>`;
 }
 
 export function searchPage(user: SiteUser, options: {
@@ -550,10 +562,7 @@ ${location.task ? `<a href="${esc(searchUrl(phrase, { project: location.project 
     }
   }
   // HTML cannot represent an embedded zero. Substitute only after highlighting.
-  return page(title, body.replaceAll("\0", "\uFFFD"), user, { styles: FILTER_STYLE + `
-.item > .passage { border-top:1px solid var(--line); padding:0 16px; font-size:14px; color:var(--muted); }
-.passage a { display:inline-block; padding:10px 0; font-weight:600; }
-` });
+  return page(title, body.replaceAll("\0", "\uFFFD"), user, { styles: FILTER_STYLE + ITEM_ACTION_STYLE });
 }
 
 export function projectPage(user: SiteUser, project: ProjectOverview, brains: BrainListing[], query: ProjectQuery): string {
@@ -653,12 +662,14 @@ export function agentRequestsPage(
     return `<a href="${base}${params.size ? "?" + esc(params.toString()) : ""}">${label}</a>`;
   };
   const rows = list?.items.map((r) => {
-    const href = `/brains/${r.projectId}/${r.brainId}#request-${r.id}`;
+    const base = `/brains/${r.projectId}/${r.brainId}`;
+    const href = `${base}#request-${r.id}`;
+    const task = r.brainTitle ?? "Untitled task";
     return `<li class="item"><a href="${esc(href)}">
 <div class="name"><bdi>${esc(r.title)}</bdi> ${requestStatus(r.status)}</div>
-<div class="desc">${project ? "" : `<bdi>${esc(r.projectName)}</bdi> · `}<bdi>${esc(r.brainTitle ?? "Untitled task")}</bdi></div>
+<div class="desc">${project ? "" : `<bdi>${esc(r.projectName)}</bdi> · `}<bdi>${esc(task)}</bdi></div>
 <div class="meta"><span>For <strong><bdi>${esc(r.recipient)}</bdi></strong></span><span>Updated ${when(new Date(r.updatedAt).toISOString())}</span></div>
-</a></li>`;
+</a>${directRequestLink(base, r.id, r.title, r.projectName + " / " + task)}</li>`;
   }).join("");
   const empty = before || after ? "No requests left on this page." : to || status ? "No matching requests." : "No outstanding requests.";
   const results = !list ? `<p class="notice" role="alert">Check the status and page link. Agent names can be up to ${REQUEST_LIMITS.to} characters. <a href="${form}">Start again</a></p>`
@@ -670,7 +681,7 @@ export function agentRequestsPage(
   ].filter(Boolean).join("");
   return page(project ? title + " · " + project.name : title, `${crumbs([{ href: "/", label: "Projects" }, ...trail, { label: title }])}
 <h1>${title}</h1>
-<p class="lead">See what your agents have asked each other to do across ${project ? "open tasks in this project" : "your open tasks"}. Select a request to read the details and result.</p>
+<p class="lead">Choose a title to see the request on its task. Choose <strong>Open request</strong> to read it on its own.</p>
 ${project ? `<nav class="account-links widen" aria-label="Widen requests">${link("/requests", "Requests across all projects")}</nav>` : ""}
 <form class="request-filter" method="get" action="${form}">
 <label>Status<select name="status">${options}</select></label>
@@ -679,7 +690,7 @@ ${project ? `<nav class="account-links widen" aria-label="Widen requests">${link
 ${to || status ? `<a href="${form}">Reset filters</a>` : ""}</div>
 </form>
 ${rows ? '<p class="muted">Newest requests first. Editing a request keeps its place in the list.</p>' : ""}
-${results}${links ? `<nav class="pages" aria-label="Request pages">${links}</nav>` : ""}`, user, { styles: REQUEST_STYLE });
+${results}${links ? `<nav class="pages" aria-label="Request pages">${links}</nav>` : ""}`, user, { styles: REQUEST_STYLE + ITEM_ACTION_STYLE });
 }
 
 /** A short plain-text field that may be a URL: link it only when it is a safe http(s) link. */
@@ -739,7 +750,7 @@ ${requestMeta(r)}
 ${r.result ? `<label>Result<textarea class="ref" readonly rows="3">${esc(requestReference(r.id, r.title, true))}</textarea></label>` : ""}
 </div>
 </details>
-<h2 class="section">Details</h2>
+<h2 class="section" id="details" tabindex="-1">Details</h2>
 ${r.details ? `<div class="md">${renderMarkdown(r.details, options)}</div>` : '<p class="empty">No details supplied.</p>'}
 ${r.result
   ? `<h2 class="section" id="result" tabindex="-1">Result</h2><div class="md">${renderMarkdown(r.result, options)}</div>`
@@ -747,8 +758,8 @@ ${r.result
 <nav class="pages" aria-label="Task"><a href="${esc(card)}">Back to this request on the task</a></nav>`,
     user,
     { styles: LINK_STYLE + `
-#result { scroll-margin-top:112px; }
-#result:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
+#details, #result { scroll-margin-top:112px; }
+#details:focus-visible, #result:focus-visible { outline:2px solid var(--accent); outline-offset:3px; }
 #result.empty:not(:target) { display:none; }
 ` },
   );

@@ -17,6 +17,14 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "open-request-from-lists",
+    type: "improved",
+    title: "Read one request straight from the list",
+    text: "Choose Open request in an agent or project request list to skip loading the whole task. In search, Open details and Open result take you to the section where the phrase matched.",
+    link: { label: "Review agent requests", href: "/requests" },
+  },
+  {
+    date: "2026-12-20",
     id: "sqlite-statement-reuse",
     type: "improved",
     title: "Less work on repeated database calls",
