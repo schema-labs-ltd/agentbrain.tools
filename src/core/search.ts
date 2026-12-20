@@ -92,7 +92,9 @@ export function searchLive(sql: Sql, userId: string, query: string, page: number
 
   // Apply the same account and key restrictions before either lookup. A hidden
   // result must never take a place on a page or change the continuation flag.
-  const projects = ["user_id = ?"];
+  // For a request allowlist, use the project IDs even when the owner has
+  // many other projects. The + leaves the owner comparison as a filter.
+  const projects = [type === "requests" && scope.allowedProjects ? "+user_id = ?" : "user_id = ?"];
   const params: SqlValue[] = [userId];
   if (scope.allowedProjects) {
     projects.push("id IN (SELECT value FROM json_each(?))");
@@ -106,15 +108,19 @@ export function searchLive(sql: Sql, userId: string, query: string, page: number
   params.push(userId);
   const brainId = ref?.brainId ?? scope.brainId;
   if (brainId) params.push(brainId);
+  // Scoped request searches should start from the selected project or task,
+  // even on a new database where the planner has no row counts yet.
+  const byTask = type === "requests" && !!(brainId || projectId || scope.allowedProjects);
+  const projectJoin = byTask && !brainId ? "CROSS JOIN brains b INDEXED BY brains_active_project" : "JOIN brains b";
   const source = `WITH owned AS (
        SELECT id, name, created_at FROM projects WHERE ${projects.join(" AND ")}
      ), active AS (
        SELECT b.id, b.project_id, b.title, b.description, b.updated_at
-       FROM owned p JOIN brains b ON b.project_id = p.id
+       FROM owned p ${projectJoin} ON b.project_id = p.id
        WHERE b.user_id = ? AND b.status = 'active' ${brainId ? "AND b.id = ?" : ""}
      )`;
 
-  if (type !== "work") return searchItems(sql, source, params, userId, type, query, page);
+  if (type !== "work") return searchItems(sql, source, params, userId, type, query, page, byTask);
 
   // A reference is a direct task lookup, even if it occurs in a document.
   if (ref) {
@@ -180,12 +186,15 @@ type ItemRow = Omit<SearchRow, "documentId" | "documentTitle" | "position" | "re
 /** Only one category participates. The shared active CTE applies ownership and location first. */
 function searchItems(
   sql: Sql, source: string, params: SqlValue[], userId: string,
-  type: "images" | "requests", query: string, page: number,
+  type: "images" | "requests", query: string, page: number, byTask: boolean,
 ): SearchResults {
   // All identifiers are fixed here. Rank IDs only and slice the matching field for this page.
   const images = type === "images";
   const table = images ? "images" : "requests";
   const detail = images ? "i.description" : "i.details";
+  // CROSS JOIN fixes the loop order. Unary + preserves the owner check but
+  // prevents an account feed scan for each task, as in requestTables.
+  const filter = images ? "i.deleted = 0" : byTask ? "+i.user_id = ?" : "i.user_id = ?";
   const rows = sql.all<ItemRow>(
     `${source}, term AS (SELECT lower(?) needle),
      ranked AS MATERIALIZED (
@@ -195,8 +204,8 @@ function searchItems(
               ${images ? "" : "WHEN instr(lower(i.to_name), needle) THEN 3"}
               WHEN instr(lower(${detail}), needle) THEN 4
               ${images ? "" : "WHEN instr(lower(i.result), needle) THEN 5"} END score
-       FROM active b JOIN ${table} i ON i.brain_id = b.id CROSS JOIN term
-       WHERE ${images ? "i.deleted = 0" : "i.user_id = ?"}
+       FROM active b ${byTask ? "CROSS " : ""}JOIN ${table} i ON i.brain_id = b.id CROSS JOIN term
+       WHERE ${filter}
      ), matches AS (
        SELECT * FROM ranked WHERE score IS NOT NULL
        ORDER BY score, updated DESC, projectId, brainId, itemId LIMIT ? OFFSET ?
