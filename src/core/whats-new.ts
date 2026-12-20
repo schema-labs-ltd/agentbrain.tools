@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "search-passage",
+    type: "improved",
+    title: "Read the passage that matched your search",
+    text: "Your agent can jump straight to a phrase in a long document. If the document changes after the search, the agent can still check the exact draft that matched while it remains in the task’s history.",
+  },
+  {
+    date: "2026-12-20",
     id: "project-requests",
     type: "new",
     title: "See what’s waiting in one project",

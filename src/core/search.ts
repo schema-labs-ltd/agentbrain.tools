@@ -9,6 +9,10 @@ const PAGE_SIZE = 20;
 const EXCERPT_LENGTH = 240;
 const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
+type SearchMatch =
+  | { field: "markdown"; revision: number; offset: number }
+  | { field: "title" | "description" | "reference" | "to" | "details" | "result"; revision?: number };
+
 export type SearchHit = {
   projectId: string;
   projectName: string;
@@ -19,6 +23,7 @@ export type SearchHit = {
   item?: { kind: "image"; id: string; title: string }
     | { kind: "request"; id: string; title: string; recipient: string; status: RequestStatus };
   excerpt: string | null;
+  match: SearchMatch;
 };
 
 export interface SearchResults {
@@ -26,13 +31,26 @@ export interface SearchResults {
   hasMore: boolean;
 }
 
-type SearchRow = Omit<SearchHit, "excerpt" | "item"> & { excerpt: Uint8Array | ArrayBuffer | null };
+type SearchRow = Omit<SearchHit, "excerpt" | "item" | "match"> & {
+  excerpt: Uint8Array | ArrayBuffer | null;
+  score: number;
+  revision: number | null;
+  position: number | null;
+};
 
 // SQLite substr on TEXT stops at an embedded zero. Slice a bounded UTF-8 window
 // instead. Only fixed column expressions go here. ASCII folding preserves offsets.
-function excerptSql(column: string, matched = false): string {
-  const start = matched ? `max(1, instr(CAST(lower(${column}) AS BLOB), CAST(needle AS BLOB)) - 60)` : "1";
+function bytePosition(column: string): string {
+  return `instr(CAST(lower(${column}) AS BLOB), CAST(needle AS BLOB))`;
+}
+
+function excerptSql(column: string, position?: string): string {
+  const start = position ? `max(1, ${position} - 60)` : "1";
   return `substr(CAST(${column} AS BLOB), ${start}, ${EXCERPT_LENGTH * 4 + 3})`;
+}
+
+function matchedExcerpt(column: string): string {
+  return excerptSql(column, bytePosition(column));
 }
 
 function decodeExcerpt(value: SearchRow["excerpt"]): string | null {
@@ -45,8 +63,11 @@ function decodeExcerpt(value: SearchRow["excerpt"]): string | null {
   return [...decoder.decode(bytes.subarray(start))].slice(0, EXCERPT_LENGTH).join("");
 }
 
-function searchHit(row: SearchRow): SearchHit {
-  return { ...row, excerpt: decodeExcerpt(row.excerpt) };
+function searchHit({ score, revision, position, excerpt, ...row }: SearchRow): SearchHit {
+  const match: SearchMatch = score === 4
+    ? { field: "markdown", revision: revision!, offset: position! - 1 }
+    : { field: score === 0 ? "reference" : score === 3 ? "description" : "title", ...(revision === null ? {} : { revision }) };
+  return { ...row, match, excerpt: decodeExcerpt(excerpt) };
 }
 
 interface SearchScope {
@@ -100,15 +121,15 @@ export function searchLive(sql: Sql, userId: string, query: string, page: number
     const hits = sql.all<SearchRow>(
       `${source}
        SELECT p.id projectId, p.name projectName, b.id brainId, b.title brainTitle,
-              NULL documentId, NULL documentTitle, ${excerptSql("b.description")} excerpt
+              NULL documentId, NULL documentTitle, 0 score, NULL revision, NULL position, ${excerptSql("b.description")} excerpt
        FROM active b JOIN owned p ON p.id = b.project_id`,
       ...params,
     );
     return { hits: hits.map(searchHit), hasMore: false };
   }
 
-  // Materialise just the IDs, timestamps and scores so filtering and sorting
-  // do not scan the same text twice. Fetch excerpts only for this page.
+  // Only search Markdown if no higher-priority field matched. Materialise
+  // the byte position (not the body) and reuse it to slice this page's excerpts.
   const hits = sql.all<SearchRow>(
     `${source}, sources AS (
        SELECT id projectId, NULL brainId, NULL documentId, name title, NULL description, NULL body, created_at updated
@@ -119,20 +140,24 @@ export function searchLive(sql: Sql, userId: string, query: string, page: number
        SELECT b.project_id, b.id, d.id, d.title, d.description, d.body, d.updated_at
        FROM active b JOIN documents d ON d.brain_id = b.id WHERE d.deleted = 0
      ), term AS (SELECT lower(?) needle),
-     ranked AS MATERIALIZED (
-       SELECT projectId, brainId, documentId, updated,
+     metadata AS (
+       SELECT projectId, brainId, documentId, updated, body, needle,
          CASE WHEN lower(title) = needle THEN 1
               WHEN instr(lower(title), needle) THEN 2
-              WHEN instr(lower(description), needle) THEN 3
-              WHEN instr(lower(body), needle) THEN 4 END score
+              WHEN instr(lower(description), needle) THEN 3 END priority
        FROM sources CROSS JOIN term
+     ), ranked AS MATERIALIZED (
+       SELECT projectId, brainId, documentId, updated, priority,
+         CASE WHEN priority IS NULL THEN ${bytePosition("body")} END position
+       FROM metadata
      ), matches AS (
-       SELECT * FROM ranked WHERE score IS NOT NULL
+       SELECT *, coalesce(priority, 4) score FROM ranked WHERE priority IS NOT NULL OR position > 0
        ORDER BY score, updated DESC, projectId, brainId, documentId LIMIT ? OFFSET ?
      )
      SELECT m.projectId, p.name projectName, m.brainId, b.title brainTitle, m.documentId, d.title documentTitle,
-       CASE WHEN score = 4 THEN ${excerptSql("d.body", true)}
-            WHEN score = 3 THEN ${excerptSql("coalesce(d.description, b.description)", true)}
+       m.score, d.revision, m.position,
+       CASE WHEN score = 4 THEN ${excerptSql("d.body", "m.position")}
+            WHEN score = 3 THEN ${matchedExcerpt("coalesce(d.description, b.description)")}
             WHEN m.brainId IS NOT NULL THEN ${excerptSql("coalesce(d.description, b.description)")} END excerpt
      FROM matches m CROSS JOIN term
      JOIN projects p ON p.id = m.projectId
@@ -144,7 +169,8 @@ export function searchLive(sql: Sql, userId: string, query: string, page: number
   return { hits: hits.slice(0, PAGE_SIZE).map(searchHit), hasMore: hits.length > PAGE_SIZE };
 }
 
-type ItemRow = Omit<SearchRow, "documentId" | "documentTitle"> & {
+type ItemRow = Omit<SearchRow, "documentId" | "documentTitle" | "position" | "revision"> & {
+  revision: number;
   itemId: string;
   itemTitle: string;
   recipient: string | null;
@@ -176,9 +202,9 @@ function searchItems(
        ORDER BY score, updated DESC, projectId, brainId, itemId LIMIT ? OFFSET ?
      )
      SELECT m.projectId, p.name projectName, m.brainId, b.title brainTitle, m.itemId, i.title itemTitle,
-       ${images ? "NULL recipient, NULL status" : "i.to_name recipient, i.status"},
-       CASE WHEN score = 4 THEN ${excerptSql(detail, true)}
-            ${images ? `ELSE ${excerptSql(detail)}` : `WHEN score = 5 THEN ${excerptSql("i.result", true)}`} END excerpt
+       m.score, i.revision, ${images ? "NULL recipient, NULL status" : "i.to_name recipient, i.status"},
+       CASE WHEN score = 4 THEN ${matchedExcerpt(detail)}
+            ${images ? `ELSE ${excerptSql(detail)}` : `WHEN score = 5 THEN ${matchedExcerpt("i.result")}`} END excerpt
      FROM matches m CROSS JOIN term
      JOIN projects p ON p.id = m.projectId
      JOIN brains b ON b.id = m.brainId
@@ -186,8 +212,12 @@ function searchItems(
      ORDER BY score, updated DESC, m.projectId, m.brainId, m.itemId`,
     ...params, query, ...(images ? [] : [userId]), PAGE_SIZE + 1, (page - 1) * PAGE_SIZE,
   );
-  const hits = rows.slice(0, PAGE_SIZE).map(({ itemId: id, itemTitle: title, recipient, status, excerpt, ...task }): SearchHit => ({
+  const hits = rows.slice(0, PAGE_SIZE).map(({ itemId: id, itemTitle: title, recipient, status, excerpt, revision, score, ...task }): SearchHit => ({
     ...task, documentId: null, documentTitle: null, excerpt: decodeExcerpt(excerpt),
+    match: {
+      field: score <= 2 ? "title" : images ? "description" : score === 3 ? "to" : score === 4 ? "details" : "result",
+      revision,
+    },
     item: images ? { kind: "image", id, title } : { kind: "request", id, title, recipient: recipient!, status: status! },
   }));
   return { hits, hasMore: rows.length > PAGE_SIZE };

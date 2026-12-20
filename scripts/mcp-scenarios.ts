@@ -26,6 +26,7 @@ async function checkGuide({ client }: Agent) {
   assert.equal(search.annotations?.readOnlyHint, true);
   assert.deepEqual(search.inputSchema.required, ["query"]);
   assert(search.inputSchema.properties?.type, "Clients need to discover the optional search categories.");
+  assert(search.inputSchema.properties?.include_location, "Clients need to discover search locations.");
   const history = inventory.tools.find(t => t.name === "document_history")!;
   assert.equal(history.annotations?.readOnlyHint, true);
   assert.deepEqual(history.inputSchema.required, ["reference", "document_id"]);
@@ -181,6 +182,10 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     assert.equal(matches.hits[0].reference, reference);
     assert.equal(matches.hits[0].documentId, document_id);
     assert.equal(matches.hasMore, false);
+    assert(!("match" in matches.hits[0]));
+    const located = await required(b, "search_brains", { reference, query: "X".repeat(30), include_location: true });
+    const { match } = located.hits[0];
+    assert.deepEqual(match, { field: "markdown", revision: 1, offset: 0 });
     const tooLarge = await b.call("replace_document", { reference, document_id, base_revision: 1, markdown: "x".repeat(1001) });
     assert.equal(tooLarge.body.error?.code, "limit_exceeded");
     const before = await required(b, "read_index", { reference });
@@ -188,6 +193,8 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     assert.deepEqual(before.documents, [created.document]);
     const merged = await raceEdits(a, b, reference, document_id, created.cursor);
     const doc = { reference, document_id };
+    const passage = await required(a, "document_history", { ...doc, revision: match.revision, offset: match.offset, max_bytes: 30 });
+    assert.equal(passage.markdown, input.markdown.slice(0, 30));
     const saved = await required(b, "document_history", { ...doc, revision: 1 });
     assert.equal(saved.description, input.description);
     const part = { ...doc, revision: 1, max_bytes: 500 };

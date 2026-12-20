@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { testPicture } from "../scripts/test-client.js";
 import { connect, OWNER, testInstance } from "./helpers.js";
 
@@ -24,6 +24,77 @@ async function setup() {
 }
 
 describe("search_brains", () => {
+  it("opens the first matching UTF-8 bytes in the saved version even after an edit", async () => {
+    const { actor, brain, document, reader, store } = await setup();
+    const { reference, project } = brain("Survey");
+    const phrase = "50%_Done🌙";
+    const prefix = "\uFEFF" + "🌊".repeat(15000) + "日\0Hé ";
+    const id = document(reference, "Tide log", "Earlier draft");
+    store.replaceDocument(actor, reference, { id, baseRevision: 1, markdown: prefix + phrase + " and " + phrase });
+    const { call, search, client } = await reader([project.token]);
+    const query = phrase.toLowerCase();
+    const plain = await search(query);
+    expect(plain).toEqual(await search(query, { include_location: false }));
+    expect(plain.hits[0]).not.toHaveProperty("match");
+    const result = await search(query, { reference, include_location: true });
+    const hit = result.hits[0];
+    const match = { field: "markdown", revision: 2, offset: Buffer.byteLength(prefix) };
+    expect(result).toEqual({ ...plain, hits: [{ ...plain.hits[0], match }] });
+    store.replaceDocument(actor, reference, { id, baseRevision: 2, markdown: "Later draft" });
+    const args = { reference: hit.reference, document_id: hit.documentId, revision: hit.match.revision,
+      offset: hit.match.offset, max_bytes: Buffer.byteLength(phrase) };
+    const part = await call("document_history", args);
+    expect(part.body).toMatchObject({ markdown: phrase, hasMore: true, revision: 2, offset: match.offset });
+    expect((await search(query, { include_location: true })).hits).toEqual([]);
+    store.deleteDocument(actor, reference, { id, baseRevision: 3 });
+    expect((await call("document_history", args)).body.error.code).toBe("not_found");
+    await client.close();
+  });
+
+  it("reports the best field and item revision without attaching body offsets to metadata", async () => {
+    const { actor, brain, document, reader, store } = await setup();
+    const { reference } = brain("Harbour", "Water");
+    store.updateBrain(actor, reference, { description: "Lower reach" });
+    document(reference, "Water log", "water", "Water");
+    document(reference, "Log", "water", "Water");
+    document(reference, "Daily", "Water");
+    const { search, client } = await reader();
+    const locations = async (query: string) => (await search(query, { include_location: true })).hits.map((h: { match: unknown }) => h.match);
+    expect(await locations("water")).toEqual([
+      { field: "title" }, { field: "title", revision: 1 }, { field: "description", revision: 1 },
+      { field: "markdown", revision: 1, offset: 0 },
+    ]);
+    expect(await locations(reference)).toEqual([{ field: "reference" }]);
+    expect(await locations("lower")).toEqual([{ field: "description" }]);
+    await client.close();
+  });
+
+  it("locates only permitted page results in a single search without loading full documents", async () => {
+    const { actor, brain, document, sql, store } = await setup();
+    const one = brain("Survey");
+    const other = brain("Private");
+    const prefix = "測".repeat(11000);
+    for (let i = 0; i < 21; i++) document(one.reference, "Log " + i, prefix + "🌊");
+    document(other.reference, "Hidden", "🌊");
+    const args = { includeLocation: true, query: "🌊", allowedProjects: [one.project.token] };
+    const reads = vi.spyOn(sql, "all");
+    const page = store.searchBrains(actor.userId, args);
+    const calls = reads.mock.calls.slice();
+    const rows = reads.mock.results.flatMap(r => r.type === "return" ? r.value : []);
+    reads.mockRestore();
+    expect(calls).toHaveLength(1);
+    expect(rows).toHaveLength(21);
+    expect(rows.every(r => (r.excerpt instanceof Uint8Array || r.excerpt instanceof ArrayBuffer)
+      && r.excerpt.byteLength <= 963 && !("body" in r))).toBe(true);
+    const last = store.searchBrains(actor.userId, { ...args, page: 2 });
+    expect(page.nextPage).toBe(2);
+    expect(last.hits).toHaveLength(1);
+    expect(last.nextPage).toBeNull();
+    const all = page.hits.concat(last.hits);
+    expect(new Set(all.map(h => h.reference))).toEqual(new Set([one.reference]));
+    for (const hit of all) expect(hit).toMatchObject({ match: { field: "markdown", revision: 1, offset: 33000 } });
+  });
+
   it("returns compact image and request matches a reader can verify without changing the task", async () => {
     const { brain, reader, store, actor } = await setup();
     const { reference, project } = brain("Moorings", "Upper reach");
@@ -56,6 +127,13 @@ describe("search_brains", () => {
     expect(hit.excerpt).not.toContain("�");
     const read = await call("read_requests", { reference: hit.reference, request_ids: [hit.requestId] });
     expect(read.body.requests[0].result).toBe(result);
+    for (const [type, term, field] of [
+      ["images", "drawing", "title"], ["images", query, "description"], ["requests", "check", "title"],
+      ["requests", "team", "to"], ["requests", "review", "details"], ["requests", query, "result"],
+    ] as const) {
+      const located = await search(term, { type, include_location: true });
+      expect(located.hits[0].match).toEqual({ field, revision: type === "images" ? 1 : 2 });
+    }
     for (const q of ["Bridge team", "check measurements", reference]) {
       expect((await search(q, { type: "requests" })).hits).toMatchObject([{ requestId: request.id }]);
     }
@@ -221,7 +299,7 @@ describe("search_brains", () => {
     const { client, call } = await reader();
     for (const args of [
       { query: " " }, { query: "a".repeat(121) }, { project: " " }, { reference: "" },
-      { type: "all" }, { type: "" }, { type: ["images", "requests"] },
+      { type: "all" }, { type: "" }, { type: ["images", "requests"] }, { include_location: "true" },
       { page: 0 }, { page: 1.5 }, { page: 1_000_001 }, { project: "Alpha", reference },
     ]) {
       const result = await client.callTool({ name: "search_brains", arguments: { query: "lookup", ...args } });
