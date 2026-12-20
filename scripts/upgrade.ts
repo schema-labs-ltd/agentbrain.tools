@@ -14,9 +14,14 @@ export async function checkUpgrade(server: Target, credentials: Owner, replaceSe
     if (previous && res.status === 404) return new Set<string>();
     assert.equal(res.status, 200, "Could not check What’s new.");
     const html = await res.text();
-    const ids = new Set([...html.matchAll(/<article [^>]*\bid="([a-z0-9-]+)"/g)].map((match) => match[1]!));
+    const ids = new Set<string>();
+    for (const match of html.matchAll(/<article\b[^>]*?\sid="([a-z0-9-]+)"/g)) {
+      const id = match[1]!;
+      if (!previous) assert(!ids.has(id), `Duplicate release target /whats-new#${id}`);
+      assert(html.includes(`href="/whats-new#${id}"`), `Missing release link /whats-new#${id}`);
+      ids.add(id);
+    }
     assert(ids.size > 0, "Expected public release notes.");
-    for (const id of ids) assert(html.includes(`href="/whats-new#${id}"`), `Missing release link /whats-new#${id}`);
     return ids;
   };
   const form = async (path: string, fields: Record<string, string>, status: number, cookie = "") => {
@@ -65,6 +70,12 @@ export async function checkUpgrade(server: Target, credentials: Owner, replaceSe
     replaceServer();
     const after = await publishedNotes(false);
     for (const id of before) assert(after.has(id), `Lost published link /whats-new#${id}`);
+    // The date alone cannot order several releases on one day. Sets preserve page order.
+    let reachedPublished = false;
+    for (const id of after) {
+      if (before.has(id)) reachedPublished = true;
+      else assert(!reachedPublished, `Put /whats-new#${id} before the previously published updates.`);
+    }
 
     const index = (await agent.call("read_index", { reference })).body;
     assert.equal(index.cursor, cursor);
