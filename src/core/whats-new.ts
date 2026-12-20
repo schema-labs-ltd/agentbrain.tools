@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "check-task-links",
+    type: "new",
+    title: "Find broken links before a handover",
+    text: "Choose Check task links on a task to find notes and requests that point to missing documents, pictures, drafts or headings. Open a title to see which passage needs attention.",
+  },
+  {
+    date: "2026-12-20",
     id: "oldest-agent-handover",
     type: "new",
     title: "Ask an agent for the oldest waiting handover",

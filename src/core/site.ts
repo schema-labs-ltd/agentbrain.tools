@@ -1,6 +1,7 @@
 import { FAVICON_LINK } from "./assets.js";
 import type { AccountActivityQuery } from "./activity.js";
 import { LINK_SOURCE_BYTES, type Backlinks } from "./backlinks.js";
+import { HEADING_TARGETS, LINK_CHECK_SOURCES, LINKS_PER_SOURCE, type LinkCheck, type LinkIssue } from "./linkcheck.js";
 import { clerkScripts, type ClerkPage } from "./clerkui.js";
 import { SEARCH_MAX_LENGTH, SEARCH_TYPES, type SearchHit, type SearchResults, type SearchType } from "./search.js";
 import { escapeHtml as esc, documentReference, requestReference, escapeSectionLabel, imageReference, renderMarkdown, safeHref, taskMarkdown, type DocumentSection } from "./markdown.js";
@@ -107,6 +108,7 @@ details.source pre { margin:0; border-radius:0 0 12px 12px; border:0; border-top
 .compare-link { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin:28px 0 8px; }
 .compare-link h2.section { margin:0; }
 .compare-link .btn:hover { background:var(--soft); }
+.task-tools { display:flex; flex-wrap:wrap; gap:8px; }
 .card { max-width:420px; margin:40px auto 0; background:var(--card); border:1px solid var(--line); border-radius:12px; padding:24px; }
 .card:has(.clerk) { max-width:480px; }
 .clerk { display:flex; justify-content:center; margin:8px 0 16px; }
@@ -743,6 +745,62 @@ ${link}</div></li>`;
   return `<h2 class="section">Requests</h2><p class="muted">Work one agent asked another to do. Agents only act on these when their user has told them to.</p><ul class="list">${items}</ul>`;
 }
 
+const LINK_ISSUES: Record<LinkIssue, string> = {
+  missing_document: "Document unavailable", missing_image: "Image unavailable",
+  missing_request: "Request unavailable", missing_revision: "Revision unavailable",
+  missing_heading: "Heading unavailable", no_result: "No result yet", unchecked_heading: "Check heading manually",
+};
+
+const LINK_CHECK_STYLE = `
+.link-check .name { font-size:17px; line-height:1.4; margin:0; }
+.link-check .name a { text-underline-offset:3px; }
+.link-check ul { list-style:none; margin:8px 0 0; padding:0; font-size:14px; }
+.link-check ul li { padding:10px 0; border-top:1px solid var(--line); }
+.link-check ul li:last-child { padding-bottom:0; }
+.link-check code { display:block; font-size:13px; margin-top:3px; }
+.link-check .warn { color:var(--err); }
+.link-check .meta { margin:4px 0; }
+.link-check .notice { margin:10px 0 0; }
+`;
+
+export function linkCheckPage(user: SiteUser, brain: BrainSummary, check: LinkCheck, cursor: string): string {
+  const base = brainPath(brain.reference);
+  const url = base + "/links";
+  const paged = check.page > 1 || check.hasMore;
+  const pageLink = (n: number, label: string) =>
+    `<a href="${esc(url + "?page=" + n + "&cursor=" + cursor)}">${label}</a>`;
+  const headingLimit = check.reports.some(row => row.findings.some(f => f.issue === "unchecked_heading"));
+  const rows = check.reports.map(({ id, field, title, revision, skipped, findings }) => {
+    const href = field === "document" ? `${base}/documents/${id}?revision=${revision}` : `${base}/requests/${id}#${field}`;
+    const kind = field === "document" ? "Document" : "Request " + field;
+    const warning = skipped === "oversized" ? `Over ${LINK_SOURCE_BYTES / 1024} KiB. Open this source to check its links.`
+      : skipped === "limit" ? `Only the first ${LINKS_PER_SOURCE} distinct destinations were checked. Open this source to review the rest.` : "";
+    const items = findings.map(({ count, issue, destination }) => {
+      const problem = issue !== "no_result" && issue !== "unchecked_heading";
+      return `<li><strong${problem ? ' class="warn"' : ""}>${LINK_ISSUES[issue]}</strong>${count > 1 ? " · " + plural(count, "occurrence") : ""}
+<code dir="ltr">${esc(destination)}</code></li>`;
+    }).join("");
+    return `<li class="item"><div><h2 class="name"><a href="${esc(href)}" aria-label="${esc(title + " · " + kind + " · Revision " + revision)}"><bdi>${esc(title)}</bdi></a></h2>
+<div class="meta"><span>${kind}</span><span>Revision ${revision}</span></div>
+${warning ? `<p class="notice">${warning}</p>` : ""}${items ? `<ul>${items}</ul>` : ""}</div></li>`;
+  }).join("");
+  const summary = rows ? `<ul class="list link-check">${rows}</ul>`
+    : `<p class="empty">${check.checked ? "No problems found" : "No task links found"}${paged ? " on this page" : ""}.</p>`;
+  return page("Check task links", `${crumbs([{ href: "/", label: "Projects" }, { href: "/projects/" + brain.project.token, label: brain.project.name },
+    { href: base, label: brainTitle(brain) }, { label: "Check links" }])}
+<h1>Check task links</h1>
+<p class="lead">Links in current documents and requests on this task. Outside addresses are skipped.</p>
+<div class="meta"><span>${plural(check.checked, "link")} checked${paged ? " on this page" : ""}</span>${rows ? `<span>${plural(check.reports.length, "source")} to review</span>` : ""}</div>
+${rows ? "<p>Open a title to review the source. A request without a result may still be waiting for an answer.</p>" : ""}
+${headingLimit ? `<p class="notice">This page checks headings in up to ${HEADING_TARGETS} drafts of at most ${LINK_SOURCE_BYTES / 1024} KiB each. Check the marked headings manually.</p>` : ""}
+${summary}
+${paged ? `<p class="muted">Each page checks up to ${LINK_CHECK_SOURCES} possible sources. Continue even if a page has no findings.</p>
+<nav class="pages" aria-label="Link check pages">
+${check.page > 1 ? pageLink(check.page - 1, "Previous page") : ""}<span>Page ${check.page}</span>
+${check.hasMore ? pageLink(check.page + 1, "Next page") : ""}</nav>` : ""}
+<p><a href="${esc(base)}">Back to task</a></p>`, user, { styles: LINK_CHECK_STYLE });
+}
+
 export function backlinksPage(user: SiteUser, brain: BrainSummary, links: Backlinks): string {
   const base = brainPath(brain.reference);
   const item = `${base}/${links.collection}/${links.id}`;
@@ -998,7 +1056,9 @@ ${brain.description ? `<p class="lead">${esc(brain.description)}</p>` : ""}
 <span id="archive-note">Save documents, images and requests. The task stays open.</span>
 </form>
 ${requestsSection(requests, base, user)}
-<div class="compare-link"><h2 class="section">Documents</h2><a class="btn" href="${esc(searchUrl("", { project: brain.project, task: brain }))}">Search this task</a></div>${docs}
+<div class="compare-link"><h2 class="section">Documents</h2>
+<nav class="task-tools" aria-label="Task tools"><a class="btn" href="${esc(searchUrl("", { project: brain.project, task: brain }))}">Search this task</a>
+<a class="btn" href="${esc(base)}/links">Check task links</a></nav></div>${docs}
 ${images ? `<h2 class="section">Images</h2>${images}` : ""}
 <div class="compare-link"><h2 class="section">Recent activity</h2><a class="btn" href="${esc(base)}/activity">View all activity</a></div>${events}`,
     user,

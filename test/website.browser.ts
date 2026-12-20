@@ -1298,6 +1298,49 @@ test.describe("Request activity without JavaScript", () => {
     await checkPage(page);
   });
 
+  test("checks task links and opens the affected passages by keyboard", async ({ page, site }, info) => {
+    const { base, call } = site;
+    const { reference } = (await call("create_brain", { project: "Coastal survey", title: "Harbour survey" })).body;
+    const task = base + "/brains/" + reference.slice("agentBrain:".length).replace(".", "/");
+    const add = async (title: string, markdown: string) => (await call("create_document", { reference, title, markdown })).body.document;
+    const report = await add("Measurements", "# High water\n\nFriday, 14.20");
+    const { request } = (await call("create_request", { reference, title: "Review measurements", to: "Editor" })).body;
+    const link = "[Low water](document:" + report.id + "#h-low-water)";
+    const valid = "[High water](document:" + report.id + "#h-high-water)";
+    const missing = "![Tide table](image:0123456789abcdef)";
+    const pending = "[Decision](request:" + request.id + "#result)";
+    const note = await add("Handover for the next survey", [link, link, valid, pending].join("\n\n"));
+    const check = (await call("create_request", {
+      reference, title: "Prepare the chart", to: "Reporter", details: valid,
+    })).body.request;
+    await call("update_request", { reference, request_id: check.id, base_revision: 1, status: "done", result: missing });
+    await page.goto(task);
+    await signIn(page);
+    const open = page.getByRole("link", { name: "Check task links" });
+    await open.scrollIntoViewIfNeeded();
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("check-task-action.png") });
+    await open.press("Enter");
+    await expect(page).toHaveURL(task + "/links");
+    await expect(page.getByRole("heading", { name: "Check task links" })).toBeVisible();
+    await expect(page.getByText("6 links checked")).toBeVisible();
+    await expect(page.getByText("Heading unavailable", { exact: true })).toHaveCount(1);
+    await expect(page.getByText("Image unavailable", { exact: true })).toBeVisible();
+    await expect(page.getByText("No result yet", { exact: true })).toBeVisible();
+    await expect(page.locator("body")).toContainText("2 occurrences");
+    await expect(page.locator("body")).not.toContainText("Friday, 14.20");
+    await checkPage(page);
+    await page.screenshot({ path: info.outputPath("check-task-findings.png"), fullPage: true });
+    await page.getByRole("link", { name: /Handover for the next survey · Document/ }).press("Enter");
+    await expect(page).toHaveURL(task + "/documents/" + note.id + "?revision=1");
+    await page.goBack();
+    await page.getByRole("link", { name: /Prepare the chart · Request result/ }).press("Enter");
+    await expect(page.locator("#result")).toBeFocused();
+    await page.goBack();
+    await page.getByRole("link", { name: "Back to task", exact: true }).press("Enter");
+    await expect(page).toHaveURL(task);
+  });
+
   test("follows links to an item from documents, request details and results by keyboard", async ({ page, site }, info) => {
     const { base, call } = site;
     const { reference } = (await call("create_brain", { project: "Coastal survey", title: "Compare readings" })).body;

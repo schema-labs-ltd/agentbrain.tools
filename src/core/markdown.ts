@@ -126,23 +126,31 @@ function itemHref(target: NonNullable<ReturnType<typeof itemTarget>>, opts: Rend
 }
 
 export type LinkCollection = "documents" | "images" | "requests";
+export type ItemTarget = NonNullable<ReturnType<typeof itemTarget>> | { collection: "images"; id: string; suffix: "" };
 
 /** Check the same Markdown destinations as the website, without rendering or highlighting any source. */
-export function countItemLinks(markdown: string, collection: LinkCollection, id: string): number {
+export function visitItemLinks(markdown: string, visit: (target: ItemTarget) => void): void {
   const marked = new Marked({ gfm: true, breaks: false });
   const tokens = marked.lexer(markdown);
-  let count = 0;
   marked.walkTokens(tokens, token => {
     if (token.type === "image") {
       // The renderer treats the alt text literally. Skip any links Marked found inside it.
       const image = token as Tokens.Image;
       image.tokens = [];
-      if (collection === "images" && IMAGE_REF.exec(image.href.trim())?.[1]?.toLowerCase() === id) count++;
-    } else if (token.type === "link" && collection !== "images") {
+      const ref = IMAGE_REF.exec(image.href.trim());
+      if (ref) visit({ collection: "images", id: ref[1]!.toLowerCase(), suffix: "" });
+    } else if (token.type === "link") {
       const { href } = token as Tokens.Link;
       const target = itemTarget(href);
-      if (target?.collection === collection && target.id === id) count++;
+      if (target) visit(target);
     }
+  });
+}
+
+export function countItemLinks(markdown: string, collection: LinkCollection, id: string): number {
+  let count = 0;
+  visitItemLinks(markdown, target => {
+    if (target.collection === collection && target.id === id) count++;
   });
   return count;
 }
@@ -327,6 +335,12 @@ function parseMarkdown(markdown: string, opts: RenderOptions, document: boolean,
 export function renderDocument(markdown: string, opts: RenderOptions = {}) {
   const { parser, tokens, headings } = parseMarkdown(markdown, opts, true);
   return { html: parser.parse(tokens), sections: [...headings.values()].filter(h => h.label) };
+}
+
+/** Include every heading anchor, even if its label is empty in the outline. */
+export function documentHeadingIds(markdown: string, opts: RenderOptions): Set<string> {
+  const { headings } = parseMarkdown(markdown, opts, true);
+  return new Set(Array.from(headings.values(), section => section.id));
 }
 
 export function renderMarkdown(markdown: string, opts: RenderOptions = {}): string {
