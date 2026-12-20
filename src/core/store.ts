@@ -751,7 +751,7 @@ export class BrainStore {
       offset + 1, maxBytes + 1, brain.id, id, revision);
     if (!row) throw new BrainError("not_found", `Revision ${revision} of document ${id} is not available.`);
     const page = revisionPart(row.part === null ? new Uint8Array() : toBytes(row.part), row.bytes, offset, maxBytes);
-    if (!page) throw new BrainError("invalid_request", "Use offset 0 or the nextOffset for this exact document and revision.");
+    if (!page) throw new BrainError("invalid_request", "Use offset 0, match.offset from a Markdown search or nextOffset for this exact document and revision.");
     return { id, revision, title: row.title, description: row.description, ...page };
   }
 
@@ -1452,7 +1452,7 @@ export class BrainStore {
 
   searchBrains(
     userId: string,
-    input: { query: string; type?: SearchType; project?: string; reference?: string; page?: number; allowedProjects?: readonly string[] | null },
+    input: { query: string; type?: SearchType; project?: string; reference?: string; page?: number; includeLocation?: boolean; allowedProjects?: readonly string[] | null },
   ) {
     if (input.project && input.reference) throw new BrainError("invalid_request", "Specify either project or reference, or leave both out.");
     const page = input.page ?? 1;
@@ -1472,6 +1472,7 @@ export class BrainStore {
           : h.item ? { requestId: h.item.id, requestTitle: h.item.title, to: h.item.recipient, status: h.item.status }
           : { documentId: h.documentId, documentTitle: h.documentTitle }),
         excerpt: h.excerpt,
+        ...(input.includeLocation ? { match: h.match } : {}),
       })),
       hasMore,
       nextPage: hasMore ? page + 1 : null,

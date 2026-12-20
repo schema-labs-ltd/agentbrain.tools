@@ -35,6 +35,7 @@ For a long document, use `document_history` with the `reference`, `document_id`,
 When the user remembers a phrase, use `search_brains` with one short literal `query`. Limit it to the relevant `project` (name or token) when known. To search within a task, pass its `reference` instead. Keep the same filters and use `nextPage` as `page` for more results.
 
 - The default searches active tasks and current documents. Use `read_documents` for a matching `documentId`.
+- Set `include_location` to true to see `match.field` and the item revision when available. For a `markdown` match, use `document_history` with the hit’s `reference`, `documentId` as `document_id`, `match.revision` as `revision` and `match.offset` as `offset` to read from the phrase. If the draft is gone, search again.
 - Set `type` to `images` to search picture titles and descriptions. Use `imageId` as `image_id` in `read_image` when you need the picture.
 - Set `type` to `requests` to search titles, recipients, details and results in all statuses. Use `requestId` in `request_ids` in `read_requests` to check the handover.
 
