@@ -30,6 +30,7 @@ npm run test:upgrade # needs agentbrain:base and agentbrain:ci images
 npm run test:browser # requires OpenSSL and Playwright Chromium, see docs/website.md
 npm run test:channel # after npm run build and docker build, see docs/events.md
 npm run test:events # after docker build, see docs/events.md
+npm run test:metadata # after docker build, requires OpenSSL, see docs/self-hosting.md
 ```
 
 CI runs these checks on every PR:
@@ -42,6 +43,7 @@ CI runs these checks on every PR:
 - **docker:** builds the image and checks its size, Compose configuration, `HEALTHCHECK`, `/healthz`, anonymous endpoints, smoke test, storage, restart and graceful shutdown. Server, container, build and workflow changes also run the [upgrade check](docs/self-hosting.md#testing-an-upgrade).
   - **channel-stdio:** checks the built Claude Code bridge over stdio against this image for channel, server, container or shared build changes.
   - **docker-events:** checks signed webhooks, the Node retry timer and startup delivery for server, container, receiver or shared build changes.
+  - **docker-metadata:** checks HTTPS OAuth client metadata and signed client assertions on the shipped server for server, container, fixture or shared build changes.
 - **terraform:** `fmt` and `validate`, then plans production and refuses deletes or replacements.
 - **verify:** always runs and checks every required job and selected step. Keep the path rules and tests in `scripts/checks.ts` and `test/checks.test.ts` in step with the workflow.
 

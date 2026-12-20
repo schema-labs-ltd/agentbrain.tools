@@ -26,6 +26,9 @@ export function selectChecks(paths: string[]) {
     events: all || server || docker || client || paths.some((p) =>
       ["scripts/docker-events.ts", "scripts/events-receiver.mjs", "scripts/docker-check.ts", "test/node-events.test.ts", "test/events.test.ts"].includes(p),
     ),
+    metadata: all || server || docker || client || paths.some((p) =>
+      ["scripts/oauth-metadata.ts", "scripts/docker-metadata.ts", "scripts/metadata-server.mjs", "test/oauth-metadata.test.ts"].includes(p),
+    ),
     browser: all || server || client || paths.some((p) =>
       ["playwright.config.ts", "test/helpers.ts", "test/browser-fixture.ts"].includes(p) || p.endsWith(".browser.ts"),
     ),
@@ -50,6 +53,7 @@ export function verify(needs: Record<string, Job>) {
   selected("events", needs.docker?.outputs?.events, "docker-events");
   selected("plugin", needs.plugin?.result);
   selected("docs", needs.docs?.result);
+  selected("metadata", needs.docker?.outputs?.metadata, "docker-metadata");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

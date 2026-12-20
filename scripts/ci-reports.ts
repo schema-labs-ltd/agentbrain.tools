@@ -35,7 +35,7 @@ export function serverDiagnostics(raw: string): string {
   return lines.length ? lines.join("\n") + "\n" : "No structured server entries available.\n";
 }
 
-type Check = "docker" | "upgrade" | "channel-stdio" | "docker-events";
+type Check = "docker" | "upgrade" | "channel-stdio" | "docker-events" | "docker-metadata";
 
 /** Collect evidence before teardown. Check and cleanup failures must both reach the caller. */
 export async function runDockerCheck(
