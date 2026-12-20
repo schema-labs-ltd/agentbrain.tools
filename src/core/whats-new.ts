@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "read-one-section",
+    type: "new",
+    title: "Ask your agent to read one section",
+    text: "Give your agent a heading such as Costs. It can find that section in a long document, read it with its subsections and link back to the exact heading in the saved version.",
+  },
+  {
+    date: "2026-12-20",
     id: "review-activity-with-an-agent",
     type: "new",
     title: "Ask your agent what changed recently",

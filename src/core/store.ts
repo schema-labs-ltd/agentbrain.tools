@@ -3,6 +3,7 @@ import { API_KEY_CLIENT_PREFIX, keyAccess } from "./apikeys.js";
 import { BrainError } from "./errors.js";
 import { formatReference, newDocumentId, newOpaqueId, parseReference, type ParsedReference } from "./ids.js";
 import { detectImage, extensionFor, IMAGE_TYPES } from "./images.js";
+import { documentSections, taskMarkdown } from "./markdown.js";
 import { hasProjectGrant, projectHash } from "./oauth.js";
 import { changePage, compareLines, COMPARISON_BYTES, COMPARISON_LINES, MAX_REVISION_PART_BYTES, revisionPart } from "./revisions.js";
 import { searchLive, type SearchResults, type SearchType } from "./search.js";
@@ -851,21 +852,64 @@ export class BrainStore {
     return this.revisionSnapshot(brain.id, id, revision);
   }
 
+  documentOutline(userId: string, reference: string, id: string, revision: number, page = 1) {
+    const brain = this.loadActiveBrain(userId, reference);
+    const maxBytes = 128 * 1024;
+    const row = one<{ body: string | null; bytes: number }>(this.sql,
+      `SELECT octet_length(r.body) AS bytes, CASE WHEN octet_length(r.body) <= ? THEN r.body END AS body
+       FROM revisions r JOIN documents d ON d.brain_id = r.brain_id AND d.id = r.document_id
+       WHERE r.brain_id = ? AND r.document_id = ? AND r.revision = ? AND d.deleted = 0`,
+      maxBytes, brain.id, id, revision);
+    if (!row) throw new BrainError("not_found", `Revision ${revision} of document ${id} is not available.`);
+    if (row.body === null) {
+      throw new BrainError("limit_exceeded", "This revision is too large to outline. Use document_history with max_bytes.", { maxBytes });
+    }
+    const options = taskMarkdown(`/brains/${brain.project_id}/${brain.id}`);
+    const headings = documentSections(row.body, options, row.bytes);
+    const start = (page - 1) * 20;
+    if (!Number.isSafeInteger(page) || page < 1 || (page > 1 && start >= headings.length)) {
+      throw new BrainError("invalid_request", "Use nextPage from the previous outline page for this revision.");
+    }
+    const sections = headings.slice(start, start + 20).map(heading => {
+      const label = Array.from(heading.label);
+      return {
+        ...heading,
+        label: label.length <= 120 ? heading.label : label.slice(0, 119).join("") + "…",
+        target: `document:${id}?revision=${revision}#${heading.id}`,
+      };
+    });
+    const hasMore = start + sections.length < headings.length;
+    return { reference: formatReference(brain.project_id, brain.id), id, revision, bytes: row.bytes,
+      sections, hasMore, ...(hasMore ? { nextPage: page + 1 } : {}) };
+  }
+
   /** A fixed saved revision prevents a concurrent edit from mixing two drafts. */
-  readRevisionPart(userId: string, reference: string, id: string, revision: number, offset = 0, maxBytes = 4096) {
+  readRevisionPart(userId: string, reference: string, id: string, revision: number, offset = 0, maxBytes = 4096, endOffset?: number) {
     const brain = this.loadActiveBrain(userId, reference);
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isInteger(maxBytes) || maxBytes < 4 || maxBytes > MAX_REVISION_PART_BYTES) {
       throw new BrainError("invalid_request", `Use a non-negative byte offset and max_bytes from 4 to ${MAX_REVISION_PART_BYTES}.`);
     }
+    if (endOffset !== undefined) {
+      if (!Number.isSafeInteger(endOffset) || endOffset <= offset) {
+        throw new BrainError("invalid_request", "Use an end_offset after offset.");
+      }
+      maxBytes = Math.min(maxBytes, endOffset - offset);
+    }
     // Binary substr counts UTF-8 bytes, including embedded zeros. SQLite returns
     // NULL for a slice of an empty BLOB, which is still a valid saved draft.
-    const row = one<{ title: string; description: string; bytes: number; part: Uint8Array | ArrayBuffer | null }>(this.sql,
-      `SELECT r.title, r.description, octet_length(r.body) AS bytes, substr(CAST(r.body AS BLOB), ?, ?) AS part
+    type Blob = Uint8Array | ArrayBuffer | null;
+    const row = one<{ title: string; description: string; bytes: number; part: Blob; boundary: Blob }>(this.sql,
+      `SELECT r.title, r.description, octet_length(r.body) AS bytes, substr(CAST(r.body AS BLOB), ?, ?) AS part,
+              CASE WHEN ? IS NOT NULL THEN substr(CAST(r.body AS BLOB), ?, 1) END AS boundary
        FROM revisions r JOIN documents d ON d.brain_id = r.brain_id AND d.id = r.document_id
        WHERE r.brain_id = ? AND r.document_id = ? AND r.revision = ? AND d.deleted = 0`,
-      offset + 1, maxBytes + 1, brain.id, id, revision);
+      offset + 1, maxBytes + 1, endOffset ?? null, endOffset === undefined ? null : endOffset + 1, brain.id, id, revision);
     if (!row) throw new BrainError("not_found", `Revision ${revision} of document ${id} is not available.`);
-    const page = revisionPart(row.part === null ? new Uint8Array() : toBytes(row.part), row.bytes, offset, maxBytes);
+    const page = revisionPart(row.part === null ? new Uint8Array() : toBytes(row.part), row.bytes, offset, maxBytes,
+      endOffset, row.boundary === null ? undefined : toBytes(row.boundary)[0]);
+    if (!page && endOffset !== undefined) {
+      throw new BrainError("invalid_request", "Use a start and exclusive end on UTF-8 character boundaries within this revision.");
+    }
     if (!page) throw new BrainError("invalid_request", "Use offset 0, match.offset from a Markdown search or nextOffset for this exact document and revision.");
     return { id, revision, title: row.title, description: row.description, ...page };
   }

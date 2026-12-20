@@ -167,6 +167,7 @@ describe("project choice during OAuth sign-in", () => {
     for (const [name, args] of [
       ["open_project", { name: "Out of scope" }], ["create_brain", { project: "New project" }],
       ["create_brain", { project: other.project.token }], ["list_brains", { project: "Out of scope" }],
+      ["document_outline", { ...outside, document_id: hidden.documents[0]!.id, revision: 1 }],
       ["compare_document", { ...outside, document_id: hidden.documents[0]!.id, from_revision: 1, to_revision: 2 }],
       ["patch_documents", { ...outside, patches: ["one", "two"].map(document_id => ({
         document_id, base_revision: 1, edits: [{ find: "a", replace: "b" }],
@@ -205,6 +206,8 @@ describe("project choice during OAuth sign-in", () => {
     await expect(reader.call("open_project", { name: "Out of scope", include_brains: false })).rejects.toMatchObject({ code: 403 });
     const id = allowed.documents[0]!.id;
     store.replaceDocument(actor, reference, { id, baseRevision: 1, markdown: "Notes\nUpdated" });
+    const outline = await reader.call("document_outline", { reference, document_id: id, revision: 1 });
+    expect(outline.body).toMatchObject({ reference, id, revision: 1, sections: [] });
     const diff = await reader.call("compare_document", { reference, document_id: id, from_revision: 1, to_revision: 2 });
     expect(diff.body.changes).toEqual([{ after: 2, text: "Updated" }]);
     expect((await reader.call("create_brain", { project: project.token })).body.error.code).toBe("insufficient_scope");
