@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { migrate } from "../src/core/schema.js";
 import { BASE, OWNER, connect, testInstance } from "./helpers.js";
 
 async function setup() {
@@ -216,6 +217,84 @@ describe("agent requests on the website", () => {
 });
 
 describe("request pages", () => {
+  it("bounds recipient lookups in inboxes, tools and event feeds with and without SQLite statistics", async () => {
+    const { sql, store, brain, request, actor: { userId } } = await setup();
+    const { reference } = brain("Coast");
+    const brainId = reference.split(".")[1]!;
+    const first = request(reference, "First", "Field team");
+    for (let i = 0; i < 18; i++) {
+      const task = brain("Other " + i);
+      for (let j = 0; j < 30; j++) request(task.reference, "Report", "Reader " + (j % 5));
+    }
+    const to = "  FIELD   team ";
+    const input = { to, limit: 20 };
+    const feed = { ...input, after: 0 };
+    const check = (read: () => string[], ids: string[], index: RegExp) => {
+      const reads = vi.spyOn(sql, "all");
+      try {
+        expect(read()).toEqual(ids);
+        const queries = reads.mock.calls.filter(([q]) => /\brequests r\b/.test(q));
+        expect(queries).toHaveLength(1);
+        const [q, ...args] = queries[0]!;
+        const plan = sql.all<{ detail: string }>("EXPLAIN QUERY PLAN " + q, ...args).map(r => r.detail).join("\n");
+        expect(plan).toMatch(index);
+      } finally {
+        reads.mockRestore();
+      }
+    };
+    const byRecipient = /SEARCH r USING INDEX requests_recipient_feed \(user_id=\? AND to_key=\?/;
+    const byTask = /SEARCH r USING INDEX .+\(brain_id=\?/;
+    for (const analyse of [false, true]) {
+      if (analyse) sql.run("ANALYZE");
+      check(() => store.agentRequests(userId, { to }).items.map(r => r.id), [first.id], byRecipient);
+      check(() => store.listRequests(userId, input).requests.map(r => r.id), [first.id], byRecipient);
+      check(() => store.requestFeed(userId, feed).items.map(r => r.request.id), [first.id], byRecipient);
+      check(() => store.requestFeed(userId, { ...feed, after: 1 }).items.map(r => r.request.id), [], byRecipient);
+      check(() => store.requestFeed(userId, { ...feed, brainId }).items.map(r => r.request.id), [first.id], byTask);
+      check(() => store.requestFeed(userId, { ...feed, brainId, to: "Reader 2" }).items.map(r => r.request.id), [], byTask);
+      check(() => store.listRequests(userId, { ...input, reference }).requests.map(r => r.id), [first.id], byTask);
+      check(() => store.agentRequests(userId, {}).items.map(r => r.id),
+        store.listRequests(userId, { limit: 20 }).requests.map(r => r.id), /SEARCH r USING INDEX requests_feed /);
+    }
+  });
+
+  it("indexes existing recipient rows in place and keeps scope, reassignment and cursor order", async () => {
+    const { sql, store, brain, request, actor } = await setup();
+    const { userId } = actor;
+    sql.run("DROP INDEX requests_recipient_feed");
+    sql.run("DELETE FROM schema_migrations WHERE version = 19");
+    const task = brain("Coast");
+    const brainId = task.reference.split(".")[1]!;
+    const old = request(task.reference, "First");
+    const other = brain("Mountain");
+    const hidden = request(other.reference, "Next");
+    const foreign = { userId: store.upsertUser("other@example.test", "unused"), clientId: "fixture" };
+    const away = store.createBrain(foreign, { project: "Forest" });
+    store.createRequest(foreign, away.reference, { title: "Other owner", to: "Reader", details: "Private" });
+    const recent = request(task.reference, "Last");
+    const feed = { to: "READER", after: 0, limit: 1, projects: [task.project.token] };
+    const before = store.requestFeed(userId, feed);
+    expect(before.items.map(r => r.request.id)).toEqual([old.id]);
+    expect(before.hasMore).toBe(true);
+    migrate(sql);
+    migrate(sql);
+    expect(store.requestFeed(userId, feed)).toEqual(before);
+    const next = store.requestFeed(userId, { ...feed, after: before.last });
+    expect(next.items.map(r => r.request.id)).toEqual([recent.id]);
+    expect(next.hasMore).toBe(false);
+    expect(store.requestFeed(foreign.userId, { ...feed, projects: null, brainId }).items).toEqual([]);
+    expect(store.requestFeed(userId, { ...feed, projects: [other.project.token], brainId }).items).toEqual([]);
+    store.updateRequest(actor, task.reference, { id: old.id, baseRevision: 1, to: "Editor" });
+    store.updateRequest(actor, task.reference, { id: recent.id, baseRevision: 1, status: "done" });
+    expect(store.requestFeed(userId, { ...feed, brainId }).items.map(r => r.request.id)).toEqual([recent.id]);
+    expect(store.requestFeed(userId, { ...feed, to: "editor" }).items.map(r => r.request.id)).toEqual([old.id]);
+    expect(store.listRequests(userId, { to: "Reader" }).requests.map(r => r.id)).toEqual([hidden.id]);
+    expect(store.agentRequests(userId, { to: "READER", status: "done" }).items.map(r => r.id)).toEqual([recent.id]);
+    store.closeBrain(actor, task.reference, false);
+    expect(store.requestFeed(userId, { ...feed, brainId }).items).toEqual([]);
+    expect(store.requestFeed(userId, { ...feed, projects: null }).items.map(r => r.request.id)).toEqual([hidden.id]);
+  });
+
   it("uses task keys for a small project and the ordered feed for a large one", async () => {
     const { actor: { userId }, store, sql, brain, request } = await setup();
     const first = brain("Charts");

@@ -72,6 +72,8 @@ curl http://localhost:8787/healthz
 
 Data lives in the `agentbrain-data` volume (`/data/agentbrain.db`), so restarts and image upgrades keep brains and OAuth state. To upgrade, pull or rebuild the image and run `docker compose up -d` again; schema migrations run on start.
 
+Migration 19 adds one SQLite index for request lists and notifications by recipient. Allow extra space and time on the first start for SQLite to index existing requests. Storage depends on the number of requests and the length of recipient names. The index uses account IDs, normalised recipient names and feed positions. Request details and results stay in the original table. Agents can keep their saved cursors.
+
 Existing API keys keep their original lifetime. The [temporary key](api-keys.md#when-a-key-expires) migration adds an optional expiry. A server version from before that change cannot authenticate temporary keys, even if it still lists them. Upgrade again to use one that is still valid. The original deadline stays in effect.
 
 On upgrade, SQLite builds indexes for token expiry and active sign-ins. The indexes speed up renewals, callback checks and [Connected agents](website.md#connected-agents). Migration 17 also indexes temporary image links, pending OAuth requests and codes, sign-in failure windows and webhook subscription expiry. Allow extra disk space and time on the first start, especially on busy servers. Existing records, deadlines and permissions stay the same.
