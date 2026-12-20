@@ -144,6 +144,7 @@ When the user remembers a decision but has no reference, try `search_brains`. Fo
 | `create_document` | A genuinely new subject (see [section 4](#4-update-an-existing-document-or-create-a-new-one)). Always give a description. |
 | `rename_document` | Correcting a title or description. |
 | `delete_document` | Removing a document whose content has been merged elsewhere or is no longer true. |
+| `restore_document` | Bringing back a complete earlier version when the user explicitly asks. |
 | `upload_image`, `create_image_upload` | Adding an image (see [Images](#12-images)). |
 | `update_image`, `delete_image` | Correcting an image's title or description, or removing an image. |
 | `create_request`, `update_request` | Asking another agent for work, or recording a request's status and result (see [Requests](#14-requests-between-agents)). |
@@ -157,7 +158,7 @@ For every write:
 
 ## 8. Conflicts and revisions
 
-A `conflict` error means another agent changed the document after you read it. The error includes the current version.
+A `conflict` error means another agent changed the document after you read it. For a restore, **stop and review the changes with the user**. Never retry a restore automatically after a conflict. For ordinary edits, the error includes the current version.
 
 1. Read the current version in the error.
 2. Work out what the other agent changed and reapply your **intent** to the new text. Don't paste your old version over it.
@@ -165,7 +166,13 @@ A `conflict` error means another agent changed the document after you read it. T
 
 If the other agent's change disagrees with yours, don't silently choose one. Either settle it from evidence and record the reason in Decisions, or keep both views visible, marked as an open question with each side's evidence, and tell the user. Never delete or rewrite another agent's content just to make your edit fit.
 
-`document_history` lists recent revisions with who made them, when and their change summaries, and can return any kept revision's text. Use it to understand how a document reached its current state, or to recover text that was removed by mistake (restore it with a normal revision-checked write). Only the last 50 revisions are kept, so don't rely on history to hold anything that matters; put it in the current text.
+### Restoring an earlier version
+
+1. Use `document_history` to find the version and pass `revision` to read its saved title, description and Markdown. Compare it with the current `read_documents` result. If you only need one passage, use `patch_document` to keep the other edits.
+2. Only when the user explicitly requests the whole version, call `restore_document` with the same `reference` and `document_id`. Pass the earlier number as `source_revision` and the reviewed current number as `base_revision`. Add a reason in `change_summary` and a unique `idempotency_key`.
+3. If the connection times out, retry with identical arguments and key within 24 hours while the task is open. If the document changed, stop and review it with the user. A newer base number alone would discard someone else's edit.
+
+Restoring revision 2 over revision 7 creates revision 8 with the same ID. History shows the source and who restored it. Other clients receive one `document.updated` event. The usual size and retention limits apply, with the latest 50 revisions kept by default. A restore cannot recover a deleted document, a missing image or a closed task.
 
 ## 9. Consolidating
 

@@ -89,7 +89,7 @@ These are suggested defaults, not a compulsory form for every brain. A specialis
 
 The index should contain each document’s title, short description, stable ID and current revision. Agents should read the index first and retrieve selected documents rather than pulling the entire brain on every turn. Tool responses can carry structured metadata alongside the Markdown body.
 
-Agents can create, replace, patch, rename and delete documents. A rename changes the title and description but keeps the stable ID. Renames and deletions are revision-checked like any other write, so consolidation (for example merging two documents and deleting one) cannot remove content another agent has just changed. A deleted document's ID is not reused.
+Agents can create, replace, patch, rename, restore and delete documents. A rename changes the title and description but keeps the stable ID. On request an agent can [restore an earlier title, description and Markdown](docs/best-practices.md#restoring-an-earlier-version) together as a new revision. Each change checks the revision the agent reviewed, so a later edit blocks it. A deleted document's ID is not reused.
 
 To control growth, set explicit document and brain size limits. When content approaches them, agents should consolidate repeated material, preserve decisions and evidence, and split only where the subject warrants it. The service can enforce limits and detect stale writes, but should not silently rewrite meaning. Conflicting interpretations should remain visible until an agent can resolve them from evidence.
 

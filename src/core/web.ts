@@ -375,8 +375,8 @@ export function registerWebsite(
       if (!from || !to || from >= to) return show(400, "invalid");
       if (!before || !after) return show(404, "missing");
       if (Math.max(before.bytes, after.bytes) > COMPARISON_BYTES) return show(413, "large");
-      const a = store.savedRevision(user.userId, reference, id, from);
-      const b = store.savedRevision(user.userId, reference, id, to);
+      const a = store.readRevision(user.userId, reference, id, from);
+      const b = store.readRevision(user.userId, reference, id, to);
       const lines = compareLines(a.markdown, b.markdown);
       return lines ? show(200, { lines, fromDescription: a.description, toDescription: b.description }) : show(413, "large");
     }),
@@ -395,7 +395,7 @@ export function registerWebsite(
       const values = new URL(c.req.url).searchParams.getAll("revision");
       const wanted = values.length ? positiveInteger(values) : current.revision;
       if (!wanted) return html(messagePage("Invalid revision", "Choose one revision number from the document history.", user), 400);
-      const shown = wanted === current.revision ? current : store.savedRevision(user.userId, reference, id, wanted);
+      const shown = wanted === current.revision ? current : store.readRevision(user.userId, reference, id, wanted);
       const isLatest = shown.revision === current.revision;
       return html(
         documentPage(user, {

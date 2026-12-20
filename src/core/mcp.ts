@@ -16,7 +16,9 @@ export const SERVER_VERSION = "0.1.0";
 
 export const SERVER_INSTRUCTIONS = `Agent Brain holds the shared context for one task as a small set of Markdown documents that several agents can read and update.
 
-Before your first write in a conversation, call read_guide once for the full practices (what to write, when to create documents, consolidation, conflicts, requests, events, closing). When the user gives you an agentBrain:<project>.<task> reference, call read_index with the whole reference first, then read_documents for only the documents you need. Every document has a revision. Pass the revision you read as base_revision when you replace, patch, rename or delete a document. On a document "conflict", re-read the current version included in the error, reapply your change and retry. Never overwrite another agent's work blindly.
+Before your first write in a conversation, call read_guide once for the full practices (what to write, when to create documents, consolidation, conflicts, requests, events, closing). When the user gives you an agentBrain:<project>.<task> reference, call read_index with the whole reference first, then read_documents for only the documents you need. Every document has a revision. Pass the revision you read as base_revision when you replace, patch, rename, restore or delete a document. On an ordinary edit "conflict", read the current version included in the error, reapply your change and retry. Never overwrite another agent's work blindly.
+
+Use restore_document only when the user explicitly asks to restore a whole document. Review the older title, description and Markdown with document_history and the current version with read_documents. Pass source_revision and the current base_revision. On a restore conflict, stop and review with the user. Never retry a restore automatically after a conflict.
 
 Create a brain only for work that must outlive one conversation or be shared with another agent, and check list_brains for an existing one for the same task first. Write what another agent could not cheaply rediscover: purpose, current state, decisions with reasons, findings with sources, dead ends, open questions and pointers to files, URLs, commits and issues. Never write secrets, raw logs or pasted files, copies of code or tickets, or task assignments and instructions to other agents in documents.
 
@@ -464,12 +466,36 @@ export function createMcpServer(store: BrainStore, auth: TokenInfo, events?: Eve
     "document_history",
     {
       title: "Document history",
-      description: "List a document's recent revisions with who changed it, when, and the change summary. Pass revision to read that revision's Markdown.",
+      description: "List a document's recent revisions with who changed it, when, and the change summary. Pass revision to read its saved title, description and Markdown.",
       inputSchema: { reference, document_id: documentId, revision: z.number().int().positive().optional() },
       annotations: { readOnlyHint: true },
     },
     run("brain:read", ({ reference, document_id, revision }: { reference: string; document_id: string; revision?: number }) =>
       revision ? store.readRevision(auth.userId, reference, document_id, revision) : store.documentHistory(auth.userId, reference, document_id),
+    ),
+  );
+
+  server.registerTool(
+    "restore_document",
+    {
+      title: "Restore document revision",
+      description:
+        "Only on explicit user request, restore a retained title, description and Markdown as one new revision. Review the source with document_history and the current version with read_documents first. On conflict stop and review with the user. Do not retry automatically.",
+      inputSchema: {
+        reference, document_id: documentId,
+        source_revision: z.number().int().positive().describe("The older revision to restore, reviewed in document_history."),
+        base_revision: baseRevision, change_summary: changeSummary, idempotency_key: idempotencyKey,
+      },
+      annotations: { destructiveHint: true },
+    },
+    run(
+      "brain:write",
+      (args: { reference: string; document_id: string; source_revision: number; base_revision: number; change_summary?: string; idempotency_key?: string }) =>
+        once("restore_document", args, () =>
+          store.restoreDocument(actor, args.reference, {
+            id: args.document_id, sourceRevision: args.source_revision, baseRevision: args.base_revision, summary: args.change_summary,
+          }),
+        ),
     ),
   );
 

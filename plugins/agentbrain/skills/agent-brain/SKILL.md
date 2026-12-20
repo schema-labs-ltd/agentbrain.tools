@@ -113,6 +113,7 @@ Aim far lower: Overview and Handover under about 4 KB, other documents under abo
 | `create_document` | A genuinely new subject, always with a description. |
 | `rename_document` | Correcting a title or description (ID stays the same). |
 | `delete_document` | Removing a document after merging its content elsewhere. |
+| `restore_document` | Restoring a complete earlier version at the user's explicit request. |
 | `update_brain` | Setting the brain's title or description. |
 | `upload_image` / `create_image_upload` | Adding an image (see Images). |
 | `update_image` / `delete_image` | Correcting an image's title or description, or removing it. |
@@ -134,13 +135,19 @@ Use an image when a picture carries something text cannot: a bug screenshot, a U
 
 ## Conflicts
 
-A `conflict` error means another agent changed the document after you read it. The error includes the current version.
+A `conflict` error means another agent changed the document after you read it. For a restore, **stop and review with the user**. Never retry a restore automatically after a conflict. For ordinary edits, the error includes the current version.
 
 1. Read what the other agent changed.
 2. Reapply your **intent** to the new text; don't paste your old version over it.
 3. Retry with the new revision.
 
-If your changes disagree, don't pick one silently. Settle it from evidence and record why in Decisions, or keep both views visible as an open question and tell the user. Never delete another agent's work to fit yours. `document_history` shows who changed what and can return earlier text to restore with a normal write.
+If your changes disagree, don't pick one silently. Settle it from evidence and record why in Decisions, or keep both views visible as an open question and tell the user. Never delete another agent's work to fit yours.
+
+## Recovering a document
+
+Use `document_history` to find the revision and pass `revision` to read its title, description and Markdown. Compare it with `read_documents`. For a missing paragraph, patch only that passage.
+
+Only if the user explicitly wants the whole document restored, call `restore_document` with the same `reference` and `document_id`, the older `source_revision` and the reviewed current `base_revision`. Include a reason in `change_summary` and a unique `idempotency_key`. On a timeout, send the same arguments and key. On a conflict, stop. The new revision keeps the ID and records the source. Restoring cannot bring back a deleted document, a removed image or a closed task.
 
 ## Consolidating
 

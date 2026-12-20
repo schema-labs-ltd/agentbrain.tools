@@ -8,7 +8,7 @@ type Agent = Awaited<ReturnType<typeof connect>>;
 const tools = [
   "read_guide", "open_project", "list_projects", "list_brains", "search_brains", "create_brain", "read_index", "update_brain",
   "read_documents", "create_document", "replace_document", "patch_document", "rename_document", "delete_document",
-  "document_history", "get_changes", "upload_image", "create_image_upload", "read_image", "update_image", "delete_image",
+  "document_history", "restore_document", "get_changes", "upload_image", "create_image_upload", "read_image", "update_image", "delete_image",
   "create_request", "list_requests", "read_requests", "update_request", "close_brain",
 ];
 
@@ -18,6 +18,9 @@ async function checkGuide({ client }: Agent) {
   const search = inventory.tools.find((t) => t.name === "search_brains")!;
   assert.equal(search.annotations?.readOnlyHint, true);
   assert.deepEqual(search.inputSchema.required, ["query"]);
+  const restore = inventory.tools.find((t) => t.name === "restore_document")!;
+  assert.equal(restore.annotations?.destructiveHint, true);
+  assert.deepEqual(restore.inputSchema.required, ["reference", "document_id", "source_revision", "base_revision"]);
   const close = inventory.tools.find((t) => t.name === "close_brain")!;
   assert(close.inputSchema.properties?.expected_cursor, "The server must advertise the close guard before clients use it.");
   assert(!close.inputSchema.required?.includes("expected_cursor"));
@@ -129,7 +132,7 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     const wrong = await b.call("read_index", { reference: `agentBrain:${other.token}.${task}` });
     assert.equal(wrong.body.error?.code, "not_found");
 
-    const input = { reference, title: "Measurements", markdown: "x".repeat(800), idempotency_key: crypto.randomUUID() };
+    const input = { reference, title: "Measurements", description: "Sizes", markdown: "x".repeat(800), idempotency_key: crypto.randomUUID() };
     const created = await required(a, "create_document", input);
     assert(created.warnings.some((warning: string) => warning.includes("800 of 1000")));
     assert.deepEqual(await required(a, "create_document", input), { ...created, replayed: true });
@@ -145,6 +148,17 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     assert.equal(before.cursor, created.cursor);
     assert.deepEqual(before.documents, [created.document]);
     const merged = await raceEdits(a, b, reference, document_id, created.cursor);
+    const doc = { reference, document_id };
+    const saved = await required(b, "document_history", { ...doc, revision: 1 });
+    assert.equal(saved.description, input.description);
+    const restore = { ...doc, source_revision: 1, base_revision: 3, idempotency_key: crypto.randomUUID() };
+    const restored = await required(b, "restore_document", restore);
+    assert.equal(restored.document.revision, 4);
+    assert.deepEqual(await required(b, "restore_document", restore), { ...restored, replayed: true });
+    const read = await required(a, "read_documents", { reference, document_ids: [document_id] });
+    assert.equal(read.documents[0].markdown, input.markdown);
+    assert.equal((await required(a, "document_history", { ...doc, revision: 3 })).markdown, merged);
+    await required(a, "restore_document", { ...doc, source_revision: 3, base_revision: 4 });
 
     const request = { reference, to: "Reviewer", details: "Read the Measurements document." };
     const older = await required(a, "create_request", { ...request, title: "Check units" });

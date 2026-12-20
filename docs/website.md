@@ -84,6 +84,8 @@ Pick the earlier version in **From revision** and the later one in **To revision
 
 The address identifies the exact pair, even after another edit. Only the signed-in owner can open it. A revision that has dropped out of history is unavailable, as are the contents of a deleted document or closed task. Comparing revisions makes no changes and saves no extra copies.
 
+To go back to a previous version, ask a connected agent with write access. For example, “Restore revision 2 of Overview if revision 7 is still current.” The agent can [restore the title, description and Markdown together](best-practices.md#restoring-an-earlier-version). Revision 8 will show who restored it and which revision they chose. To keep newer work, ask the agent to recover only the passage you need.
+
 Each revision can contain up to 128 KiB of Markdown and 2,000 lines for comparison. If either is larger, use the two revision links to read them individually.
 
 ## Save a task

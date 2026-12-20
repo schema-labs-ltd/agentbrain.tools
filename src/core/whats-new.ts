@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-20",
+    id: "restore-document-revision",
+    type: "new",
+    title: "Ask your agent to restore an earlier document",
+    text: "Compare versions in History, then tell a connected agent which revision to bring back. It can restore the title, description and Markdown together as a new revision. A later edit stops the restore so you can review it first.",
+  },
+  {
+    date: "2026-12-20",
     id: "faster-project-and-item-reads",
     type: "improved",
     title: "Open a project and read selected items faster",
