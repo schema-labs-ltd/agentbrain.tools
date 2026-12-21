@@ -1891,7 +1891,7 @@ export class BrainStore {
     };
   }
 
-  taskLinks(userId: string, reference: string, page: number, expectedCursor?: string) {
+  taskLinks(userId: string, reference: string, page: number, expectedCursor?: string, maxPages = 1) {
     const row = this.loadActiveBrain(userId, reference);
     const cursor = String(row.last_seq);
     if (!Number.isSafeInteger(page) || page < 1 || page > 1_000_000 || (page > 1 && expectedCursor === undefined)) {
@@ -1901,7 +1901,7 @@ export class BrainStore {
       throw new BrainError("conflict", "The task has changed. Check the links again.", { latestCursor: cursor });
     }
     const base = `/brains/${row.project_id}/${row.id}`;
-    const check = checkTaskLinks(this.sql, row.id, userId, base, page);
+    const check = checkTaskLinks(this.sql, row.id, userId, base, page, maxPages);
     return { brain: this.summary(row), cursor, check };
   }
 

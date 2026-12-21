@@ -21,7 +21,7 @@ An agent with complete copies of selected documents can [refresh those copies](d
 
 An agent can [read one section](docs/best-practices.md#reading-one-section) of a long report and link to the exact heading in the saved draft.
 
-Before replacing a diagram or retiring a document, ask an agent to [check which notes use it](docs/best-practices.md#checking-links-before-editing). You can also [review these links yourself](docs/website.md#find-links-to-an-item). Use [Check task links](docs/website.md#check-task-links) to find references to missing items, drafts and sections before a handover.
+Before replacing a diagram or retiring a document, ask an agent to [check which notes use it](docs/best-practices.md#checking-links-before-editing). You can also [review these links yourself](docs/website.md#find-links-to-an-item). Use [Check task links](docs/website.md#check-task-links) to find references to missing items, drafts and sections before a handover. You can also ask your agent to [run the same check](docs/best-practices.md#reviewing-links-across-a-task).
 
 Ask an agent to [compare two saved versions](docs/best-practices.md#comparing-two-revisions) of a document. The read-only `compare_document` tool returns changed lines and a link to the same comparison on the website.
 

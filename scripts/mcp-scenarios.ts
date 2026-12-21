@@ -6,7 +6,7 @@ import { connect, temporarySignIn, withCleanup, type Owner, type Target } from "
 type Agent = Awaited<ReturnType<typeof connect>>;
 
 const tools = [
-  "read_guide", "open_project", "list_projects", "list_brains", "search_brains", "find_links", "create_brain", "read_index", "update_brain",
+  "read_guide", "open_project", "list_projects", "list_brains", "search_brains", "find_links", "check_links", "create_brain", "read_index", "update_brain",
   "read_documents", "create_document", "replace_document", "patch_document", "patch_documents", "rename_document", "delete_document",
   "document_history", "document_outline", "compare_document", "restore_document", "list_activity", "get_changes", "upload_image", "create_image_upload", "read_image", "update_image", "rotate_image_url", "delete_image",
   "create_request", "list_requests", "read_requests", "update_request", "close_brain",
@@ -65,6 +65,10 @@ async function checkGuide({ client }: Agent) {
   assert.equal(links.annotations?.readOnlyHint, true);
   assert.deepEqual(links.inputSchema.required, ["reference", "type", "id"]);
   assert(links.inputSchema.properties?.page && links.inputSchema.properties.expected_cursor);
+  const checkLinks = inventory.tools.find(t => t.name === "check_links")!;
+  assert.equal(checkLinks.annotations?.readOnlyHint, true);
+  assert.deepEqual(checkLinks.inputSchema.required, ["reference"]);
+  assert(checkLinks.inputSchema.properties?.page && checkLinks.inputSchema.properties.expected_cursor && checkLinks.inputSchema.properties.max_pages);
   const compare = inventory.tools.find(t => t.name === "compare_document")!;
   assert.equal(compare.annotations?.readOnlyHint, true);
   assert.deepEqual(compare.inputSchema.required, ["reference", "document_id", "from_revision", "to_revision"]);
@@ -340,9 +344,19 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     }
 
     const request = { reference, to: "Reviewer", details: `Read [Measurements](document:${document_id}).` };
-    const older = await required(a, "create_request", { ...request, title: "Check units" });
+    const older = await required(a, "create_request", {
+      ...request, title: "Check units", details: request.details + " ![Chart](image:0123456789abcdef)",
+    });
     const newer = await required(a, "create_request", { ...request, title: "Check totals", deliver_to: "Field notebook" });
     const incoming = await required(b, "find_links", { reference, type: "document", id: document_id, expected_cursor: newer.cursor });
+    const report = await required(b, "check_links", { reference, expected_cursor: newer.cursor, max_pages: 3 });
+    assert.deepEqual(report, {
+      reference, cursor: newer.cursor, checked: 3, partial: false, throughPage: 1, hasMore: false, nextPage: null,
+      reports: [{
+        id: older.request.id, revision: 1, title: "Check units", field: "details",
+        findings: [{ issue: "missing_image", destination: "image:0123456789abcdef", count: 1 }],
+      }],
+    }, "check_links must identify the source of the missing picture");
     assert.equal(incoming.cursor, newer.cursor);
     assert.equal(incoming.hasMore, false);
     assert.deepEqual(incoming.sources.map((s: { id: string }) => s.id).sort(), [older.request.id, newer.request.id].sort());

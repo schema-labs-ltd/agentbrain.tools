@@ -86,6 +86,7 @@ describe("delivery scheduling", () => {
         ["read_documents", { reference, document_ids: [document.id] }],
         ["document_outline", { reference, document_id: document.id, revision: 1 }],
         ["find_links", { reference, type: "document", id: document.id }],
+        ["check_links", { reference }],
         ["get_changes", { reference, cursor: "0" }],
         ["list_projects", {}],
         ["list_activity", { reference }],

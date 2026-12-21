@@ -6,6 +6,10 @@ import type { Sql } from "./sql.js";
 export const LINK_CHECK_SOURCES = 10;
 export const LINKS_PER_SOURCE = 20;
 export const HEADING_TARGETS = 10;
+export const MAX_CHECK_PAGES = 10;
+// Before starting another clear page, cap the accumulated source and heading
+// text in UTF-16 code units. Each page still has its own byte and count limits.
+const BATCH_TEXT_LIMIT = 512 * 1024;
 
 type Source = {
   id: string;
@@ -61,7 +65,8 @@ function sourcePage(sql: Sql, brainId: string, userId: string, page: number) {
 /** One task-local lookup, including only bodies needed to check section links. */
 function targetsForPage(sql: Sql, brainId: string, userId: string, targets: Map<string, Target>, base: string) {
   const found = new Map<string, Omit<TargetRow, "body"> & { headings?: Set<string> }>();
-  if (!targets.size) return found;
+  let units = 0;
+  if (!targets.size) return { found, units };
   const rows = sql.all<TargetRow>(
     `WITH wanted AS (
        SELECT key, value ->> 'collection' AS kind, value ->> 'id' AS id,
@@ -84,15 +89,16 @@ function targetsForPage(sql: Sql, brainId: string, userId: string, targets: Map<
     JSON.stringify(Object.fromEntries(targets)), LINK_SOURCE_BYTES, LINK_SOURCE_BYTES, brainId, brainId, brainId, userId,
   );
   for (const { body, ...row } of rows) {
+    units += body?.length ?? 0;
     found.set(row.key, { ...row, headings: body === null ? undefined : documentHeadingIds(body, taskMarkdown(base)) });
   }
-  return found;
+  return { found, units };
 }
 
 type Link = { key: string; suffix: string; count: number };
 
 /** Check current sources only. A pinned destination can be a retained older draft. */
-export function checkTaskLinks(sql: Sql, brainId: string, userId: string, base: string, page: number): LinkCheck {
+function checkPage(sql: Sql, brainId: string, userId: string, base: string, page: number) {
   const rows = sourcePage(sql, brainId, userId, page);
   if (page > 1 && !rows.length) throw new BrainError("invalid_request", "This page does not exist.");
   const targets = new Map<string, Target>();
@@ -127,7 +133,7 @@ export function checkTaskLinks(sql: Sql, brainId: string, userId: string, base: 
     return { links, report };
   });
 
-  const found = targetsForPage(sql, brainId, userId, targets, base);
+  const { found, units } = targetsForPage(sql, brainId, userId, targets, base);
   const reports: Report[] = [];
   let checked = 0;
   for (const { links, report } of sources) {
@@ -152,5 +158,22 @@ export function checkTaskLinks(sql: Sql, brainId: string, userId: string, base: 
     }
     if (report.skipped || report.findings.length) reports.push(report);
   }
-  return { page, hasMore: !!rows[0]?.more, checked, reports };
+  return { hasMore: !!rows[0]?.more, checked, reports,
+    work: rows.reduce((n, row) => n + (row.text?.length ?? 0), units) };
+}
+
+/** Stop at the first page with findings, keeping the reply to one page of reports. */
+export function checkTaskLinks(sql: Sql, brainId: string, userId: string, base: string, start: number, maxPages = 1): LinkCheck {
+  if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > MAX_CHECK_PAGES) {
+    throw new BrainError("invalid_request", `Choose between 1 and ${MAX_CHECK_PAGES} pages.`);
+  }
+  let checked = 0, units = 0;
+  for (let page = start; ; page++) {
+    const step = checkPage(sql, brainId, userId, base, page);
+    checked += step.checked;
+    units += step.work;
+    if (step.reports.length || !step.hasMore || page + 1 >= start + maxPages || units >= BATCH_TEXT_LIMIT) {
+      return { page, hasMore: step.hasMore, checked, reports: step.reports };
+    }
+  }
 }

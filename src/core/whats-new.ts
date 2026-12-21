@@ -16,6 +16,13 @@ export interface ReleaseNote {
 
 export const releaseNotes: readonly ReleaseNote[] = [
   {
+    date: "2026-12-21",
+    id: "agent-task-link-check",
+    type: "new",
+    title: "Ask an agent to review links before handing over",
+    text: "Ask your agent to check a task for missing references and unanswered result links. It can point you to the affected notes and requests and tell you which links still need a manual check.",
+  },
+  {
     date: "2026-12-20",
     id: "check-task-links",
     type: "new",
