@@ -240,6 +240,7 @@ type RequestRow = {
 
 type RequestListRow = Omit<RequestRow, "details" | "user_id" | "to_key">;
 type RequestSummaryRow = Omit<RequestListRow, "brain_id" | "feed_seq">;
+type RequestMetadataRow = Omit<RequestSummaryRow, "result"> & { has_result: number };
 type CompactRequestRow = Pick<RequestRow, "id" | "to_name" | "title" | "status" | "revision" | "updated_at"> & { has_result: number };
 const REQUEST_META_COLUMNS = `r.id, r.to_name, r.title, r.deliver_to, r.status, r.revision,
   r.created_at, r.created_by, r.updated_at, r.updated_by`;
@@ -1408,9 +1409,9 @@ export class BrainStore {
     userId: string,
     input: {
       reference?: string; project?: string; to?: string; status?: RequestStatus | "all"; projects?: string[] | null;
-      cursor?: string; limit?: number; compact?: boolean; order?: "newest" | "oldest";
+      cursor?: string; limit?: number; compact?: boolean; omitResults?: boolean; order?: "newest" | "oldest";
     },
-  ): { requests: (RequestSummary | CompactRequest)[]; hasMore: boolean; nextCursor: string | null } {
+  ): { requests: (RequestSummary | RequestMetadata | CompactRequest)[]; hasMore: boolean; nextCursor: string | null } {
     const size = input.limit ?? 500;
     if (!Number.isInteger(size) || size < 1 || size > 500) throw new BrainError("invalid_request", "limit must be an integer from 1 to 500.");
     if (input.project !== undefined && input.reference !== undefined) {
@@ -1440,10 +1441,11 @@ export class BrainStore {
       where.push(oldest ? "r.feed_seq > ?" : "r.feed_seq < ?");
       params.push(position);
     }
-    // Both views page over the same visible rows. The compact view checks
-    // whether a result exists without copying its text out of SQLite.
-    const columns = input.compact ? COMPACT_REQUEST_COLUMNS : REQUEST_SUMMARY_COLUMNS;
-    type PageRow = (RequestSummaryRow | CompactRequestRow) & { brain_id: string; feed_seq: number; project_id: string; brain_title: string | null };
+    // All views page over the same rows. Both shorter views leave result text in SQLite.
+    const columns = input.compact ? COMPACT_REQUEST_COLUMNS
+      : input.omitResults ? REQUEST_META_COLUMNS + ", r.result IS NOT NULL AS has_result" : REQUEST_SUMMARY_COLUMNS;
+    type PageRow = (RequestSummaryRow | RequestMetadataRow | CompactRequestRow)
+      & { brain_id: string; feed_seq: number; project_id: string; brain_title: string | null };
     const rows = this.sql.all<PageRow>(
       `SELECT ${columns}, r.brain_id, r.feed_seq, b.project_id, b.title AS brain_title
        ${from} WHERE ${where.join(" AND ")}
@@ -1454,8 +1456,8 @@ export class BrainStore {
     return {
       requests: rows.slice(0, size).map((r) => {
         const reference = formatReference(r.project_id, r.brain_id);
-        if (!("has_result" in r)) return this.requestSummary(r, reference, r.brain_title);
-        return { ...compactRequest(r), reference, brainTitle: r.brain_title };
+        if (!("deliver_to" in r)) return { ...compactRequest(r), reference, brainTitle: r.brain_title };
+        return this.requestSummary(r, reference, r.brain_title);
       }),
       hasMore,
       nextCursor: hasMore ? (oldest ? "after:" : "") + rows[size - 1]!.feed_seq : null,
@@ -2290,7 +2292,9 @@ export class BrainStore {
     return { request: this.requestDetail(brain, row), cursor: String(seq) };
   }
 
-  private requestSummary(r: RequestSummaryRow, reference: string, brainTitle: string | null): RequestSummary {
+  private requestSummary(r: RequestSummaryRow, reference: string, brainTitle: string | null): RequestSummary;
+  private requestSummary(r: RequestSummaryRow | RequestMetadataRow, reference: string, brainTitle: string | null): RequestSummary | RequestMetadata;
+  private requestSummary(r: RequestSummaryRow | RequestMetadataRow, reference: string, brainTitle: string | null): RequestSummary | RequestMetadata {
     return {
       id: r.id,
       reference,
@@ -2299,7 +2303,7 @@ export class BrainStore {
       title: r.title,
       deliverTo: r.deliver_to,
       status: r.status as RequestStatus,
-      result: r.result,
+      ...("result" in r ? { result: r.result } : { hasResult: !!r.has_result }),
       revision: r.revision,
       createdAt: iso(r.created_at),
       createdBy: parseActor(r.created_by),
@@ -2709,6 +2713,7 @@ export interface RequestSummary {
   updatedBy: { client: string; clientName: string | null };
 }
 
+type RequestMetadata = Omit<RequestSummary, "result"> & { hasResult: boolean };
 type CompactRequest = Pick<RequestSummary, "id" | "reference" | "brainTitle" | "to" | "title" | "status" | "revision" | "updatedAt">
   & { hasResult: boolean };
 

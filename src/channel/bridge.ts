@@ -153,18 +153,17 @@ export class ChannelBridge {
     const key = to.trim().replace(/\s+/g, " ").toLowerCase();
     const watch = this.requestWatches.get(key) ?? { to: to.trim(), started: false, seen: new Set<string>() };
     this.requestWatches.set(key, watch);
-    const res = await this.waitingRequests(key, watch);
+    const res = await this.waitingRequests(key, watch, "count");
     if (!res.ok) {
       if (this.requestWatches.get(key) === watch && res.error.code !== "unauthorized" && res.error.code !== "unavailable") this.requestWatches.delete(key);
       return res;
     }
-    const { requests } = res;
     // Repeating a watch must not swallow arrivals since the last poll.
     if (!watch.started) {
-      for (const r of requests) watch.seen.add(r.id);
+      for (const id of res.ids) watch.seen.add(id);
       watch.started = true;
     }
-    return { ok: true, to: watch.to, waiting: requests.length };
+    return { ok: true, to: watch.to, waiting: res.ids.length };
   }
 
   unwatchRequests(to: string): boolean {
@@ -201,15 +200,21 @@ export class ChannelBridge {
   }
 
   /** Finish the full pass before marking anything seen. Older servers only send requests. */
-  private async waitingRequests(key: string, watch: RequestWatch): Promise<{ ok: true; requests: RequestSummary[] } | { ok: false; error: RemoteError }> {
+  private async waitingRequests(key: string, watch: RequestWatch, mode: "count" | "announce")
+    : Promise<{ ok: true; ids: string[]; requests: RequestSummary[] } | { ok: false; error: RemoteError }> {
+    const view = mode === "count" ? { compact: true } : { omit_results: true };
+    const ids: string[] = [];
     const requests: RequestSummary[] = [];
     const cursors = new Set<string>();
     let cursor: string | undefined;
     while (this.requestWatches.get(key) === watch) {
-      const res = await this.call("list_requests", { to: watch.to, ...(cursor ? { cursor } : {}) });
+      const res = await this.call("list_requests", { to: watch.to, ...view, ...(cursor ? { cursor } : {}) });
       if (!res.ok) return res;
-      requests.push(...res.body.requests);
-      if (!res.body.hasMore) return { ok: true, requests };
+      // A concurrent watch can finish first. Never announce a count-only row.
+      if (mode === "count") {
+        for (const row of res.body.requests) ids.push(row.id);
+      } else requests.push(...res.body.requests);
+      if (!res.body.hasMore) return { ok: true, ids, requests };
       const next = res.body.nextCursor;
       if (typeof next !== "string" || !next || cursors.has(next)) {
         return { ok: false, error: { code: "unavailable", message: "The server did not advance the request list cursor." } };
@@ -222,12 +227,12 @@ export class ChannelBridge {
 
   private async pollRequests(key: string, watch: RequestWatch): Promise<void> {
     if (this.requestWatches.get(key) !== watch) return;
-    const res = await this.waitingRequests(key, watch);
+    const res = await this.waitingRequests(key, watch, watch.started ? "announce" : "count");
     if (!res.ok || this.requestWatches.get(key) !== watch) return;
     const { requests } = res;
     if (!watch.started) {
       // The watch began before sign-in: start from what exists now.
-      for (const r of requests) watch.seen.add(r.id);
+      for (const id of res.ids) watch.seen.add(id);
       watch.started = true;
       watch.confirmStart = true;
     }
@@ -329,7 +334,7 @@ export class ChannelBridge {
   }
 
   private async refreshIndex(watch: Watch, setCursor: boolean): Promise<{ ok: true } | { ok: false; error: RemoteError }> {
-    const res = await this.call("read_index", { reference: watch.reference });
+    const res = await this.call("read_index", { reference: watch.reference, compact: true });
     if (!res.ok) return res;
     const index = res.body as {
       title: string | null;

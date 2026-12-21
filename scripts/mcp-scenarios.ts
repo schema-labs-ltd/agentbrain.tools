@@ -38,6 +38,7 @@ async function checkGuide({ client }: Agent) {
   const requests = inventory.tools.find(t => t.name === "list_requests")!;
   assert.equal(requests.annotations?.readOnlyHint, true);
   assert(requests.inputSchema.properties?.compact, "Clients need to discover compact request lists.");
+  assert(requests.inputSchema.properties?.omit_results, "Clients need to discover list_requests without result text.");
   assert(requests.inputSchema.properties?.order, "Clients need to discover the list_requests order.");
   assert(!requests.inputSchema.required?.length);
   const readRequests = inventory.tools.find(t => t.name === "read_requests")!;
@@ -374,6 +375,11 @@ export async function checkMcpScenarios(server: Target, owner: Owner) {
     assert.equal(page.requests.length, 1);
     assert.equal(page.requests[0].id, newer.request.id);
     assert(!("details" in page.requests[0]));
+    const metadata = await required(b, "list_requests", { ...filters, omit_results: true });
+    const { result: progress, ...notice } = page.requests[0];
+    assert.deepEqual(metadata, {
+      ...page, requests: [{ ...notice, hasResult: progress !== null }],
+    }, "list_requests must omit result text and preserve delivery metadata");
     const compact = await required(b, "list_requests", { ...filters, compact: true });
     const { id, brainTitle, to, title, status, revision, updatedAt } = page.requests[0];
     assert.deepEqual(compact, {

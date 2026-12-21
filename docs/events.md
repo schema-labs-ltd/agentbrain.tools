@@ -133,6 +133,8 @@ The channel requests only `brain:read`. After upgrading an older bridge that sav
 
 During a session, if sending an announcement fails, the bridge checks again on the next poll. It remembers which requests it has already announced and uses the latest task and active request titles. Stopping a watch discards pending results for that watch. Starting a new session starts from the current state. Use `get_changes` or `list_requests` to catch up on earlier work.
 
+Rebuild and restart the channel after upgrading. It asks for a compact task index to refresh names and a compact list to count waiting requests. On later polls, it asks for `omit_results: true` so it can announce the author and delivery destination without downloading each result. Older servers may return full rows. Use `read_requests` to check the latest details before acting on anything the user has authorised.
+
 The channel reads every page of `list_requests` when a request watch starts and when it polls. It counts existing work without announcing it. If a later page is unavailable, the channel retries the list on its next poll before announcing new work in creation order.
 
 ### Checking the built channel

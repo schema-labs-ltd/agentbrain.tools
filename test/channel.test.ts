@@ -42,6 +42,57 @@ describe("channel poll interval", () => {
 });
 
 describe("channel delivery", () => {
+  it("counts compact pages and fetches announcement metadata without result text on later polls", async () => {
+    const notify = vi.fn<Notify>();
+    const pages: Record<string, unknown>[] = [];
+    const bridge = new ChannelBridge(async (name, args) => {
+      if (name === "read_index") {
+        expect(args).toEqual({ reference, compact: true });
+        return ok(index);
+      }
+      if (name === "get_changes") return ok({ cursor: "1", events: [] });
+      pages.push(args);
+      const older = !!args.cursor;
+      const id = older ? "earlier" : "recent";
+      const requests = args.compact ? [{ id }] : [request(id), {
+        ...request("new-" + id), createdBy: { clientName: "Surveyor" }, deliverTo: "Field notebook", hasResult: true,
+      }];
+      return ok({ requests, hasMore: !older, nextCursor: older ? null : "older" });
+    }, notify);
+    await bridge.watch(reference);
+    expect(await bridge.watchRequests("Reader")).toEqual({ ok: true, to: "Reader", waiting: 2 });
+    await bridge.poll();
+    expect(await bridge.watchRequests("Reader")).toMatchObject({ waiting: 2 });
+    const count = [{ to: "Reader", compact: true }, { to: "Reader", compact: true, cursor: "older" }];
+    expect(pages).toEqual([...count, { to: "Reader", omit_results: true }, { to: "Reader", omit_results: true, cursor: "older" }, ...count]);
+    expect(notify.mock.calls.map(([, meta]) => meta.request_id)).toEqual(["new-earlier", "new-recent"]);
+    expect(notify.mock.calls[0]![0]).toMatch(/Surveyor asked Reader:.*Deliver to: Field notebook/);
+  });
+
+  it("never announces a compact page returned after another call has started the same watch", async () => {
+    const notify = vi.fn<Notify>();
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    let calls = 0;
+    const bridge = new ChannelBridge(async (_, args) => {
+      calls++;
+      if (calls === 1) return { ok: false, error: { code: "unauthorized", message: "Sign in." } };
+      if (calls === 2) {
+        await pending;
+        return ok({ requests: [{ id: "new" }] });
+      }
+      return ok({ requests: args.compact ? [] : [request("new")] });
+    }, notify);
+    await bridge.watchRequests("Reader");
+    const polling = bridge.poll();
+    expect(await bridge.watchRequests("Reader")).toMatchObject({ waiting: 0 });
+    release();
+    await polling;
+    expect(notify).not.toHaveBeenCalled();
+    await bridge.poll();
+    expect(notify).toHaveBeenCalledExactlyOnceWith(expect.stringContaining("Check new"), expect.objectContaining({ request_id: "new" }));
+  });
+
   it("reads every request page before announcing arrivals and retries an interrupted page", async () => {
     const notify = vi.fn<Notify>();
     let watching = false;
