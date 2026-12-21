@@ -469,6 +469,57 @@ describe("request pages", () => {
     await client.close();
   });
 
+  it("omits result text in SQL and keeps delivery and author metadata on each permitted page", async () => {
+    const t = await setup();
+    const { reference, project } = t.brain("Field");
+    const progress = "Measurements " + "x".repeat(3900);
+    const { request } = t.store.createRequest(t.actor, reference, {
+      title: "Review", to: "Reader", details: "Private", deliverTo: "Field notebook",
+    });
+    t.store.updateRequest(t.actor, reference, { id: request.id, status: "accepted", baseRevision: 1, result: progress });
+    t.request(reference, "Queued");
+    t.request(reference, "Other agent", "Mapper");
+    const other = t.brain("Other");
+    t.request(other.reference, "Outside");
+    const { client, call } = await t.reader([project.token]);
+    const spec = (await client.listTools()).tools.find(x => x.name === "list_requests")!;
+    expect(spec.inputSchema.properties?.omit_results).toMatchObject({ type: "boolean" });
+    const base = { to: "Reader", limit: 1 };
+    for (const order of ["newest", "oldest"]) {
+      let cursor: string | undefined;
+      const seen: boolean[] = [];
+      do {
+        const args = { ...base, order, cursor };
+        const full = (await call("list_requests", args)).body;
+        expect((await call("list_requests", { ...args, omit_results: false })).body).toEqual(full);
+        const { result, ...metadata } = full.requests[0];
+        const reads = vi.spyOn(t.sql, "all");
+        const page = (await call("list_requests", { ...args, omit_results: true })).body;
+        const rows = reads.mock.results.flatMap(r => r.type === "return" ? r.value : []).filter(r => "feed_seq" in r);
+        reads.mockRestore();
+        expect(rows.length).toBeGreaterThan(0);
+        expect(rows.every(row => !("result" in row) && !("details" in row) && "has_result" in row)).toBe(true);
+        expect(page).toEqual({ ...full, requests: [{ ...metadata, hasResult: result !== null }] });
+        expect(JSON.stringify(page)).not.toMatch(/Measurements|Private|Outside|Other agent/);
+        const row = page.requests[0];
+        if (row.hasResult) expect(row).toMatchObject({ id: request.id, deliverTo: "Field notebook", createdBy: request.createdBy });
+        seen.push(row.hasResult);
+        expect(seen.length).toBeLessThanOrEqual(2);
+        cursor = page.nextCursor;
+      } while (cursor);
+      expect(seen).toEqual(order === "oldest" ? [true, false] : [false, true]);
+    }
+    const compact = { ...base, compact: true };
+    expect((await call("list_requests", { ...compact, omit_results: true })).body).toEqual((await call("list_requests", compact)).body);
+    await expect(call("list_requests", { reference: other.reference, omit_results: true })).rejects.toMatchObject({ code: 403 });
+    for (const omit_results of [1, "true", null]) {
+      expect((await client.callTool({ name: "list_requests", arguments: { omit_results } })).isError).toBe(true);
+    }
+    t.store.closeBrain(t.actor, reference, false);
+    expect((await call("list_requests", { ...base, omit_results: true })).body.requests).toEqual([]);
+    await client.close();
+  });
+
   it("keeps compact request lists scoped before paging and rejects invalid flags", async () => {
     const t = await setup();
     const task = t.brain("Selected");

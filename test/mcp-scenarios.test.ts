@@ -10,7 +10,7 @@ describe("MCP scenarios", () => {
     expect(sql.all("SELECT kind FROM oauth_tokens WHERE revoked = 0")).toEqual([]);
   });
 
-  it.each(["tools/list", "resources/read", "update_brain", "list_projects", "list_brains", "list_activity", "list_requests", "list_requests.compact", "list_requests.oldest", "read_index.compact", "read_requests", "read_requests.refresh", "search_brains", "read_documents", "patch_document", "patch_documents", "document_history", "document_outline", "find_links", "check_links", "compare_document", "restore_document", "rotate_image_url"])("detects a broken %s and cleans up its grants and work", async (fault) => {
+  it.each(["tools/list", "resources/read", "update_brain", "list_projects", "list_brains", "list_activity", "list_requests", "list_requests.compact", "list_requests.omit_results", "list_requests.oldest", "read_index.compact", "read_requests", "read_requests.refresh", "search_brains", "read_documents", "patch_document", "patch_documents", "document_history", "document_outline", "find_links", "check_links", "compare_document", "restore_document", "rotate_image_url"])("detects a broken %s and cleans up its grants and work", async (fault) => {
     const t = testInstance({ LIMIT_DOCUMENT_BYTES: "1000" });
     let injected = false;
     const check = checkMcpScenarios({
@@ -21,13 +21,14 @@ describe("MCP scenarios", () => {
         const rpc = await request.clone().json();
         const response = await t.fetch(request);
         const compact = fault === rpc.params?.name + ".compact" && rpc.params.arguments.compact;
+        const omit = fault === "list_requests.omit_results" && rpc.params?.name === "list_requests" && rpc.params.arguments.omit_results;
         const refresh = fault === "read_requests.refresh" && rpc.params?.name === "read_requests" && rpc.params.arguments.known_revisions;
         const ordered = fault === "list_requests.oldest" && rpc.params?.name === "list_requests" && rpc.params.arguments.order === "oldest";
-        if (!response.ok || (!refresh && !ordered && !compact && rpc.method !== fault && rpc.params?.name !== fault)) return response;
+        if (!response.ok || (!refresh && !ordered && !compact && !omit && rpc.method !== fault && rpc.params?.name !== fault)) return response;
         if (fault === "read_documents" && !rpc.params?.arguments?.known_revisions) return response;
         const data = await response.json();
         injected = true;
-        if (compact) {
+        if (compact || omit) {
           const body = JSON.parse(data.result.content[0].text);
           if (fault === "read_index.compact") body.images[0].url = "unexpected";
           else body.requests[0].result = "Unexpected details";

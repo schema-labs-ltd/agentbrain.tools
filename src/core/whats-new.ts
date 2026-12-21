@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-21",
+    id: "lighter-channel-polls",
+    type: "improved",
+    title: "Use less data when watching for requests",
+    text: "Rebuild the Claude Code channel to get the same alerts without downloading every result. You can also ask an agent to list who requested work and where to send it, leaving out the result text.",
+  },
+  {
+    date: "2026-12-21",
     id: "channel-poll-interval",
     type: "fixed",
     title: "Keep the Claude Code channel from polling too often",

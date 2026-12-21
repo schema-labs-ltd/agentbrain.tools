@@ -107,7 +107,7 @@ Use [`list_activity`](best-practices.md#reviewing-recent-changes) with a read or
 
 `list_requests` applies the key's project limits and any filters before filling each page. To narrow the list, supply a permitted `project` name or token, or a single task `reference`. Use one of these filters at a time. Requests start with the newest matches unless you set `order` to `"oldest"`. When `hasMore` is true, pass `nextCursor` as `cursor` with the same order and filters to continue. Start without a cursor to switch direction. Every page checks the key's current access.
 
-Set `compact` to `true` to get short rows with `hasResult` and skip result text, delivery destinations and authors. This works with a read key. Pass up to 50 selected IDs from one task as `request_ids` to `read_requests` with its `reference` to get the current details and results. Omitting `compact` or setting it to `false` keeps the usual list format.
+Set `compact` to `true` to get short rows with `hasResult` and skip result text, delivery destinations and authors. This works with a read key. Pass up to 50 selected IDs from one task as `request_ids` to `read_requests` with its `reference` to get the current details and results. To keep dates, authors and delivery destinations, use `omit_results: true` with `compact` off. This replaces `result` with `hasResult`. The compact view takes precedence if you request both. Leave both off for the usual list format.
 
 For requests you still have in full, a read key can pass `known_revisions` to `read_requests`. Keep the copies listed in `unchanged` and apply the latest `brainTitle`. The same project limits apply to every refresh.
 
