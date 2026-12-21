@@ -9,6 +9,13 @@
  * changes only; Claude decides with the user whether to do anything about them.
  */
 
+/** Node schedules a one-millisecond interval for NaN and delays above 2^31 - 1. */
+export function pollIntervalMs(setting: string | undefined): number {
+  const seconds = Number(setting?.trim() || 10);
+  if (!Number.isFinite(seconds)) return 10_000;
+  return Math.min(2_147_483_647, Math.trunc(Math.max(seconds, 2) * 1000));
+}
+
 export interface RemoteError {
   code: string;
   message: string;

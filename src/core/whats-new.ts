@@ -17,6 +17,13 @@ export interface ReleaseNote {
 export const releaseNotes: readonly ReleaseNote[] = [
   {
     date: "2026-12-21",
+    id: "channel-poll-interval",
+    type: "fixed",
+    title: "Keep the Claude Code channel from polling too often",
+    text: "Rebuild the channel and set the interval in seconds, for example 10. A typo like 10s now uses the ten-second default. Very long intervals stay within the timer limit.",
+  },
+  {
+    date: "2026-12-21",
     id: "agent-task-link-check",
     type: "new",
     title: "Ask an agent to review links before handing over",

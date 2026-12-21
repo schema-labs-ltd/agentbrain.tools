@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ChannelBridge, type CallRemote, type Notify } from "../src/channel/bridge.js";
+import { ChannelBridge, pollIntervalMs, type CallRemote, type Notify } from "../src/channel/bridge.js";
 import { connect, signIn, testInstance } from "./helpers.js";
 
 const reference = "example";
@@ -18,6 +18,28 @@ function failedSend() {
 }
 
 afterEach(() => { vi.restoreAllMocks(); });
+
+describe("channel poll interval", () => {
+  it("uses ten seconds when the setting is absent, blank, malformed or non-finite", () => {
+    for (const value of [undefined, "", "  ", "10s", "2 0", "NaN", "Infinity", "-Infinity", "1e400"]) {
+      expect(pollIntervalMs(value), String(value)).toBe(10_000);
+    }
+  });
+
+  it("keeps the two-second floor and supports fractional seconds", () => {
+    for (const value of ["-90", "0", "0.5", "2"]) expect(pollIntervalMs(value)).toBe(2_000);
+    expect(pollIntervalMs(" 2.75 ")).toBe(2_750);
+    expect(pollIntervalMs("12.3456")).toBe(12_345);
+    expect(pollIntervalMs("90")).toBe(90_000);
+  });
+
+  it("stays within Node’s timer range even when converting seconds would overflow", () => {
+    expect(pollIntervalMs("2147483")).toBe(2_147_483_000);
+    for (const value of ["2147483.647", "2147483.648", "2147484", "1e307"]) {
+      expect(pollIntervalMs(value), value).toBe(2_147_483_647);
+    }
+  });
+});
 
 describe("channel delivery", () => {
   it("reads every request page before announcing arrivals and retries an interrupted page", async () => {
