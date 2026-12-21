@@ -124,7 +124,7 @@ The bridge has five tools: `watch_brain`, `unwatch_brain`, `watch_requests`, `un
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `AGENTBRAIN_URL` | (required) | Your Agent Brain server. `/mcp` is added if missing. |
-| `AGENTBRAIN_POLL_SECONDS` | `10` | How often watched brains are checked. |
+| `AGENTBRAIN_POLL_SECONDS` | `10` | Seconds between checks of watched brains. Unset, blank, or non-numeric values use the default. Values clamp to a `2`-second minimum and to the largest timer delay Node schedules, so a misspelled or oversized setting never spins the bridge. |
 | `AGENTBRAIN_CALLBACK_PORT` | `47823` | Local port for the OAuth sign-in redirect. |
 | `AGENTBRAIN_CHANNEL_HOME` | `~/.config/agentbrain` | Where the sign-in is stored. |
 | `AGENTBRAIN_NO_BROWSER` | unset | Set to stop the bridge opening a browser for sign-in. |

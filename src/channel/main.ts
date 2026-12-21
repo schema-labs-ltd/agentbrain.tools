@@ -24,6 +24,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { ChannelBridge, CHANNEL_INSTRUCTIONS, type CallRemote } from "./bridge.js";
+import { resolvePollMs } from "./poll-interval.js";
 
 const VERSION = "0.1.0";
 const env = process.env;
@@ -33,7 +34,7 @@ if (!serverArg) {
   process.exit(1);
 }
 const mcpUrl = new URL(serverArg.replace(/\/+$/, "").endsWith("/mcp") ? serverArg : `${serverArg.replace(/\/+$/, "")}/mcp`);
-const pollMs = Math.max(Number(env.AGENTBRAIN_POLL_SECONDS ?? 10), 2) * 1000;
+const pollMs = resolvePollMs(env.AGENTBRAIN_POLL_SECONDS);
 const callbackPort = Number(env.AGENTBRAIN_CALLBACK_PORT ?? 47823);
 const redirectUrl = `http://127.0.0.1:${callbackPort}/callback`;
 const stateDir = env.AGENTBRAIN_CHANNEL_HOME ?? join(homedir(), ".config", "agentbrain");
